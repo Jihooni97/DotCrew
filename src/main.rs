@@ -59,8 +59,11 @@ fn main() -> eframe::Result {
                 }
             }
             return Ok(());
+        } else if args[i] == "--ask-claude" {
+            println!("{}", limits::report());
+            return Ok(());
         } else if args[i] == "--connect-claude" || args[i] == "--disconnect-claude" {
-            // The same as the switch in the settings.
+            // Claude Code then also passes on its limits through its status line.
             match claude_link::set(args[i] == "--connect-claude") {
                 Ok(()) => println!("done"),
                 Err(e) => eprintln!("nothing was changed: {e}"),

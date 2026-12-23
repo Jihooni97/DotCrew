@@ -10,7 +10,7 @@ It watches Claude Code and Codex, in terminals, desktop apps and editors.
   A click opens a card with all sessions and your limits.
 - **Notifications** for questions, errors and finished work, each told once.
 - **Titles** tell the sessions of one project apart.
-- **Limits** of your subscription, in percent, for Codex and, if you connect it, Claude Code.
+- **Limits** of your subscription, in percent, for Codex and Claude Code.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 
 DotCrew reads only the transcripts that the agents write on your Mac. It sends nothing about you or
@@ -18,7 +18,7 @@ your work anywhere, and never touches your login data. To see whether you are lo
 agents' own commands (`claude auth status`, `codex login status`).
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. That is
-the only thing it does over the network, and a switch in the settings turns it off.
+the only thing it does over the network itself, and a switch in the settings turns it off.
 
 ## Install
 
@@ -36,14 +36,14 @@ To update, quit DotCrew and do the same with the new file. To check a download, 
 
 ### Claude limits
 
-Turn on "Show Claude's limits" in the settings. DotCrew then adds a small part to the `statusLine`
-command in `~/.claude/settings.json`, the documented place where Claude Code tells its limits. A status
-line that you already have goes on working, and switching it off puts everything back as it was.
+DotCrew asks Claude Code with its own command `/usage`, every 5 minutes while Claude works and every 30
+minutes otherwise. Claude Code then gets the numbers from Anthropic with your login. No model works for
+this, so it uses no tokens. You need a subscription such as Pro or Max. "Show Claude's limits" in the
+settings turns it off.
 
-New numbers only come from Claude Code in a terminal. In our test, sessions of the Claude desktop app did
-not run the status line.
-
-Before you delete DotCrew, switch it off, or run:
+Up to version 0.1.1 the numbers came through the `statusLine` command in `~/.claude/settings.json`. If you
+connected DotCrew there, it goes on working. To put your settings back as they were, turn "Show Claude's
+limits" off and on again, or run:
 
 ```bash
 /Applications/DotCrew.app/Contents/MacOS/DotCrew --disconnect-claude

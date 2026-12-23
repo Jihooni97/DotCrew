@@ -1,5 +1,5 @@
 //! Asks GitHub once a day which versions of DotCrew there are. This is the only thing DotCrew does
-//! over the network. Nothing about the person or their work is sent, and the settings can turn it off.
+//! over the network itself. Nothing about the person or their work is sent, and the settings can turn it off.
 //!
 //! The question goes through `curl`, which is part of macOS and Windows.
 

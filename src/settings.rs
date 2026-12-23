@@ -61,6 +61,8 @@ pub struct Settings {
     pub language: Lang,
     pub show_resting: bool,
     pub watch_codex: bool,
+    /// Ask Claude Code now and then how much of its limits is used.
+    pub claude_limits: bool,
     pub list_style: ListStyle,
     /// Bundle identifier of the program that opens a project.
     pub opener: String,
@@ -103,6 +105,7 @@ impl Default for Settings {
             language: Lang::En,
             show_resting: true,
             watch_codex: true,
+            claude_limits: true,
             list_style: ListStyle::Grouped,
             opener: "com.apple.finder".into(),
             on_top: false,

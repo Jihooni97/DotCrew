@@ -1,6 +1,7 @@
 //! Application state, background workers and screen-independent logic.
 
 use crate::accounts::Accounts;
+use crate::limits::{self, Asked};
 use crate::menubar::{self, MenuBar};
 use crate::monitor::{self, Snapshot};
 use crate::news::News;
@@ -28,6 +29,7 @@ pub enum Tab {
 pub struct WorkerCfg {
     pub show_resting: bool,
     pub watch_codex: bool,
+    pub claude_limits: bool,
     pub ko: bool,
     pub look_for_updates: bool,
 }
@@ -36,6 +38,8 @@ pub struct WorkerCfg {
 pub struct Shared {
     pub snapshot: Snapshot,
     pub accounts: Accounts,
+    /// What came of asking Claude Code for its limits.
+    pub asked: Asked,
     pub metrics: Metrics,
     pub update: Option<Update>,
 }
@@ -94,6 +98,7 @@ impl DeckApp {
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
+            claude_limits: settings.claude_limits,
             ko: settings.language == Lang::Ko,
             look_for_updates: settings.look_for_updates,
         }));
@@ -103,6 +108,7 @@ impl DeckApp {
             notify::start();
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
             spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
+            spawn_limits(shared.clone(), cfg.clone(), refresh_now.clone());
         }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
         DeckApp {
@@ -159,6 +165,7 @@ impl DeckApp {
         let mut c = self.cfg.lock().unwrap();
         c.show_resting = self.settings.show_resting;
         c.watch_codex = self.settings.watch_codex;
+        c.claude_limits = self.settings.claude_limits;
         c.ko = self.settings.language == Lang::Ko;
         c.look_for_updates = self.settings.look_for_updates;
     }
@@ -367,8 +374,10 @@ fn spawn_monitor(
         loop {
             let c = *cfg.lock().unwrap();
             // Only new lines are read, so looking every two seconds costs little.
-            #[allow(unused_mut)]
             let mut snap = mon.scan(c.show_resting, c.watch_codex, c.ko);
+            if !c.claude_limits {
+                snap.claude_limits = None;
+            }
             #[cfg(debug_assertions)]
             // 1, a login state to look at (missing, login), or update
             if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
@@ -419,6 +428,31 @@ fn spawn_accounts(ctx: egui::Context, shared: Arc<Mutex<Shared>>) {
         shared.lock().unwrap().accounts = accounts;
         ctx.request_repaint();
         std::thread::sleep(accounts.next_check());
+    });
+}
+
+/// Asks Claude Code for its limits, more often while it works, as long as the settings allow it.
+fn spawn_limits(shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>, refresh_now: Arc<Mutex<bool>>) {
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            if !cfg.lock().unwrap().claude_limits {
+                last = None;
+                shared.lock().unwrap().asked = Asked::NotYet;
+            } else {
+                let sessions = |s: &Shared| s.snapshot.sessions.iter().filter(|s| s.agent == monitor::Agent::Claude).map(|s| s.modified).max();
+                let worked = sessions(&shared.lock().unwrap());
+                if limits::is_due(last, worked, Utc::now().timestamp()) {
+                    let at = Utc::now().timestamp();
+                    let asked = limits::ask_claude();
+                    last = Some((at, asked));
+                    shared.lock().unwrap().asked = asked;
+                    // The numbers are read with the next look at the sessions.
+                    *refresh_now.lock().unwrap() = true;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
     });
 }
 
