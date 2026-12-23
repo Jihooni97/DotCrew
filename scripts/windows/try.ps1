@@ -38,6 +38,8 @@ function Screen($name) {
 function Until($what, $check) {
     foreach ($i in 1..60) { if (& $check) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }
     Screen 'failed'
+    Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host "$($_.Name): $($_.MainWindowTitle)" }
+    Write-Host "agent runs: $(-not $agent.HasExited)"
     throw "not ok: $what"
 }
 

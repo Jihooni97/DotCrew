@@ -315,6 +315,10 @@ impl Monitor {
             }
         }
         for (pid, p) in self.sys.processes() {
+            // Windows adds this one to every program with a console; the agent did not start it.
+            if cfg!(windows) && p.name() == "conhost.exe" {
+                continue;
+            }
             if let Some(key) = p.parent().and_then(|pp| agents.get(&pp)).filter(|_| !agents.contains_key(pid)) {
                 found.children.entry(key.clone()).or_default().push(p.start_time() as i64);
             }
@@ -631,6 +635,8 @@ mod tests {
         assert_eq!(of(&["claude"]), Some(Agent::Claude));
         assert_eq!(of(&["node", "node", "/usr/local/bin/codex"]), Some(Agent::Codex));
         assert_eq!(of(&["node", "node", "/u/claude/server.js"]), None);
+        // On Windows the Claude app is told apart by its folder.
+        #[cfg(not(windows))]
         assert_eq!(of(&["Claude Helper", "/Applications/Claude.app/Contents/MacOS/Claude"]), None);
         #[cfg(windows)]
         {

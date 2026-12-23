@@ -668,7 +668,7 @@ pub fn ico(pixel: Pixel) -> Option<Vec<u8>> {
 }
 
 /// The taskbar icon in all sizes on a dark and a light taskbar, four times as large, to look at.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn tray_sheet(pixel: Pixel, looks: &[(Lights, Counts)]) -> Image {
     const ZOOM: usize = 4;
     const SIZES: [usize; 4] = [16, 20, 24, 32];

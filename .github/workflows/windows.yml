@@ -32,7 +32,9 @@ jobs:
           key: windows-debug-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked
       - run: cargo build --locked
+        if: success() || failure()
       - name: Take pictures of every page with made-up sessions
+        if: success() || failure()
         shell: pwsh
         run: scripts/windows/pictures.ps1
       - name: Use the app like a person
@@ -75,3 +77,8 @@ jobs:
           name: DotCrew-windows-trial
           path: trial
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-of-the-finished-program
+          path: pictures
