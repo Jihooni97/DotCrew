@@ -1,0 +1,708 @@
+//! Usage, statistics, tools and settings pages.
+
+use crate::app::{ArtKey, DeckApp};
+use crate::accounts::{Accounts, Login};
+use crate::claude_link;
+use crate::crew;
+use crate::limits::Limits;
+use crate::monitor::{fmt_tokens, span, Agent, Snapshot};
+use crate::notify;
+use crate::pixels::{self, Counts, Lights, Pixel};
+use crate::prices::CHECKED_ON;
+use crate::services::{self, Metrics};
+use crate::settings::{opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, SOUNDS};
+use crate::theme::*;
+use crate::ui::{amounts, bold, card, cost_text, load_color, model_name, pixel_bar, progress_bar, section_title};
+use egui::{Align, Align2, CornerRadius, FontId, Layout, RichText, Sense, Vec2};
+use std::time::Instant;
+
+enum Help {
+    /// To run in a terminal.
+    Command(&'static str),
+    /// Where to read how to install it.
+    Page(&'static str),
+}
+
+/// Why a provider shows nothing, and the one thing to do about it.
+fn account_help(ui: &mut egui::Ui, lang: Lang, title: &str, hint: &str, help: Help) {
+    ui.label(RichText::new(title).font(bold(14.5)).color(WARN));
+    ui.add_space(2.0);
+    ui.label(RichText::new(hint).color(DIM));
+    ui.add_space(6.0);
+    ui.horizontal(|ui| match help {
+        Help::Command(c) => {
+            ui.label(RichText::new(c).monospace().size(13.0).color(TEXT));
+            if ui.button(tr(lang, "명령 복사", "Copy command")).clicked() {
+                services::copy_text(c);
+            }
+        }
+        Help::Page(url) => {
+            if ui.button(tr(lang, "설치 방법 보기", "How to install")).on_hover_text(url).clicked() {
+                services::open_page(url);
+            }
+        }
+    });
+}
+
+fn link_hint(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "Claude Code가 상태 줄에 알려 주는 값을 함께 받아요. 지금 쓰는 상태 줄은 그대로 나와요",
+        "Listens to what Claude Code tells its status line. The status line you have stays as it is",
+    )
+}
+
+/// "2시간 14분", "3일 5시간"
+fn wait(minutes: i64, ko: bool) -> String {
+    let (d, h, m) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let parts = [(d, "일", "d"), (h, "시간", "h"), (m, "분", "m")];
+    let shown = parts.into_iter().filter(|p| p.0 > 0).take(2);
+    shown.map(|(n, k, e)| format!("{n}{}", if ko { k } else { e })).collect::<Vec<_>>().join(" ")
+}
+
+/// One settings row: title + hint on the left, control on the right.
+fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
+    let mut c = false;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width() - 165.0);
+            ui.label(RichText::new(title).size(13.5));
+            if !sub.is_empty() {
+                ui.label(RichText::new(sub).color(FAINT).size(11.0));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            c = add(ui);
+        });
+    });
+    ui.add_space(4.0);
+    c
+}
+
+impl DeckApp {
+    pub fn usage_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
+        let lang = self.settings.language;
+        self.check_link(ui);
+        let agents = [
+            (Agent::Claude, "Claude Code", accounts.claude, &snap.stats.claude, "claude auth login", "https://code.claude.com/docs/en/setup"),
+            (Agent::Codex, "Codex", accounts.codex, &snap.stats.codex, "codex login", "https://developers.openai.com/codex/cli"),
+        ];
+        for (agent, name, login, usage, command, page) in agents {
+            if agent == Agent::Codex && !self.settings.watch_codex {
+                continue;
+            }
+            card(ui, |ui| {
+                ui.label(RichText::new(name).font(bold(16.0)));
+                ui.add_space(6.0);
+                let used = usage.week.tokens() > 0;
+                if login == Login::Out {
+                    let title = if lang == Lang::Ko { format!("{name}에 로그인해 주세요") } else { format!("Please log in to {name}") };
+                    let hint = tr(lang, "터미널에서 이 명령을 실행하면 돼요. 끝나면 이 안내는 저절로 사라져요", "Run this in a terminal. This note goes away by itself afterwards");
+                    account_help(ui, lang, &title, hint, Help::Command(command));
+                    ui.add_space(8.0);
+                } else if login == Login::Missing && !used {
+                    let title = if lang == Lang::Ko { format!("{name} 명령이 이 Mac에 없어요") } else { format!("The {name} command is not on this Mac") };
+                    let hint = tr(lang, "설치해서 쓰면 사용량이 여기에 쌓여요", "Install it, and what you use adds up here");
+                    account_help(ui, lang, &title, hint, Help::Page(page));
+                    return;
+                }
+                let limits = if agent == Agent::Claude { &snap.claude_limits } else { &snap.codex_limits };
+                self.limits_part(ui, agent, limits.as_ref());
+                if !used {
+                    ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(DIM));
+                    return;
+                }
+                ui.columns(2, |cols| {
+                    for (col, (label, t)) in cols.iter_mut().zip([(tr(lang, "오늘", "Today"), &usage.today), (tr(lang, "최근 7일", "Last 7 days"), &usage.week)]) {
+                        col.label(RichText::new(label).color(DIM).size(12.0));
+                        col.label(RichText::new(fmt_tokens(t.tokens())).font(bold(24.0)));
+                        col.label(RichText::new(cost_text(t, lang)).size(13.5).color(ACCENT));
+                        col.add_space(4.0);
+                        for (part, n) in [
+                            (tr(lang, "새로 읽음", "Newly read"), t.fresh + t.kept),
+                            (tr(lang, "캐시에서 다시 읽음", "Read again from the cache"), t.again),
+                            (tr(lang, "답변", "Answers"), t.output),
+                        ] {
+                            col.label(RichText::new(format!("{part} {}", fmt_tokens(n))).size(12.0).color(FAINT));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                section_title(ui, tr(lang, "모델별 (7일)", "By model (7 days)"));
+                let most = usage.models.first().map_or(1, |m| m.1.tokens()).max(1);
+                for (model, t) in usage.models.iter().filter(|m| m.1.tokens() > 0).take(6) {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(150.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                            ui.set_min_width(150.0);
+                            ui.add(egui::Label::new(RichText::new(model_name(model)).size(13.0)).truncate());
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::right_to_left(Align::Center), |ui| {
+                                ui.set_min_width(190.0);
+                                ui.label(RichText::new(amounts(t, lang)).size(12.0).color(DIM));
+                            });
+                            ui.vertical(|ui| {
+                                ui.add_space(6.0);
+                                progress_bar(ui, t.tokens() as f32 / most as f32, ACCENT, 8.0);
+                            });
+                        });
+                    });
+                }
+            });
+            ui.add_space(10.0);
+        }
+        let note = if lang == Lang::Ko {
+            format!("금액은 {CHECKED_ON}에 확인한 API 공식 가격으로 셈한 참고값이에요. 구독 요금제는 이렇게 청구되지 않아요.")
+        } else {
+            format!("Amounts use the official API prices as of {CHECKED_ON}. Subscriptions are not billed this way.")
+        };
+        ui.label(RichText::new(note).size(12.0).color(FAINT));
+    }
+
+    /// The limits of one agent, or how to see them.
+    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, limits: Option<&Limits>) {
+        let lang = self.settings.language;
+        let ko = lang == Lang::Ko;
+        let now = chrono::Utc::now().timestamp();
+        if agent == Agent::Claude && !self.linked {
+            ui.label(RichText::new(tr(lang, "한도도 볼 수 있어요", "You can see your limits, too")).size(13.5));
+            ui.label(RichText::new(link_hint(lang)).size(12.0).color(FAINT));
+            if ui.button(tr(lang, "Claude Code에 연결", "Connect to Claude Code")).clicked() {
+                self.set_link(true);
+            }
+            if let Some(e) = self.link_trouble() {
+                ui.label(RichText::new(e).size(12.0).color(ERR));
+            }
+            ui.add_space(8.0);
+            return;
+        }
+        let Some(l) = limits else {
+            if agent == Agent::Claude {
+                let text = tr(lang, "연결됐어요. 터미널에서 Claude Code가 답을 한 번 하면 한도가 나와요", "Connected. The limits show up after the next answer of Claude Code in a terminal");
+                ui.label(RichText::new(text).size(12.5).color(DIM));
+                ui.add_space(8.0);
+            }
+            return;
+        };
+        ui.horizontal(|ui| {
+            section_title(ui, tr(lang, "쓴 한도", "Limits used"));
+            let age = span((now - l.at).max(0) as f64, ko);
+            ui.label(RichText::new(if ko { format!("{age} 전 기준") } else { format!("as of {age} ago") }).size(11.5).color(FAINT));
+        });
+        for w in &l.windows {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(52.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(52.0);
+                    ui.label(RichText::new(w.name(lang)).size(13.0));
+                });
+                match w.left(now) {
+                    Some(left) => {
+                        pixel_bar(ui, w.used, load_color(w.used));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("{:.0}%", w.used)).font(bold(14.0)));
+                        let left = wait(left, ko);
+                        ui.label(RichText::new(if ko { format!("{left} 뒤 다시 시작") } else { format!("starts anew in {left}") }).size(12.0).color(FAINT));
+                    }
+                    None => {
+                        ui.label(RichText::new(tr(lang, "새로 시작됐어요. 다음 답이 오면 나와요", "Started anew. Shows up with the next answer")).size(12.5).color(DIM));
+                    }
+                }
+            });
+        }
+        ui.add_space(8.0);
+    }
+
+    /// The person may also change Claude Code's settings by hand.
+    fn check_link(&mut self, ui: &egui::Ui) {
+        let now = ui.input(|i| i.time);
+        if now >= self.next_link_check {
+            self.next_link_check = now + 3.0;
+            self.linked = claude_link::is_on();
+        }
+    }
+
+    fn set_link(&mut self, on: bool) {
+        if self.shot_path.is_none() {
+            self.link_error = claude_link::set(on).err();
+            self.linked = claude_link::is_on();
+        }
+    }
+
+    fn link_trouble(&self) -> Option<String> {
+        let text = tr(self.settings.language, "Claude Code 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Claude Code. They are as before:");
+        self.link_error.as_ref().map(|e| format!("{text} {e}"))
+    }
+
+    pub fn stats_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let lang = self.settings.language;
+        let s = &snap.stats;
+        let week = s.week();
+        ui.columns(3, |cols| {
+            let items = [
+                (tr(lang, "토큰", "Tokens"), fmt_tokens(week.tokens())),
+                (tr(lang, "API 가격으로 셈하면", "At API prices"), cost_text(&week, lang)),
+                (tr(lang, "세션", "Sessions"), s.sessions.to_string()),
+            ];
+            for (col, (k, v)) in cols.iter_mut().zip(items) {
+                card(col, |ui| {
+                    ui.label(RichText::new(k).color(DIM).size(12.0));
+                    ui.label(RichText::new(v).font(bold(22.0)));
+                });
+            }
+        });
+        ui.add_space(10.0);
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                section_title(ui, tr(lang, "일별 토큰", "Daily tokens"));
+                let max = s.days.iter().map(|d| d.1).max().unwrap_or(0).max(1);
+                let h = 120.0;
+                let w = ui.available_width();
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h + 20.0), Sense::hover());
+                let n = s.days.len().max(1);
+                let bw = rect.width() / n as f32;
+                for (i, (label, v)) in s.days.iter().enumerate() {
+                    let x = rect.left() + i as f32 * bw;
+                    let bh = (*v as f32 / max as f32) * h;
+                    let bar = egui::Rect::from_min_max(
+                        egui::pos2(x + bw * 0.22, rect.top() + h - bh.max(2.0)),
+                        egui::pos2(x + bw * 0.78, rect.top() + h),
+                    );
+                    let col = if i + 1 == n { ACCENT } else { ACCENT.linear_multiply(0.28) };
+                    ui.painter().rect_filled(bar, CornerRadius::same(4), col);
+                    ui.painter().text(
+                        egui::pos2(x + bw / 2.0, rect.top() + h + 10.0),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(11.0),
+                        FAINT,
+                    );
+                }
+            });
+            card(&mut cols[1], |ui| {
+                section_title(ui, tr(lang, "활성 시간대 (7일)", "Active hours (7 days)"));
+                let max = *s.hours.iter().max().unwrap_or(&0);
+                let w = ui.available_width();
+                let cw = w / 12.0;
+                let cell = cw.min(40.0);
+                for rowi in 0..2 {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, cell), Sense::hover());
+                    for c in 0..12 {
+                        let hr = rowi * 12 + c;
+                        let v = s.hours[hr];
+                        let a = if max == 0 { 0.0 } else { v as f32 / max as f32 };
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(rect.left() + c as f32 * cw + 2.0, rect.top() + 2.0),
+                            Vec2::new(cw - 4.0, cell - 4.0),
+                        );
+                        let col = if v == 0 { TRACK } else { ACCENT.linear_multiply(0.12 + 0.88 * a) };
+                        ui.painter().rect_filled(r, CornerRadius::same(5), col);
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            hr.to_string(),
+                            FontId::proportional(10.5),
+                            if a > 0.42 { BG } else { DIM },
+                        );
+                    }
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(tr(lang, "숫자는 시각(0–23시), 밝을수록 활동이 많아요", "Hours 0–23; brighter means more activity"))
+                        .color(FAINT)
+                        .size(11.0),
+                );
+            });
+        });
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            section_title(ui, tr(lang, "프로젝트 (7일)", "Projects (7 days)"));
+            if s.projects.is_empty() {
+                ui.label(RichText::new(tr(lang, "아직 데이터 없음", "No data yet")).color(DIM));
+            }
+            let max = s.projects.first().map(|p| p.spent.tokens()).unwrap_or(1).max(1);
+            for p in s.projects.iter().take(12) {
+                let figure = crew::figure(self.figure_of(&p.name));
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                    figure.paint(ui.painter(), rect);
+                    ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_width(190.0);
+                        ui.add(egui::Label::new(RichText::new(&p.name).size(13.5)).truncate());
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_sized([84.0, 20.0], egui::Label::new(RichText::new(cost_text(&p.spent, lang)).color(DIM).size(12.0)));
+                        ui.add_sized([64.0, 20.0], egui::Label::new(RichText::new(fmt_tokens(p.spent.tokens())).size(12.5)));
+                        ui.add_sized(
+                            [60.0, 20.0],
+                            egui::Label::new(RichText::new(format!("{} {}", p.sessions, tr(lang, "세션", "sess."))).color(FAINT).size(11.5)),
+                        );
+                        ui.vertical(|ui| {
+                            ui.add_space(6.0);
+                            progress_bar(ui, p.spent.tokens() as f32 / max as f32, ACCENT, 8.0);
+                        });
+                    });
+                });
+            }
+        });
+    }
+
+    pub fn tools_tab(&mut self, ui: &mut egui::Ui, m: &Metrics) {
+        let lang = self.settings.language;
+        card(ui, |ui| {
+            section_title(ui, tr(lang, "시스템 지표", "System metrics"));
+            if m.mem_total == 0 {
+                ui.label(RichText::new(tr(lang, "시스템 지표 로딩 중...", "Loading system metrics...")).color(DIM));
+                return;
+            }
+            let gb = |b: u64| b as f64 / 1024f64.powi(3);
+            let mp = m.mem_used as f64 / m.mem_total as f64;
+            ui.columns(3, |cols| {
+                cols[0].label(RichText::new(format!("CPU · {} cores", m.cores)).color(DIM).size(12.0));
+                cols[0].label(RichText::new(format!("{:.0}%", m.cpu)).font(bold(20.0)));
+                progress_bar(&mut cols[0], m.cpu / 100.0, load_color(m.cpu as f64), 7.0);
+                cols[1].label(RichText::new(tr(lang, "메모리", "Memory")).color(DIM).size(12.0));
+                cols[1].label(RichText::new(format!("{:.1} / {:.0} GB", gb(m.mem_used), gb(m.mem_total))).font(bold(20.0)));
+                progress_bar(&mut cols[1], mp as f32, load_color(mp * 100.0), 7.0);
+                cols[2].label(RichText::new(tr(lang, "에이전트 프로세스", "Agent processes")).color(DIM).size(12.0));
+                cols[2].label(RichText::new(format!("{} · {:.0}%", m.agent_procs, m.agent_cpu)).font(bold(20.0)));
+                cols[2].label(RichText::new(format!("{:.0} MB", m.agent_mem as f64 / 1048576.0)).color(FAINT).size(11.5));
+            });
+        });
+        ui.add_space(10.0);
+        let mut save = false;
+        let mut copy: Option<String> = None;
+        let mut clear = false;
+        let mut note_changed = false;
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                ui.horizontal(|ui| {
+                    section_title(ui, tr(lang, "클립보드 히스토리", "Clipboard history"));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let on = self.settings.clipboard_enabled;
+                        if ui.toggle_value(&mut self.settings.clipboard_enabled, if on { "ON" } else { "OFF" }).changed() {
+                            save = true;
+                        }
+                    });
+                });
+                if !self.settings.clipboard_enabled {
+                    ui.label(RichText::new(tr(lang, "클립보드 히스토리가 꺼져 있습니다", "Clipboard history is off")).color(DIM));
+                    ui.label(RichText::new(tr(lang, "기능을 켜야 복사한 텍스트가 여기에 저장됩니다", "Turn it on to save copied text here")).color(FAINT).size(11.5));
+                } else {
+                    ui.label(
+                        RichText::new(tr(
+                            lang,
+                            "복사한 텍스트를 평문으로 저장합니다. 비밀번호 등 민감한 정보 주의",
+                            "Copied text is stored as plain text. Avoid copying passwords or sensitive data",
+                        ))
+                        .color(WARN)
+                        .size(11.0),
+                    );
+                    if self.store.clipboard.is_empty() {
+                        ui.label(RichText::new(tr(lang, "복사한 텍스트가 여기에 표시됩니다", "Copied text will appear here")).color(DIM));
+                    }
+                    egui::ScrollArea::vertical().id_salt("clips").max_height(220.0).show(ui, |ui| {
+                        for e in self.store.clipboard.iter() {
+                            let short: String = e.text.chars().take(80).collect::<String>().replace('\n', " ⏎ ");
+                            if ui
+                                .add(egui::Button::new(RichText::new(short).size(12.5)).fill(CARD_HI))
+                                .on_hover_text(tr(lang, "클릭해서 다시 복사", "Click to copy again"))
+                                .clicked()
+                            {
+                                copy = Some(e.text.clone());
+                            }
+                        }
+                    });
+                    if !self.store.clipboard.is_empty() {
+                        if self.confirm_clear {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(tr(lang, "모든 클립보드 히스토리를 삭제할까요?", "Delete all clipboard history?")).color(WARN));
+                                if ui.button(tr(lang, "삭제", "Delete")).clicked() {
+                                    clear = true;
+                                }
+                                if ui.button(tr(lang, "취소", "Cancel")).clicked() {
+                                    self.confirm_clear = false;
+                                }
+                            });
+                        } else if ui.small_button(tr(lang, "전체 삭제", "Clear all")).clicked() {
+                            self.confirm_clear = true;
+                        }
+                    }
+                }
+            });
+            card(&mut cols[1], |ui| {
+                section_title(ui, tr(lang, "빠른 메모", "Quick note"));
+                let r = ui.add(
+                    egui::TextEdit::multiline(&mut self.store.note)
+                        .desired_rows(11)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(tr(lang, "떠오른 생각을 적어 두세요…", "Jot something down…")),
+                );
+                note_changed = r.changed();
+            });
+        });
+        if save {
+            self.save_settings();
+        }
+        if let Some(c) = copy {
+            self.last_clip = c.clone();
+            services::copy_text(&c);
+        }
+        if clear {
+            self.store.clipboard.clear();
+            self.store.save();
+            self.confirm_clear = false;
+        }
+        if note_changed {
+            self.note_dirty_at = Some(Instant::now());
+        }
+    }
+
+    /// Choose the character used for the menu bar, the Dock icon and the logo.
+    fn pixel_picker(&mut self, ui: &mut egui::Ui) {
+        let ko = self.ko();
+        let lang = self.settings.language;
+        let tiles: Vec<_> = Pixel::ALL.iter().map(|p| (*p, self.art(ui.ctx(), ArtKey::Tile(*p)))).collect();
+        let now = self.settings.pixel;
+        let samples = [
+            (tr(lang, "2개 작업 중", "2 working"), Counts { working: 2, ..Default::default() }),
+            (tr(lang, "1개 작업, 2개 잠", "1 working, 2 asleep"), Counts { working: 1, sleeping: 2, ..Default::default() }),
+            (tr(lang, "1개는 내 차례", "1 is your turn"), Counts { waiting: 1, working: 2, sleeping: 2 }),
+        ];
+        let styles = [
+            (Lights::Inside, tr(lang, "픽셀 안에 켜짐", "Lights inside")),
+            (Lights::Beside, tr(lang, "픽셀 옆에 켜짐", "Lights beside")),
+        ]
+        .map(|(l, name)| {
+            (l, name, samples.map(|(label, c)| (label, self.art(ui.ctx(), ArtKey::MenuBar(now, l, c)), c.waiting)))
+        });
+        let now_time = ui.input(|i| i.time);
+        let glitter = [
+            (tr(lang, "쉬는 중", "Resting"), 0, 0),
+            (tr(lang, "1개 작업 중", "1 working"), 1, 0),
+            (tr(lang, "4개 작업, 1개 내 차례", "4 working, 1 your turn"), 4, 1),
+        ]
+        .map(|(label, working, waiting)| {
+            let frame = (working > 0).then(|| (now_time / pixels::speed(working)) as usize % pixels::FRAMES);
+            (label, self.art(ui.ctx(), ArtKey::Glitter(now, working > 0, frame)), waiting)
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(75));
+        let mut lights = self.settings.lights;
+        let mut picked = None;
+        card(ui, |ui| {
+            section_title(ui, tr(lang, "픽셀", "Pixel"));
+            ui.label(RichText::new(tr(lang, "메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "Changes the menu bar, the Dock icon and the logo")).color(FAINT).size(11.0));
+            ui.add_space(6.0);
+            // Two even rows of six at any window width.
+            let width = ((ui.available_width() - 5.0 * 6.0) / 6.0).floor();
+            egui::Grid::new("pixels").spacing([6.0, 6.0]).show(ui, |ui| {
+                for (i, (p, tex)) in tiles.into_iter().enumerate() {
+                    if i == 6 {
+                        ui.end_row();
+                    }
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 84.0), egui::Sense::click());
+                    let painter = ui.painter();
+                    if p == now {
+                        painter.rect_filled(rect, 12, SELECTED);
+                    } else if resp.hovered() {
+                        painter.rect_filled(rect, 12, CARD_HI);
+                    }
+                    let image = egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 9.0), egui::Vec2::splat(48.0));
+                    egui::Image::new(tex).paint_at(ui, image);
+                    let color = if p == now { TEXT } else { DIM };
+                    painter.text(rect.center_bottom() - egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, p.name(ko), egui::FontId::proportional(11.5), color);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, p == now, p.name(ko)));
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        picked = Some(p);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr(lang, "메뉴 막대 표시", "Menu bar style")).size(12.0).color(DIM));
+                for (color, name) in [
+                    (WORKING, tr(lang, "작업 중", "Working")),
+                    (SLEEPING, tr(lang, "잠자는 중", "Sleeping")),
+                    (BRAND, tr(lang, "내 차례", "Your turn")),
+                ] {
+                    ui.add_space(10.0);
+                    let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(9.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2, color);
+                    ui.label(RichText::new(name).size(11.5).color(FAINT));
+                }
+            });
+            ui.add_space(4.0);
+            egui::Grid::new("lights").spacing([22.0, 8.0]).show(ui, |ui| {
+                let last = (Lights::Glitter, tr(lang, "항상 색, 작업하면 반짝임", "Own colors, glitters at work"), glitter);
+                for (l, name, samples) in styles.into_iter().chain([last]) {
+                    ui.radio_value(&mut lights, l, name);
+                    for (label, tex, waiting) in samples {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Image::new(tex).fit_to_exact_size(tex.size / 2.0));
+                            if waiting > 0 {
+                                ui.label(RichText::new(waiting.to_string()).size(13.0));
+                            }
+                            ui.label(RichText::new(label).size(11.5).color(FAINT));
+                        });
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if lights != self.settings.lights {
+            self.settings.lights = lights;
+            self.save_settings();
+        }
+        if let Some(p) = picked.filter(|p| *p != now) {
+            self.settings.pixel = p;
+            self.save_settings();
+            if self.shot_path.is_none() {
+                crate::menubar::set_dock_icon(p);
+            }
+        }
+    }
+
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui) {
+        // The person may switch notifications on or off in System Settings while this page is open.
+        let now = ui.input(|i| i.time);
+        if now >= self.next_access_check {
+            self.next_access_check = now + 2.0;
+            notify::refresh();
+        }
+        let lang = self.settings.language;
+        let mut changed = false;
+        self.pixel_picker(ui);
+        ui.add_space(10.0);
+        self.check_link(ui);
+        let mut linked = self.linked;
+        let trouble = self.link_trouble();
+        let login_before = self.settings.launch_at_login;
+        let openers = self.openers.clone();
+        let s = &mut self.settings;
+        let switch = |ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str| row(ui, title, sub, |ui| ui.checkbox(value, "").changed());
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                section_title(ui, tr(lang, "세션 목록", "Session list"));
+                changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
+                changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
+                switch(ui, &mut linked, tr(lang, "Claude 한도 보기", "Show Claude's limits"), link_hint(lang));
+                if let Some(e) = &trouble {
+                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                }
+                changed |= row(ui, tr(lang, "순서", "Order"), "", |ui| {
+                    let a = ui.selectable_value(&mut s.list_style, ListStyle::Flat, tr(lang, "최근 순서", "Newest first")).changed();
+                    let b = ui.selectable_value(&mut s.list_style, ListStyle::Grouped, tr(lang, "프로젝트끼리", "By project")).changed();
+                    a || b
+                });
+                changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), tr(lang, "이 Mac에 있는 앱만 나와요", "Only apps on this Mac are listed"), |ui| {
+                    let mut c = false;
+                    egui::ComboBox::from_id_salt("opener").selected_text(opener_name(&s.opener)).show_ui(ui, |ui| {
+                        for (id, name) in &openers {
+                            c |= ui.selectable_value(&mut s.opener, id.to_string(), *name).changed();
+                        }
+                    });
+                    c
+                });
+            });
+            cols[0].add_space(10.0);
+            card(&mut cols[0], |ui| {
+                section_title(ui, tr(lang, "앱", "App"));
+                changed |= row(ui, tr(lang, "언어", "Language"), "", |ui| {
+                    let a = ui.selectable_value(&mut s.language, Lang::En, "English").changed();
+                    let b = ui.selectable_value(&mut s.language, Lang::Ko, "한국어").changed();
+                    a || b
+                });
+                changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, "메뉴 막대에 두기", "Keep in the menu bar"), tr(lang, "창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit"));
+                changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
+                changed |= row(ui, tr(lang, "Mac 재우지 않기", "Keep the Mac awake"), "", |ui| {
+                    let mut c = false;
+                    let label = |m: KeepAwakeMode| match m {
+                        KeepAwakeMode::Off => tr(lang, "안 함", "Never"),
+                        KeepAwakeMode::DuringSessions => tr(lang, "작업하는 동안", "While agents work"),
+                        KeepAwakeMode::Always => tr(lang, "항상", "Always"),
+                    };
+                    egui::ComboBox::from_id_salt("awake").selected_text(label(s.keep_awake)).show_ui(ui, |ui| {
+                        for m in [KeepAwakeMode::Off, KeepAwakeMode::DuringSessions, KeepAwakeMode::Always] {
+                            c |= ui.selectable_value(&mut s.keep_awake, m, label(m)).changed();
+                        }
+                    });
+                    c
+                });
+            });
+
+            card(&mut cols[1], |ui| {
+                section_title(ui, tr(lang, "알림", "Notifications"));
+                if notify::blocked() {
+                    ui.label(RichText::new(tr(lang, "macOS에서 DotCrew 알림이 꺼져 있어요", "DotCrew notifications are turned off in macOS")).color(WARN));
+                    if ui.button(tr(lang, "시스템 설정에서 켜기", "Turn on in System Settings")).clicked() {
+                        notify::open_system_settings();
+                    }
+                    ui.add_space(6.0);
+                }
+                changed |= switch(ui, &mut s.tell_turn, tr(lang, "내 차례가 되면", "When it is my turn"), tr(lang, "허락이나 답을 기다릴 때", "It waits for a permission or an answer"));
+                changed |= switch(ui, &mut s.tell_failed, tr(lang, "에러로 멈추면", "When an error stops it"), "");
+                changed |= switch(ui, &mut s.tell_done, tr(lang, "일을 마치면", "When it is done"), tr(lang, "내가 직접 멈춘 일은 알리지 않아요", "Not for work that you stopped yourself"));
+                if s.tell_done {
+                    changed |= row(ui, tr(lang, "이만큼 걸린 일만", "Only if it took"), "", |ui| {
+                        let mut c = false;
+                        for (secs, name) in [(120, tr(lang, "2분 넘게", "2 min")), (30, tr(lang, "30초 넘게", "30 s")), (0, tr(lang, "모두", "Any"))] {
+                            c |= ui.selectable_value(&mut s.done_after_secs, secs, name).changed();
+                        }
+                        c
+                    });
+                }
+                for (id, title, value) in [
+                    ("sound_turn", tr(lang, "내 차례 소리", "Sound for my turn"), &mut s.sound_turn),
+                    ("sound_done", tr(lang, "완료 소리", "Sound for done"), &mut s.sound_done),
+                ] {
+                    changed |= row(ui, title, "", |ui| {
+                        let mut c = false;
+                        let name = |id: &str| SOUNDS.iter().find(|x| x.0 == id).map_or("", |x| tr(lang, x.1, x.2));
+                        if ui.small_button("▶").on_hover_text(tr(lang, "들어 보기", "Listen")).clicked() {
+                            services::play_sound(value);
+                        }
+                        egui::ComboBox::from_id_salt(id).selected_text(name(value)).show_ui(ui, |ui| {
+                            for (sound, _, _) in SOUNDS {
+                                c |= ui.selectable_value(value, sound.to_string(), name(sound)).changed();
+                            }
+                        });
+                        c
+                    });
+                }
+                changed |= switch(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), tr(lang, "정한 시간에는 알리지 않아요. macOS 집중 모드는 저절로 지켜져요", "No notifications in these hours. macOS Focus works by itself"));
+                if s.quiet_on {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        changed |= ui.add(egui::DragValue::new(&mut s.quiet_from).range(0..=23).suffix(tr(lang, "시부터", ":00"))).changed();
+                        ui.label(tr(lang, "", "to"));
+                        changed |= ui.add(egui::DragValue::new(&mut s.quiet_to).range(0..=23).suffix(tr(lang, "시까지", ":00"))).changed();
+                    });
+                    if s.quiet_from == s.quiet_to {
+                        ui.label(RichText::new(tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time")).color(WARN).size(11.0));
+                    }
+                }
+            });
+            cols[1].add_space(10.0);
+            card(&mut cols[1], |ui| {
+                section_title(ui, tr(lang, "정보", "About"));
+                ui.label(RichText::new(concat!("DotCrew ", env!("CARGO_PKG_VERSION"))).font(bold(14.0)));
+                let about = tr(
+                    lang,
+                    "에이전트가 이 Mac에 남기는 기록만 읽고, 어디로도 보내지 않아요.",
+                    "Reads only what the agents write down on this Mac, and sends nothing anywhere.",
+                );
+                ui.label(RichText::new(about).color(DIM).size(12.0));
+                let thanks = tr(lang, "so-agentbar(MIT, © 2026 sotthang)에서 영감을 받았어요.", "Inspired by so-agentbar (MIT, © 2026 sotthang).");
+                ui.label(RichText::new(thanks).color(FAINT).size(11.0));
+            });
+        });
+        if linked != self.linked {
+            self.set_link(linked);
+        }
+        if self.settings.launch_at_login != login_before {
+            services::set_launch_at_login(self.settings.launch_at_login);
+        }
+        if changed {
+            self.save_settings();
+        }
+    }
+}

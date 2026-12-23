@@ -1,0 +1,386 @@
+//! Application state, background workers and screen-independent logic.
+
+use crate::accounts::Accounts;
+use crate::menubar::{self, MenuBar};
+use crate::monitor::{self, Snapshot};
+use crate::news::News;
+use crate::notify;
+use crate::pixels::{self, Counts, Lights, Pixel};
+use crate::services::{self, KeepAwake, Metrics, MetricsProbe};
+use crate::settings::{tr, ClipEntry, KeepAwake as KeepAwakeMode, Lang, Settings, Store};
+use chrono::{Local, Timelike, Utc};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Sessions,
+    Usage,
+    Stats,
+    Tools,
+    Settings,
+}
+
+#[derive(Clone, Copy)]
+pub struct WorkerCfg {
+    pub show_resting: bool,
+    pub watch_codex: bool,
+    pub ko: bool,
+}
+
+#[derive(Default)]
+pub struct Shared {
+    pub snapshot: Snapshot,
+    pub accounts: Accounts,
+    pub metrics: Metrics,
+}
+
+pub struct DeckApp {
+    pub settings: Settings,
+    pub store: Store,
+    pub shared: Arc<Mutex<Shared>>,
+    pub cfg: Arc<Mutex<WorkerCfg>>,
+    pub refresh_now: Arc<Mutex<bool>>,
+    pub tab: Tab,
+    pub collapsed: HashMap<String, bool>,
+    pub news: News,
+    /// Programs on this Mac that can open a project.
+    pub openers: Vec<(&'static str, &'static str)>,
+    /// Whether Claude Code's status line passes on the limits, and what went wrong with the last change.
+    pub linked: bool,
+    pub link_error: Option<String>,
+    pub next_link_check: f64,
+    pub keep_awake: KeepAwake,
+    pub last_clip: String,
+    pub last_clip_poll: Instant,
+    /// The session whose project is getting another figure.
+    pub figure_editing: Option<String>,
+    pub confirm_clear: bool,
+    pub note_dirty_at: Option<Instant>,
+    /// When the settings page next asks macOS about the notification permission, in egui time.
+    pub next_access_check: f64,
+    pub applied_on_top: Option<bool>,
+    pub last_title: String,
+    pub menu_bar: MenuBar,
+    /// Drawn characters, kept as textures.
+    pub art: HashMap<ArtKey, egui::TextureHandle>,
+    pub quitting: bool,
+    // screenshot mode
+    pub shot_path: Option<PathBuf>,
+    pub frames: u32,
+    pub shot_requested: bool,
+    pub shot_image: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+    pub started: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ArtKey {
+    Tile(Pixel),
+    MenuBar(Pixel, Lights, Counts),
+    /// Awake, and the frame if it glitters.
+    Glitter(Pixel, bool, Option<usize>),
+}
+
+impl DeckApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, shot_path: Option<PathBuf>) -> Self {
+        let settings = Settings::load();
+        let store = Store::load();
+        let offline = shot_path.is_some();
+        let cfg = Arc::new(Mutex::new(WorkerCfg {
+            show_resting: settings.show_resting,
+            watch_codex: settings.watch_codex,
+            ko: settings.language == Lang::Ko,
+        }));
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let refresh_now = Arc::new(Mutex::new(false));
+        if !offline {
+            notify::start();
+            spawn_accounts(cc.egui_ctx.clone(), shared.clone());
+        }
+        spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
+        DeckApp {
+            settings,
+            store,
+            shared,
+            cfg,
+            refresh_now,
+            tab: match std::env::var("DOTCREW_TAB").unwrap_or_default().as_str() {
+                "usage" => Tab::Usage,
+                "stats" => Tab::Stats,
+                "tools" => Tab::Tools,
+                "settings" => Tab::Settings,
+                _ => Tab::Sessions,
+            },
+            collapsed: HashMap::new(),
+            news: News::default(),
+            openers: services::openers(),
+            linked: false,
+            link_error: None,
+            next_link_check: 0.0,
+            keep_awake: KeepAwake::new(),
+            last_clip: String::new(),
+            last_clip_poll: Instant::now(),
+            figure_editing: None,
+            confirm_clear: false,
+            note_dirty_at: None,
+            next_access_check: 0.0,
+            applied_on_top: None,
+            last_title: String::new(),
+            menu_bar: MenuBar::new(&cc.egui_ctx),
+            art: HashMap::new(),
+            quitting: false,
+            shot_path,
+            frames: 0,
+            shot_requested: false,
+            shot_image: Arc::new(Mutex::new(None)),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn ko(&self) -> bool {
+        self.settings.language == Lang::Ko
+    }
+
+    pub fn t(&self, ko: &'static str, en: &'static str) -> &'static str {
+        tr(self.settings.language, ko, en)
+    }
+
+    pub fn save_settings(&mut self) {
+        if self.shot_path.is_none() {
+            self.settings.save();
+        }
+        let mut c = self.cfg.lock().unwrap();
+        c.show_resting = self.settings.show_resting;
+        c.watch_codex = self.settings.watch_codex;
+        c.ko = self.settings.language == Lang::Ko;
+    }
+
+    /// A pixel character as a texture: its tile, or its menu bar item with this many lights and waiting ones.
+    pub fn art(&mut self, ctx: &egui::Context, key: ArtKey) -> egui::load::SizedTexture {
+        let tex = self.art.entry(key).or_insert_with(|| {
+            let img = match key {
+                ArtKey::Tile(p) => pixels::tile(p, 144, false),
+                ArtKey::MenuBar(p, lights, counts) => pixels::menu_bar(p, lights, counts, menubar::inks(true)),
+                ArtKey::Glitter(p, awake, frame) => pixels::glitter(p, true, awake, frame),
+            };
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
+            ctx.load_texture(format!("{key:?}"), image, egui::TextureOptions::LINEAR)
+        });
+        egui::load::SizedTexture::from_handle(tex)
+    }
+
+    pub fn figure_of(&self, project: &str) -> u32 {
+        monitor::figure_of(&self.settings.figures, project)
+    }
+
+    /// Everything that must go on while the window is hidden or covered.
+    pub fn background_tick(&mut self, ctx: &egui::Context) {
+        let (snap, accounts) = {
+            let s = self.shared.lock().unwrap();
+            (s.snapshot.clone(), s.accounts)
+        };
+        if snap.scanned_at.is_some() {
+            self.react_to_snapshot(ctx, &snap);
+        }
+        self.poll_clipboard();
+        if self.note_dirty_at.is_some_and(|t| t.elapsed() > Duration::from_millis(800)) {
+            self.store.save();
+            self.note_dirty_at = None;
+        }
+        if self.shot_path.is_some() {
+            return;
+        }
+
+        let model = self.settings.show_in_menu_bar.then(|| {
+            menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, |p| self.figure_of(p))
+        });
+        self.menu_bar.update(model);
+        self.menu_bar.update_quit_key(self.settings.language);
+        for a in self.menu_bar.take_actions() {
+            match a {
+                menubar::Action::ShowWindow => menubar::show_app(),
+                menubar::Action::ShowUsage => {
+                    self.tab = Tab::Usage;
+                    menubar::show_app();
+                }
+                menubar::Action::OpenProject(path) => services::open_project(&path, &self.settings.opener),
+                menubar::Action::Quit => {
+                    if self.note_dirty_at.take().is_some() {
+                        self.store.save();
+                    }
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        // With the menu bar item in place, closing the window only hides it, and so does Command-Q.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.menu_bar.is_shown() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            menubar::hide_app();
+        }
+    }
+
+    /// Notifications, keep-awake and window title after each new snapshot.
+    pub fn react_to_snapshot(&mut self, ctx: &egui::Context, snap: &Snapshot) {
+        let offline = self.shot_path.is_some();
+        let notes = self.news.collect(&snap.sessions, &self.settings);
+        if !offline && !self.settings.is_quiet(Local::now().hour()) {
+            for (note, sound) in notes {
+                notify::send(note, sound);
+            }
+        }
+
+        let any_active = snap.sessions.iter().any(|s| s.status.is_active());
+        let want = match self.settings.keep_awake {
+            KeepAwakeMode::Off => false,
+            KeepAwakeMode::Always => true,
+            KeepAwakeMode::DuringSessions => any_active,
+        };
+        if !offline {
+            self.keep_awake.set(want);
+        }
+
+        // The window title carries the one number that matters: sessions waiting for the person.
+        let mine = snap.sessions.iter().filter(|s| s.status.needs_you()).count();
+        let title = match (mine, self.ko()) {
+            (0, _) => String::from("DotCrew"),
+            (n, true) => format!("내 차례 {n} · DotCrew"),
+            (n, false) => format!("Your turn {n} · DotCrew"),
+        };
+        if title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+    }
+
+    pub fn poll_clipboard(&mut self) {
+        if !self.settings.clipboard_enabled || self.shot_path.is_some() {
+            return;
+        }
+        if self.last_clip_poll.elapsed() < Duration::from_millis(1000) {
+            return;
+        }
+        self.last_clip_poll = Instant::now();
+        if let Ok(mut cb) = arboard::Clipboard::new() {
+            if let Ok(text) = cb.get_text() {
+                if !text.trim().is_empty() && text != self.last_clip {
+                    self.last_clip = text.clone();
+                    if self.store.clipboard.first().map(|e| e.text != text).unwrap_or(true) {
+                        self.store.clipboard.retain(|e| e.text != text);
+                        self.store.clipboard.insert(0, ClipEntry { text, at: Utc::now().timestamp() });
+                        self.store.clipboard.truncate(50);
+                        self.store.save();
+                    }
+                }
+            }
+        }
+    }
+
+    /// `--screenshot`: draw ~120 frames, grab the window, save PNG, exit.
+    pub fn screenshot_step(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.shot_path.clone() else { return };
+        ctx.request_repaint();
+        // start counting frames once the first scan has landed, so the picture shows real data
+        let ready = self.shared.lock().unwrap().snapshot.scanned_at.is_some();
+        if ready || self.started.elapsed() > Duration::from_secs(45) {
+            self.frames += 1;
+        }
+        let taken = self.shot_image.lock().unwrap().take();
+        if let Some(img) = taken {
+            let [w, h] = img.resolution();
+            let mut buf = Vec::with_capacity(w * h * 4);
+            for p in img.pixels() {
+                buf.extend_from_slice(&[p.r(), p.g(), p.b(), 255]);
+            }
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            match image::save_buffer(&path, &buf, w as u32, h as u32, image::ColorType::Rgba8) {
+                Ok(_) => eprintln!("saved screenshot to {}", path.display()),
+                Err(e) => eprintln!("could not save screenshot: {e}"),
+            }
+            std::process::exit(0);
+        }
+        if self.frames >= 120 && !self.shot_requested {
+            self.shot_requested = true;
+            let slot = self.shot_image.clone();
+            let c2 = ctx.clone();
+            ctx.request_screenshot(move |img| {
+                *slot.lock().unwrap() = Some(img);
+                c2.request_repaint();
+            });
+        }
+        if self.started.elapsed() > Duration::from_secs(90) {
+            eprintln!("screenshot timed out");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn spawn_monitor(
+    ctx: egui::Context,
+    shared: Arc<Mutex<Shared>>,
+    cfg: Arc<Mutex<WorkerCfg>>,
+    refresh_now: Arc<Mutex<bool>>,
+) {
+    std::thread::spawn(move || {
+        let mut mon = monitor::Monitor::new();
+        let mut probe = MetricsProbe::new();
+        loop {
+            let c = *cfg.lock().unwrap();
+            // Only new lines are read, so looking every two seconds costs little.
+            #[allow(unused_mut)]
+            let mut snap = mon.scan(c.show_resting, c.watch_codex, c.ko);
+            #[cfg(debug_assertions)]
+            // 1, or a login state to look at: missing, login
+            if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
+                use crate::accounts::Login;
+                snap.sessions = monitor::demo_sessions(c.ko);
+                let login = match demo.to_str() {
+                    Some("missing") => Login::Missing,
+                    Some("login") => Login::Out,
+                    _ => Login::In,
+                };
+                if login != Login::In {
+                    snap.stats.claude = Default::default();
+                    snap.stats.codex = Default::default();
+                }
+                let now = Utc::now().timestamp();
+                let limits = |used, week, ago| {
+                    use crate::limits::{Limits, Window};
+                    let windows = vec![Window { minutes: 300, used, resets_at: now + 8000 }, Window { minutes: 10_080, used: week, resets_at: now + 300_000 }];
+                    (login == Login::In).then_some(Limits { windows, at: now - ago })
+                };
+                (snap.claude_limits, snap.codex_limits) = (limits(62.0, 41.0, 200), limits(93.0, 37.0, 5000));
+                shared.lock().unwrap().accounts = Accounts { claude: login, codex: login };
+            }
+            let metrics = probe.sample();
+            {
+                let mut s = shared.lock().unwrap();
+                s.snapshot = snap;
+                s.metrics = metrics;
+            }
+            ctx.request_repaint();
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(100));
+                let mut r = refresh_now.lock().unwrap();
+                if *r {
+                    *r = false;
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Asks now and then whether the agents are logged in.
+fn spawn_accounts(ctx: egui::Context, shared: Arc<Mutex<Shared>>) {
+    std::thread::spawn(move || loop {
+        let accounts = Accounts::check();
+        shared.lock().unwrap().accounts = accounts;
+        ctx.request_repaint();
+        std::thread::sleep(accounts.next_check());
+    });
+}

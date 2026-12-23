@@ -1,0 +1,304 @@
+//! What the person has chosen, and small things the app keeps for them.
+
+use crate::pixels::{Lights, Pixel};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lang {
+    Ko,
+    En,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ListStyle {
+    /// Sessions of one project next to each other.
+    Grouped,
+    Flat,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeepAwake {
+    Off,
+    DuringSessions,
+    Always,
+}
+
+/// Programs that can open a project folder: bundle identifier and name.
+pub const OPENERS: [(&str, &str); 11] = [
+    ("com.microsoft.VSCode", "VS Code"),
+    ("com.todesktop.230313mzl4w4u92", "Cursor"),
+    ("dev.zed.Zed", "Zed"),
+    ("com.apple.dt.Xcode", "Xcode"),
+    ("com.jetbrains.intellij", "IntelliJ IDEA"),
+    ("com.jetbrains.intellij.ce", "IntelliJ IDEA CE"),
+    ("com.googlecode.iterm2", "iTerm"),
+    ("com.mitchellh.ghostty", "Ghostty"),
+    ("dev.warp.Warp-Stable", "Warp"),
+    ("com.apple.Terminal", "Terminal"),
+    ("com.apple.finder", "Finder"),
+];
+
+pub fn opener_name(id: &str) -> &str {
+    OPENERS.iter().find(|o| o.0 == id).map_or(id, |o| o.1)
+}
+
+/// "none", "default" (the one macOS uses), or a file in assets/sounds. With names for the person.
+pub const SOUNDS: [(&str, &str, &str); 6] = [
+    ("none", "소리 없음", "No sound"),
+    ("default", "macOS 기본음", "macOS default"),
+    ("star", "별빛", "Starlight"),
+    ("knock", "노크", "Knock"),
+    ("ember", "불씨", "Ember"),
+    ("hop", "폴짝", "Hop"),
+];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub language: Lang,
+    pub show_resting: bool,
+    pub watch_codex: bool,
+    pub list_style: ListStyle,
+    /// Bundle identifier of the program that opens a project.
+    pub opener: String,
+    pub on_top: bool,
+    pub tell_turn: bool,
+    pub tell_failed: bool,
+    pub tell_done: bool,
+    /// Shorter turns end without a notice: the person is still looking.
+    pub done_after_secs: u32,
+    pub sound_turn: String,
+    pub sound_done: String,
+    pub quiet_on: bool,
+    pub quiet_from: u32,
+    pub quiet_to: u32,
+    pub keep_awake: KeepAwake,
+    pub launch_at_login: bool,
+    /// Character for the app icon, the logo and the menu bar.
+    pub pixel: Pixel,
+    pub lights: Lights,
+    /// Show the menu bar item; closing the window then keeps the app running.
+    pub show_in_menu_bar: bool,
+    pub clipboard_enabled: bool,
+    /// Figures that were chosen by hand, by project.
+    pub figures: HashMap<String, u32>,
+}
+
+/// The language this Mac is set to.
+fn system_lang() -> Lang {
+    let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output();
+    let list = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let first = list.trim_start_matches(|c: char| !c.is_alphabetic());
+    if first.starts_with("ko") { Lang::Ko } else { Lang::En }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: Lang::En,
+            show_resting: true,
+            watch_codex: true,
+            list_style: ListStyle::Grouped,
+            opener: "com.apple.finder".into(),
+            on_top: false,
+            tell_turn: true,
+            tell_failed: true,
+            tell_done: true,
+            done_after_secs: 30,
+            sound_turn: "knock".into(),
+            sound_done: "star".into(),
+            quiet_on: false,
+            quiet_from: 22,
+            quiet_to: 8,
+            keep_awake: KeepAwake::Off,
+            launch_at_login: false,
+            pixel: Default::default(),
+            lights: Default::default(),
+            show_in_menu_bar: true,
+            clipboard_enabled: false,
+            figures: HashMap::new(),
+        }
+    }
+}
+
+/// Settings saved before December 2026 had other names for some choices.
+fn renamed(saved: &mut serde_json::Map<String, Value>) {
+    for (old, new) in [
+        ("show_idle_sessions", "show_resting"),
+        ("monitor_codex", "watch_codex"),
+        ("pinned_on_top", "on_top"),
+        ("notify_on_approval", "tell_turn"),
+        ("notify_on_error", "tell_failed"),
+        ("notify_on_complete", "tell_done"),
+        ("quiet_hours_enabled", "quiet_on"),
+        ("quiet_start", "quiet_from"),
+        ("quiet_end", "quiet_to"),
+    ] {
+        if let Some(v) = saved.remove(old) {
+            saved.insert(new.into(), v);
+        }
+    }
+    let app = match saved.remove("open_with").as_ref().and_then(Value::as_str) {
+        Some("VSCode") => Some("com.microsoft.VSCode"),
+        Some("Cursor") => Some("com.todesktop.230313mzl4w4u92"),
+        Some("IntelliJ") => Some("com.jetbrains.intellij"),
+        Some("Terminal") => Some("com.apple.Terminal"),
+        _ => None,
+    };
+    if let Some(app) = app {
+        saved.insert("opener".into(), app.into());
+    }
+    if let Some(sound) = saved.remove("completion_sound") {
+        let sound = sound.as_str().unwrap_or_default().to_string();
+        let keep = sound == "none" || sound == "default";
+        saved.insert("sound_turn".into(), if keep { sound.clone() } else { "knock".into() }.into());
+        saved.insert("sound_done".into(), if keep { sound } else { "star".into() }.into());
+        // Every finished turn was announced then.
+        saved.insert("done_after_secs".into(), 0.into());
+    }
+}
+
+impl Settings {
+    /// Takes over every choice that still makes sense; one that does not leaves the others alone.
+    fn from_json(text: &str) -> Option<Settings> {
+        let Value::Object(mut saved) = serde_json::from_str(text).ok()? else { return None };
+        renamed(&mut saved);
+        let Ok(Value::Object(mut all)) = serde_json::to_value(Settings::default()) else { return None };
+        for (key, value) in saved {
+            let Some(before) = all.get(&key).cloned() else { continue };
+            all.insert(key.clone(), value);
+            if serde_json::from_value::<Settings>(Value::Object(all.clone())).is_err() {
+                all.insert(key, before);
+            }
+        }
+        serde_json::from_value(Value::Object(all)).ok()
+    }
+
+    pub fn load() -> Settings {
+        let saved = std::fs::read_to_string(data_dir().join("settings.json")).ok();
+        saved.and_then(|s| Settings::from_json(&s)).unwrap_or_else(|| {
+            let opener = OPENERS.iter().find(|o| crate::services::is_installed(o.0)).map_or("com.apple.finder", |o| o.0);
+            Settings { language: system_lang(), opener: opener.into(), ..Default::default() }
+        })
+    }
+
+    pub fn save(&self) {
+        write("settings.json", &serde_json::to_string_pretty(self).unwrap_or_default());
+    }
+
+    /// Whether notifications are held back at this hour.
+    pub fn is_quiet(&self, hour: u32) -> bool {
+        let (from, to) = (self.quiet_from, self.quiet_to);
+        self.quiet_on && if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    data_dir_in(&dirs::config_dir().unwrap_or_else(std::env::temp_dir))
+}
+
+fn data_dir_in(base: &Path) -> PathBuf {
+    let dir = base.join("DotCrew");
+    if !dir.exists() {
+        // Carry over what was saved under the app's earlier names, newest first.
+        if let Some(old) = ["AgentPulse", "AgentDeck"].map(|n| base.join(n)).into_iter().find(|d| d.exists()) {
+            let _ = std::fs::rename(old, &dir);
+        }
+    }
+    dir
+}
+
+/// Written next to the old file first, so that a crash never leaves half a file.
+pub fn write(name: &str, text: &str) {
+    let dir = data_dir();
+    // Several status lines can write at the same time.
+    let new = dir.join(format!("{name}.{}", std::process::id()));
+    let done = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&new, text)).and_then(|_| std::fs::rename(&new, dir.join(name)));
+    if let Err(e) = done {
+        eprintln!("could not save {name}: {e}");
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Store {
+    pub clipboard: Vec<ClipEntry>,
+    pub note: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ClipEntry {
+    pub text: String,
+    pub at: i64,
+}
+
+impl Store {
+    pub fn load() -> Store {
+        let saved = std::fs::read_to_string(data_dir().join("store.json")).ok();
+        saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) {
+        write("store.json", &serde_json::to_string(self).unwrap_or_default());
+    }
+}
+
+/// Small translation helper: Korean first, English second.
+pub fn tr(lang: Lang, ko: &'static str, en: &'static str) -> &'static str {
+    match lang {
+        Lang::Ko => ko,
+        Lang::En => en,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_choices_are_kept() {
+        let s = Settings::from_json(
+            r#"{"language": "Ko", "poll_interval": 10.0, "header_provider": "Gemini", "open_with": "VSCode", "completion_sound": "Hero",
+                "show_idle_sessions": false, "notify_on_error": false, "quiet_start": 23, "launch_at_login": true, "list_style": "Flat"}"#,
+        )
+        .unwrap();
+        assert_eq!((s.language, s.opener.as_str(), s.show_resting, s.tell_failed), (Lang::Ko, "com.microsoft.VSCode", false, false));
+        assert_eq!((s.sound_turn.as_str(), s.sound_done.as_str(), s.done_after_secs), ("knock", "star", 0));
+        assert_eq!((s.quiet_from, s.quiet_to, s.launch_at_login, s.list_style), (23, 8, true, ListStyle::Flat));
+        let silent = Settings::from_json(r#"{"completion_sound": "none"}"#).unwrap();
+        assert_eq!((silent.sound_turn.as_str(), silent.sound_done.as_str()), ("none", "none"));
+    }
+
+    #[test]
+    fn one_bad_value_does_not_reset_the_rest() {
+        let s = Settings::from_json(r#"{"language": "Klingon", "quiet_on": true, "pixel": 7, "on_top": true}"#).unwrap();
+        assert_eq!((s.language, s.quiet_on, s.on_top, s.pixel), (Lang::En, true, true, Pixel::default()));
+        let full = Settings { figures: HashMap::from([("a".into(), 5)]), ..s };
+        assert_eq!(Settings::from_json(&serde_json::to_string(&full).unwrap()), Some(full));
+        assert_eq!(Settings::from_json("{"), None);
+    }
+
+    #[test]
+    fn quiet_hours_can_cross_midnight() {
+        let at = |from, to, hour| Settings { quiet_on: true, quiet_from: from, quiet_to: to, ..Default::default() }.is_quiet(hour);
+        assert!(at(22, 8, 23) && at(22, 8, 0) && !at(22, 8, 8) && !at(22, 8, 21));
+        assert!(at(9, 12, 9) && !at(9, 12, 12) && !at(9, 9, 9), "the same start and end is no time at all");
+        assert!(!Settings::default().is_quiet(23));
+    }
+
+    #[test]
+    fn settings_follow_the_new_name() {
+        let base = std::env::temp_dir().join(format!("dotcrew-settings-{}", std::process::id()));
+        for (name, text) in [("AgentPulse", "newer"), ("AgentDeck", "older")] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+            std::fs::write(base.join(name).join("settings.json"), text).unwrap();
+        }
+        let read = |dir: PathBuf| std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert_eq!(read(data_dir_in(&base)), "newer");
+        assert!(!base.join("AgentPulse").exists());
+        assert_eq!(read(data_dir_in(&base)), "newer", "a second start changes nothing");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

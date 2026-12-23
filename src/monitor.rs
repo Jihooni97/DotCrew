@@ -1,0 +1,660 @@
+//! Finds the transcripts and the running agents, and puts together what the app shows.
+
+use crate::cowork;
+use crate::crew;
+use crate::limits::Limits;
+use crate::services::CLAUDE_APP;
+use crate::transcript::{day, title_text, Ball, Counted, Tally, Transcript, PULSE_STEPS};
+use crate::turn::{self, Now, Run, Status};
+use chrono::{DateTime, Local, Utc};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// Days covered by the statistics, today included.
+pub const DAYS: i64 = 7;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Agent {
+    Claude,
+    Codex,
+}
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub key: String,
+    pub agent: Agent,
+    /// Where it was started: "Claude Code", "Claude 앱", "Codex".
+    pub origin: String,
+    /// What "open" opens: a folder, or the Claude app for Cowork.
+    pub project_path: String,
+    pub project_name: String,
+    /// What it is about; empty if the agent has not named it.
+    pub title: String,
+    /// An agent process for it still runs.
+    pub open: bool,
+    pub status: Status,
+    pub activity: String,
+    pub model: String,
+    pub modified: SystemTime,
+    /// With everything its helpers have spent.
+    pub spent: Tally,
+    pub helpers_spent: Tally,
+    pub last_text: String,
+    /// The command, file or question a waiting session asks about.
+    pub ask_detail: String,
+    pub waiting_since: Option<DateTime<Utc>>,
+    /// Names what happened last, so that nobody hears about it twice.
+    pub moment: String,
+    /// How long the last turn took, in seconds.
+    pub turn_secs: f64,
+    /// The person ended the last turn.
+    pub stopped: bool,
+    pub pulse: [u16; PULSE_STEPS],
+    /// Agents that work for this one.
+    pub helpers: Vec<Session>,
+}
+
+impl Session {
+    /// Open, but with nothing to do.
+    pub fn sleeps(&self) -> bool {
+        self.open && matches!(self.status, Status::Done | Status::Resting)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProjectStat {
+    pub name: String,
+    pub sessions: u32,
+    pub spent: Tally,
+}
+
+/// What one agent has used.
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    pub today: Tally,
+    pub week: Tally,
+    /// Tokens of the week by model, most first.
+    pub models: Vec<(String, Tally)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub projects: Vec<ProjectStat>,
+    pub hours: [u32; 24],
+    /// Label and tokens, oldest first.
+    pub days: Vec<(String, u64)>,
+    pub sessions: u32,
+    pub claude: Usage,
+    pub codex: Usage,
+}
+
+impl Stats {
+    pub fn today(&self) -> Tally {
+        let mut sum = self.claude.today;
+        sum.add(&self.codex.today);
+        sum
+    }
+    pub fn week(&self) -> Tally {
+        let mut sum = self.claude.week;
+        sum.add(&self.codex.week);
+        sum
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub sessions: Vec<Session>,
+    pub stats: Stats,
+    pub claude_limits: Option<Limits>,
+    pub codex_limits: Option<Limits>,
+    pub scanned_at: Option<DateTime<Local>>,
+}
+
+/// Running agent processes by the folder they were started in.
+#[derive(Default)]
+struct Processes {
+    count: HashMap<(Agent, String), usize>,
+    /// When the programs they started began, in unix seconds.
+    children: HashMap<(Agent, String), Vec<i64>>,
+}
+
+impl Processes {
+    fn run(&self, agent: Agent, folder: &str, asked_at: DateTime<Utc>) -> Run {
+        let key = (agent, folder.to_string());
+        if !self.count.contains_key(&key) {
+            return Run::Unknown;
+        }
+        // Start times are whole seconds, and an entry can be written a little late.
+        let from = asked_at.timestamp() - 3;
+        let started = self.children.get(&key).is_some_and(|v| v.iter().any(|t| *t >= from));
+        if started { Run::Started } else { Run::NotStarted }
+    }
+}
+
+/// All transcripts below `dir` that changed after `since`.
+fn transcripts(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, SystemTime)>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        // Links are not followed, so there is no way to go around in circles.
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => transcripts(&path, since, out),
+            Ok(t) if t.is_file() && path.extension().is_some_and(|x| x == "jsonl") => {
+                if let Some(at) = entry.metadata().and_then(|m| m.modified()).ok().filter(|at| *at >= since) {
+                    out.push((path, at));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn last_part(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(|| path.into(), |n| n.to_string_lossy().into())
+}
+
+fn quiet_for(at: SystemTime) -> f64 {
+    SystemTime::now().duration_since(at).unwrap_or_default().as_secs_f64()
+}
+
+fn seconds_since(at: DateTime<Utc>) -> f64 {
+    ((Utc::now() - at).num_milliseconds() as f64 / 1000.0).max(0.0)
+}
+
+/// What wrote a transcript, as far as its place tells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    Usual,
+    Xcode,
+    Cowork,
+}
+
+struct Found {
+    agent: Agent,
+    place: Place,
+    path: PathBuf,
+    at: SystemTime,
+}
+
+/// The name a session goes by: that of its transcript, for Codex only the end of it.
+fn id_of(agent: Agent, path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let start = if agent == Agent::Codex { stem.len().saturating_sub(36) } else { 0 };
+    stem.get(start..).unwrap_or(&stem).into()
+}
+
+/// The session that the writer of this transcript helps. Claude Code keeps those of helpers in
+/// "<session>/subagents", some of them in folders below that.
+fn boss_of(path: &Path, t: &Transcript) -> Option<String> {
+    let folder = path.ancestors().skip(1).find(|d| d.ends_with("subagents")).and_then(Path::parent).and_then(Path::file_name);
+    folder.map(|n| n.to_string_lossy().into()).or_else(|| Some(t.works_for.clone()).filter(|b| !b.is_empty()))
+}
+
+fn project_name(place: Place, t: &Transcript) -> String {
+    if place == Place::Cowork { cowork::NAME.into() } else { last_part(&t.project_folder) }
+}
+
+fn origin(agent: Agent, started_from: &str, place: Place, ko: bool) -> String {
+    match (agent, started_from) {
+        (Agent::Codex, _) => "Codex",
+        _ if place == Place::Xcode => "Claude · Xcode",
+        _ if place == Place::Cowork && ko => "Claude 앱",
+        _ if place == Place::Cowork => "Claude app",
+        (_, "claude-desktop") if ko => "Claude 앱",
+        (_, "claude-desktop") => "Claude app",
+        _ => "Claude Code",
+    }
+    .into()
+}
+
+/// Codex keeps the titles of its sessions in one list, apart from the transcripts.
+#[derive(Default)]
+struct CodexTitles {
+    read: Option<(SystemTime, u64)>,
+    by_id: HashMap<String, String>,
+}
+
+impl CodexTitles {
+    fn refresh(&mut self, file: &Path) {
+        let now = std::fs::metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if now != self.read {
+            self.read = now;
+            self.by_id = Self::parse(&std::fs::read_to_string(file).unwrap_or_default());
+        }
+    }
+
+    /// A new title is added at the end.
+    fn parse(list: &str) -> HashMap<String, String> {
+        let entries = list.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+        entries.filter_map(|e| Some((e.get("id")?.as_str()?.to_string(), title_text(e.get("thread_name")?.as_str()?)))).collect()
+    }
+
+    fn of(&self, path: &Path) -> String {
+        self.by_id.get(&id_of(Agent::Codex, path)).cloned().unwrap_or_default()
+    }
+}
+
+pub struct Monitor {
+    files: HashMap<PathBuf, Transcript>,
+    codex_titles: CodexTitles,
+    cowork_titles: cowork::Titles,
+    counted: Counted,
+    sys: sysinfo::System,
+}
+
+impl Monitor {
+    pub fn new() -> Self {
+        Monitor {
+            files: HashMap::new(),
+            codex_titles: CodexTitles::default(),
+            cowork_titles: cowork::Titles::default(),
+            counted: Counted::default(),
+            sys: sysinfo::System::new(),
+        }
+    }
+
+    fn processes(&mut self) -> Processes {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet);
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+        let mut found = Processes::default();
+        let mut agents = HashMap::new();
+        for (pid, p) in self.sys.processes() {
+            // Installed with npm, the program is Node and the agent its first argument.
+            let mut names = vec![p.name().to_string_lossy().to_string()];
+            names.extend(p.cmd().iter().take(2).map(|a| last_part(&a.to_string_lossy())));
+            let is = |wanted: &str| names.iter().any(|n| n == wanted);
+            let agent = if is("claude") {
+                Agent::Claude
+            } else if is("codex") {
+                Agent::Codex
+            } else {
+                continue;
+            };
+            // Our own question about the login is no session.
+            let asks_login = p.cmd().iter().any(|a| a == "auth" || a == "login");
+            if let (Some(folder), false) = (p.cwd(), asks_login) {
+                agents.insert(*pid, (agent, folder.to_string_lossy().to_string()));
+            }
+        }
+        for (pid, key) in &agents {
+            // A starter script and the agent it started are one session.
+            let parent = self.sys.process(*pid).and_then(|p| p.parent());
+            if parent.is_none_or(|pp| agents.get(&pp) != Some(key)) {
+                *found.count.entry(key.clone()).or_default() += 1;
+            }
+        }
+        for (pid, p) in self.sys.processes() {
+            if let Some(key) = p.parent().and_then(|pp| agents.get(&pp)).filter(|_| !agents.contains_key(pid)) {
+                found.children.entry(key.clone()).or_default().push(p.start_time() as i64);
+            }
+        }
+        found
+    }
+
+    pub fn scan(&mut self, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
+        self.scan_in(&dirs::home_dir().unwrap_or_default(), show_resting, watch_codex, ko)
+    }
+
+    fn scan_in(&mut self, home: &Path, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
+        let since = SystemTime::now() - Duration::from_secs(DAYS as u64 * 86400);
+        const XCODE: &str = "Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/projects";
+        let mut places = vec![
+            (Agent::Claude, Place::Usual, home.join(".claude/projects")),
+            (Agent::Claude, Place::Xcode, home.join(XCODE)),
+        ];
+        places.extend(cowork::places(home).into_iter().map(|p| (Agent::Claude, Place::Cowork, p)));
+        if watch_codex {
+            places.push((Agent::Codex, Place::Usual, home.join(".codex/sessions")));
+        }
+        let mut found = Vec::new();
+        for (agent, place, dir) in places {
+            let mut files = Vec::new();
+            transcripts(&dir, since, &mut files);
+            found.extend(files.into_iter().map(|(path, at)| Found { agent, place, path, at }));
+        }
+        // Oldest first: a copy must not take the tokens of the session it was copied from.
+        found.sort_by_key(|f| f.at);
+        for f in &found {
+            self.files.entry(f.path.clone()).or_default().catch_up(&f.path, f.agent == Agent::Codex, &mut self.counted);
+        }
+        let there: HashSet<&PathBuf> = found.iter().map(|f| &f.path).collect();
+        self.files.retain(|path, _| there.contains(path));
+
+        if watch_codex {
+            self.codex_titles.refresh(&home.join(".codex/session_index.jsonl"));
+        }
+
+        // Newest first: of the sessions in one folder, as many are open as agents run there.
+        let processes = self.processes();
+        let mut left = processes.count.clone();
+        let mut sessions = Vec::new();
+        let mut helpers: HashMap<String, Vec<Session>> = HashMap::new();
+        let mut helpers_spent: HashMap<(Agent, String), Tally> = HashMap::new();
+        for f in &found {
+            let t = &self.files[&f.path];
+            if let Some(boss) = boss_of(&f.path, t) {
+                helpers_spent.entry((f.agent, boss)).or_default().add(&t.total());
+            }
+        }
+        for Found { agent, place, path, at: modified } in found.iter().rev() {
+            let t = &self.files[path];
+            let boss = boss_of(path, t);
+            let helper = t.is_helper || boss.is_some();
+            // The process stays in the folder it was started in, whatever folder the agent works in.
+            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, f.to_string())).is_some_and(|n| *n > 0));
+            let open = home_folder.is_some();
+            if let (Some(folder), false) = (home_folder, helper) {
+                *left.get_mut(&(*agent, folder.clone())).unwrap() -= 1;
+            }
+            let run = match (home_folder, t.calls.first()) {
+                (Some(folder), Some(call)) => processes.run(*agent, folder, call.at),
+                _ => Run::Unknown,
+            };
+            let quiet = quiet_for(*modified);
+            let since = t.asked_at().map_or(0.0, seconds_since);
+            let status = turn::status(t, since, Now { quiet, open, run });
+            if status == Status::Resting && (!open || helper || t.ball == Ball::Nobody) {
+                continue;
+            }
+            let title = match (agent, place) {
+                (Agent::Codex, _) => self.codex_titles.of(path),
+                (_, Place::Cowork) => Some(self.cowork_titles.of(path)).filter(|t| !t.is_empty()).unwrap_or_else(|| t.title.clone()),
+                _ => t.title.clone(),
+            };
+            let helpers_spent = helpers_spent.get(&(*agent, id_of(*agent, path))).filter(|_| !helper).copied().unwrap_or_default();
+            let mut spent = t.total();
+            spent.add(&helpers_spent);
+            let session = Session {
+                key: path.to_string_lossy().into(),
+                agent: *agent,
+                origin: origin(*agent, &t.started_from, *place, ko),
+                project_path: if *place == Place::Cowork { CLAUDE_APP.into() } else { t.project_folder.clone() },
+                project_name: project_name(*place, t),
+                title,
+                open,
+                status,
+                activity: activity(t, status, ko),
+                model: t.model.clone(),
+                modified: *modified,
+                spent,
+                helpers_spent,
+                last_text: t.answer.clone(),
+                ask_detail: t.calls.first().map(|c| c.detail.clone()).unwrap_or_default(),
+                waiting_since: t.asked_at().filter(|_| status == Status::YourTurn),
+                moment: moment(t, status),
+                turn_secs: t.turn_began.zip(t.last_at).map_or(0.0, |(a, b)| (b - a).num_seconds() as f64),
+                stopped: t.stopped,
+                pulse: t.pulse(),
+                helpers: vec![],
+            };
+            match boss {
+                // Codex helpers check the work of their session and have nothing to tell the person.
+                Some(id) if status.is_active() && *agent == Agent::Claude => helpers.entry(id).or_default().push(session),
+                _ if helper => {}
+                _ => sessions.push(session),
+            }
+        }
+        for s in &mut sessions {
+            if let Some(list) = helpers.remove(&id_of(s.agent, Path::new(&s.key))) {
+                take_in(s, list, ko);
+            }
+        }
+        sessions.retain(|s| show_resting || s.status != Status::Resting);
+        sessions.sort_by_key(|s| (s.status.order(), std::cmp::Reverse(s.modified)));
+        let codex_limits = self.files.values().filter_map(|t| t.limits.as_ref()).max_by_key(|l| l.at).cloned();
+        Snapshot { sessions, stats: self.stats(&found), claude_limits: Limits::load_claude(), codex_limits, scanned_at: Some(Local::now()) }
+    }
+
+    fn stats(&self, found: &[Found]) -> Stats {
+        let today = day(Utc::now());
+        let in_range = |d: i64| today - d < DAYS;
+        let mut out = Stats::default();
+        let mut projects: HashMap<String, ProjectStat> = HashMap::new();
+        let mut days: HashMap<i64, u64> = HashMap::new();
+        let mut models: HashMap<(Agent, &str), Tally> = HashMap::new();
+        for Found { agent, place, path, .. } in found {
+            let t = &self.files[path];
+            for ((_, hour), n) in t.hours.iter().filter(|((d, _), _)| in_range(*d)) {
+                out.hours[*hour as usize] += n;
+            }
+            let name = project_name(*place, t);
+            let project = projects.entry(name.clone()).or_insert_with(|| ProjectStat { name, ..Default::default() });
+            if !t.is_helper && boss_of(path, t).is_none() && t.last_at.is_some_and(|at| in_range(day(at))) {
+                project.sessions += 1;
+                out.sessions += 1;
+            }
+            let usage = if *agent == Agent::Codex { &mut out.codex } else { &mut out.claude };
+            for ((d, model), tally) in t.spent.iter().filter(|((d, _), _)| in_range(*d)) {
+                usage.week.add(tally);
+                if *d == today {
+                    usage.today.add(tally);
+                }
+                project.spent.add(tally);
+                *days.entry(*d).or_default() += tally.tokens();
+                models.entry((*agent, model)).or_default().add(tally);
+            }
+        }
+        for ((agent, model), tally) in models {
+            let usage = if agent == Agent::Codex { &mut out.codex } else { &mut out.claude };
+            usage.models.push((model.into(), tally));
+        }
+        for usage in [&mut out.claude, &mut out.codex] {
+            usage.models.sort_by(|a, b| b.1.tokens().cmp(&a.1.tokens()).then(a.0.cmp(&b.0)));
+        }
+        out.projects = projects.into_values().filter(|p| p.spent.tokens() > 0).collect();
+        out.projects.sort_by(|a, b| b.spent.tokens().cmp(&a.spent.tokens()).then(a.name.cmp(&b.name)));
+        out.days = (today - DAYS + 1..=today)
+            .map(|d| {
+                let date = chrono::NaiveDate::default() + chrono::Duration::days(d);
+                (date.format("%-m/%-d").to_string(), days.get(&d).copied().unwrap_or(0))
+            })
+            .collect();
+        out
+    }
+}
+
+fn activity(t: &Transcript, status: Status, ko: bool) -> String {
+    match status {
+        Status::Working => t.calls.first().map_or_else(|| turn::thinking(ko), |c| c.kind.doing(ko)),
+        Status::YourTurn => t.calls.first().map(|c| c.kind.asking(ko)).unwrap_or_default(),
+        Status::Failed => (if ko { "에러로 멈췄어요" } else { "Stopped by an error" }).into(),
+        Status::Done | Status::Resting => String::new(),
+    }
+}
+
+fn moment(t: &Transcript, status: Status) -> String {
+    let at = |d: Option<DateTime<Utc>>| d.map_or(0, |d| d.timestamp_millis());
+    match status {
+        Status::YourTurn => format!("ask {}", t.calls.first().map_or("", |c| &c.id)),
+        Status::Failed => format!("failed {}", at(t.last_at)),
+        Status::Done => format!("done {}", at(t.turn_began)),
+        Status::Working | Status::Resting => String::new(),
+    }
+}
+
+/// A session is as busy as its helpers, and their questions are its questions.
+fn take_in(s: &mut Session, list: Vec<Session>, ko: bool) {
+    if let Some(asks) = list.iter().find(|h| h.status == Status::YourTurn).filter(|_| s.status != Status::YourTurn) {
+        s.status = asks.status;
+        s.activity = asks.activity.clone();
+        s.ask_detail = asks.ask_detail.clone();
+        s.waiting_since = asks.waiting_since;
+        s.moment = asks.moment.clone();
+    } else if matches!(s.status, Status::Done | Status::Resting) {
+        s.status = Status::Working;
+        s.activity = turn::Kind::Helper.doing(ko);
+        s.moment.clear();
+    }
+    s.helpers = list;
+}
+
+/// The figure of a project: the chosen one, or the one that belongs to its name.
+pub fn figure_of(chosen: &HashMap<String, u32>, project: &str) -> u32 {
+    chosen.get(project).copied().unwrap_or_else(|| crew::number(project))
+}
+
+pub fn fmt_tokens(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_949 => format!("{:.1}k", n as f64 / 1e3),
+        999_950..=999_949_999 => format!("{:.1}M", n as f64 / 1e6),
+        _ => format!("{:.1}B", n as f64 / 1e9),
+    }
+}
+
+/// "12초", "3분", "2시간" / "12s", "3m", "2h"
+pub fn span(secs: f64, ko: bool) -> String {
+    let s = secs as u64;
+    let (n, k, e) = match s {
+        0..=59 => (s, "초", "s"),
+        60..=3599 => (s / 60, "분", "m"),
+        3600..=86399 => (s / 3600, "시간", "h"),
+        _ => (s / 86400, "일", "d"),
+    };
+    format!("{n}{}", if ko { k } else { e })
+}
+
+pub fn fmt_ago(t: SystemTime, ko: bool) -> String {
+    format!("{}{}", span(quiet_for(t), ko), if ko { " 전" } else { " ago" })
+}
+
+/// How long something has lasted: "2분째", "2m".
+pub fn fmt_waited(since: DateTime<Utc>, ko: bool) -> String {
+    format!("{}{}", span(seconds_since(since), ko), if ko { "째" } else { "" })
+}
+
+/// Sample sessions for design work: run a debug build with DOTCREW_DEMO=1.
+#[cfg(any(test, debug_assertions))]
+pub fn demo_sessions(ko: bool) -> Vec<Session> {
+    use turn::Kind;
+    let title = |seed: u16| match seed {
+        3 => ("결제 테이블 마이그레이션", "Migrate the payments table"),
+        4 => ("로그인 화면을 새 디자인으로 바꾸고 다크 모드에서도 잘 보이는지 확인하기", "Move the login screen to the new design and check that it also looks right in dark mode"),
+        6 => ("설치 문서 정리", "Tidy up the install guide"),
+        7 => ("환불 API 테스트 추가", "Add tests for the refund API"),
+        9 => ("출시 소식 글 초안", "Draft the launch post"),
+        _ => ("", ""),
+    };
+    let make = |name: &str, status, activity: String, ago: u64, tokens: u64, usd: f64, text: &str, detail: &str, seed: u16| {
+        let codex = name == "blog";
+        let agent = if codex { Agent::Codex } else { Agent::Claude };
+        Session {
+            key: format!("demo-{name}-{seed}"),
+            agent,
+            origin: origin(agent, "cli", Place::Usual, ko),
+            project_path: String::new(),
+            project_name: name.to_string(),
+            title: (if ko { title(seed).0 } else { title(seed).1 }).into(),
+            open: true,
+            status,
+            activity,
+            model: if codex { "gpt-6.2-sol" } else { "claude-opus-5-6" }.to_string(),
+            modified: SystemTime::now() - Duration::from_secs(ago),
+            spent: Tally { again: tokens, usd, ..Default::default() },
+            helpers_spent: Tally::default(),
+            last_text: text.to_string(),
+            ask_detail: detail.to_string(),
+            waiting_since: Some(Utc::now() - chrono::Duration::seconds(ago as i64)),
+            moment: String::new(),
+            turn_secs: 0.0,
+            stopped: false,
+            pulse: std::array::from_fn(|i| if seed == 0 { 0 } else { ((i as u16 * 7 + seed * 5) % 11).saturating_sub(4) }),
+            helpers: vec![],
+        }
+    };
+    let mut app = make("mobile-app", Status::Working, Kind::Change.doing(ko), 3, 6_400_000, 9.73, "", "", 4);
+    app.helpers = vec![make("helper", Status::Working, Kind::Look.doing(ko), 6, 0, 0.0, "", "", 2)];
+    let failed = if ko { "에러로 멈췄어요" } else { "Stopped by an error" };
+    vec![
+        make("payment-server", Status::YourTurn, Kind::Command.asking(ko), 130, 18_400_000, 28.46, "", "npm run migrate -- --env staging", 3),
+        make("docs", Status::Failed, failed.into(), 40, 900_000, 0.41, "API Error: 529 overloaded", "", 6),
+        app,
+        make("payment-server", Status::Working, Kind::Command.doing(ko), 11, 3_100_000, 4.82, "", "", 7),
+        make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요.", "", 9),
+        make("runcat-snowfall", Status::Resting, String::new(), 900, 2_800_000, 4.29, "", "", 0),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_has_run_if_the_agent_started_something_since() {
+        let at = |s: i64| DateTime::from_timestamp(s, 0).unwrap();
+        let key = |f: &str| (Agent::Claude, f.to_string());
+        let p = Processes {
+            count: HashMap::from([(key("/a"), 1), (key("/b"), 1)]),
+            children: HashMap::from([(key("/a"), vec![100, 200])]),
+        };
+        assert_eq!(p.run(Agent::Claude, "/a", at(202)), Run::Started);
+        assert_eq!(p.run(Agent::Claude, "/a", at(204)), Run::NotStarted);
+        assert_eq!(p.run(Agent::Claude, "/b", at(1)), Run::NotStarted);
+        assert_eq!(p.run(Agent::Codex, "/a", at(1)), Run::Unknown);
+        assert_eq!(p.run(Agent::Claude, "/c", at(1)), Run::Unknown);
+    }
+
+    #[test]
+    fn codex_titles_come_from_its_list() {
+        let id = "01a2a133-43fa-7332-aa9f-b33219ee22ea";
+        let list = format!("{{\"id\":\"{id}\",\"thread_name\":\"Old\"}}\nhalf a li\n{{\"id\":\"{id}\",\"thread_name\":\"러너 게임\"}}\n");
+        let titles = CodexTitles { by_id: CodexTitles::parse(&list), ..Default::default() };
+        assert_eq!(titles.of(Path::new(&format!("/s/rollout-2026-12-23T13-40-00-{id}.jsonl"))), "러너 게임");
+        assert_eq!(titles.of(Path::new("/s/짧은 이름.jsonl")), "");
+    }
+
+    /// One answer of 1000 tokens that ends the turn.
+    fn answer(id: &str, folder: &str) -> String {
+        let now = Utc::now().to_rfc3339();
+        format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"{now}\",\"cwd\":\"{folder}\",\"message\":{{\"id\":\"{id}\",\"model\":\"claude-opus-5-6\",\"stop_reason\":\"end_turn\",\"content\":[],\"usage\":{{\"output_tokens\":1000}}}}}}\n"
+        )
+    }
+
+    #[test]
+    fn a_session_pays_for_its_helpers() {
+        let home = std::env::temp_dir().join(format!("dotcrew-pay-{}", std::process::id()));
+        let project = home.join(".claude/projects/-u-App");
+        let below = project.join("one/subagents/workflows/w1");
+        std::fs::create_dir_all(&below).unwrap();
+        std::fs::write(project.join("one.jsonl"), answer("a", "/u/App")).unwrap();
+        std::fs::write(project.join("two.jsonl"), answer("b", "/u/App")).unwrap();
+        std::fs::write(project.join("one/subagents/agent-1.jsonl"), answer("c", "/u/App")).unwrap();
+        std::fs::write(below.join("agent-2.jsonl"), answer("d", "/u/App")).unwrap();
+        let snap = Monitor::new().scan_in(&home, true, true, true);
+        std::fs::remove_dir_all(&home).unwrap();
+        let of = |name: &str| snap.sessions.iter().find(|s| s.key.ends_with(name)).map(|s| (s.spent.tokens(), s.helpers_spent.tokens()));
+        assert_eq!((of("one.jsonl"), of("two.jsonl"), snap.sessions.len()), (Some((3000, 2000)), Some((1000, 0)), 2));
+        assert_eq!((snap.stats.week().tokens(), snap.stats.sessions), (4000, 2), "nothing counts twice");
+    }
+
+    #[test]
+    fn cowork_tasks_are_sessions() {
+        let (home, short, _) = cowork::tests::sample_home("scan");
+        std::fs::write(&short, answer("a", "/sessions/kind-old-fox")).unwrap();
+        let snap = Monitor::new().scan_in(&home, true, true, true);
+        std::fs::remove_dir_all(&home).unwrap();
+        let [s] = &snap.sessions[..] else { panic!("{:?}", snap.sessions) };
+        assert_eq!((s.project_name.as_str(), s.title.as_str(), s.origin.as_str()), ("Cowork", "짧은 이름", "Claude 앱"));
+        assert_eq!((s.status, s.project_path.as_str()), (Status::Done, CLAUDE_APP));
+        assert_eq!(snap.stats.projects[0].name, "Cowork");
+    }
+
+    #[test]
+    fn helpers_speak_through_their_session() {
+        let demo = demo_sessions(true);
+        let (asks, works) = (demo[0].clone(), demo[3].clone());
+        let mut s = demo[4].clone();
+        take_in(&mut s, vec![works.clone()], true);
+        assert_eq!((s.status, s.activity.as_str()), (Status::Working, "도우미와 나눠서 하는 중"));
+        take_in(&mut s, vec![works, asks], true);
+        assert_eq!((s.status, s.ask_detail.as_str(), s.helpers.len()), (Status::YourTurn, "npm run migrate -- --env staging", 2));
+    }
+
+    #[test]
+    fn numbers_are_short() {
+        assert_eq!([999, 1_000, 999_949, 999_950, 5_500_000_000].map(fmt_tokens), ["999", "1.0k", "999.9k", "1.0M", "5.5B"]);
+        assert_eq!((span(59.9, true), span(3600.0, true), span(200_000.0, false)), ("59초".into(), "1시간".into(), "2d".into()));
+    }
+}

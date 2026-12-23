@@ -1,0 +1,42 @@
+[package]
+name = "dotcrew"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Jihooni97/DotCrew"
+description = "A desktop dashboard that shows what your AI coding agents are doing and when it is your turn."
+
+[[bin]]
+name = "dotcrew"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+epaint = { version = "0.38", features = ["color_fonts"] }
+serde = { version = "1", features = ["derive"] }
+# The order of the entries in other programs' settings must stay.
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+arboard = { version = "3", default-features = false }
+memmap2 = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+tray-icon = { version = "0.27", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSAppearance",
+  "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont",
+  "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSResponder", "NSScreen", "NSStatusBarButton",
+  "NSStatusItem", "NSStringDrawing", "NSText", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"
+] }
+block2 = "0.6"
+objc2-user-notifications = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
+
+[profile.release]
+opt-level = 2
