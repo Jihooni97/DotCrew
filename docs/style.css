@@ -25,7 +25,7 @@ nav{display:flex;justify-content:space-between;align-items:center;height:76px;fo
 .github{padding:8px 0}
 .hero{min-height:clamp(470px,46vw,600px);padding-top:clamp(20px,4vw,56px)}
 h1{line-height:0;font-size:0}
-h1 svg{width:min(100%,500px);height:auto;display:block}
+h1 svg{width:min(46vw,500px);height:auto;display:block}
 .hero p{font-size:clamp(18px,1.9vw,22px);font-weight:600;margin:26px 0 24px;text-shadow:0 1px 4px #0f1433}
 .hero small{display:block;margin-top:16px;font-size:14px;color:#cfcde4;text-shadow:0 1px 4px #0f1433}
 .primary{display:inline-block;background:var(--gold);color:#2a1408;font-weight:700;font-size:16px;padding:13px 22px;border-radius:10px;box-shadow:0 4px 0 #a8703c;transition:transform .12s,background-color .12s}
@@ -93,13 +93,16 @@ footer{display:flex;justify-content:space-between;gap:14px 30px;flex-wrap:wrap;m
   .play{grid-template-columns:1fr;gap:28px}
   .facts{grid-template-columns:1fr;gap:20px}
 }
+/* The fire moves below the words; page.js uses the same width. */
+@media(max-width:760px){
+  .hero{min-height:640px;padding-top:18px}
+  h1 svg{width:min(100%,330px)}
+}
 @media(max-width:600px){
   section{padding-top:64px}
   nav{height:64px;font-size:14px}
   .actions{gap:12px}
   .languages button{padding:8px 7px}
-  .hero{min-height:640px;padding-top:18px}
-  h1 svg{width:min(100%,330px)}
   .crew canvas{width:52px;height:52px}
   .crew button{font-size:13px}
   .states{width:100%}

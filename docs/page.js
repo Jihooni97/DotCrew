@@ -107,7 +107,7 @@ const ridge = (x, seed, wide) => Math.sin(x / wide + seed) + .5 * Math.sin(x / w
 function scene() {
   const canvas = $('#sky'), box = canvas.getBoundingClientRect();
   if (!box.width) return;
-  const narrow = box.width < 700, unit = narrow ? 3 : 4;
+  const narrow = matchMedia('(max-width:760px)').matches, unit = narrow ? 3 : 4;
   const w = Math.ceil(box.width / unit), h = Math.ceil(box.height / unit);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const ctx = canvas.getContext('2d');
@@ -142,7 +142,7 @@ function scene() {
   }
 
   // Firelight on the ground, in steps.
-  const big = 2, fx = narrow ? Math.round(w / 2) : Math.round(w * .755), fy = ground + 7;
+  const big = 2, fx = narrow ? Math.round(w / 2) : Math.min(Math.round(w * .755), w - 64), fy = ground + 7;
   ctx.fillStyle = '#271a18';
   ctx.fillRect(0, ground, w, h - ground);
   const flicker = frame % 2;
