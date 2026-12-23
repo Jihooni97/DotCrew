@@ -77,6 +77,8 @@ pub struct Settings {
     pub quiet_to: u32,
     pub keep_awake: KeepAwake,
     pub launch_at_login: bool,
+    /// Ask GitHub once a day whether there is a new version.
+    pub look_for_updates: bool,
     /// Character for the app icon, the logo and the menu bar.
     pub pixel: Pixel,
     pub lights: Lights,
@@ -115,6 +117,7 @@ impl Default for Settings {
             quiet_to: 8,
             keep_awake: KeepAwake::Off,
             launch_at_login: false,
+            look_for_updates: true,
             pixel: Default::default(),
             lights: Default::default(),
             show_in_menu_bar: true,
@@ -227,6 +230,9 @@ pub fn write(name: &str, text: &str) {
 pub struct Store {
     pub clipboard: Vec<ClipEntry>,
     pub note: String,
+    /// Tags of the new versions that were announced, and whose line in the window was closed.
+    pub update_told: String,
+    pub update_closed: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

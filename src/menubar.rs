@@ -9,6 +9,7 @@ use crate::panel::{self, Entry, Gauge, Part, Tone};
 use crate::pixels::{self, Counts, Inks, Lights, Pixel};
 use crate::settings::{tr, Lang};
 use crate::turn::Status;
+use crate::updates::Update;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{sel, AllocAnyThread, MainThreadMarker, MainThreadOnly};
@@ -45,12 +46,15 @@ pub enum Action {
     /// Show the limits, and how to log in.
     ShowUsage,
     OpenProject(String),
+    /// Open the page of the new version.
+    GetUpdate,
     Quit,
 }
 
 const ID_SHOW: &str = "show";
 const ID_USAGE: &str = "usage";
 const ID_QUIT: &str = "quit";
+const ID_UPDATE: &str = "update";
 const ID_MORE: &str = "more";
 /// Followed by the session, since two of them can be in one project, and by what to open.
 const ID_PROJECT: &str = "project:";
@@ -59,6 +63,7 @@ fn action(id: &str) -> Option<Action> {
     match id {
         ID_SHOW | ID_MORE => Some(Action::ShowWindow),
         _ if id.starts_with(ID_USAGE) => Some(Action::ShowUsage),
+        ID_UPDATE => Some(Action::GetUpdate),
         ID_QUIT => Some(Action::Quit),
         _ => {
             let (_, path) = id.strip_prefix(ID_PROJECT)?.split_once('\n')?;
@@ -67,7 +72,7 @@ fn action(id: &str) -> Option<Action> {
     }
 }
 
-pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, lang: Lang, figure: impl Fn(&str) -> u32) -> Model {
+pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, lang: Lang, update: Option<&Update>, figure: impl Fn(&str) -> u32) -> Model {
     let of = |f: &dyn Fn(&Session) -> bool| -> Vec<&Session> { snap.sessions.iter().filter(|s| f(s)).collect() };
     let mine = of(&|s| s.status.needs_you());
     let working = of(&|s| s.status == Status::Working);
@@ -89,6 +94,9 @@ pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, 
         if login == Login::Out {
             entries.push(entry(id, Part::Line { text: text.into() }));
         }
+    }
+    if let Some(update) = update {
+        entries.push(entry(ID_UPDATE, Part::Line { text: format!("{} {}", update.text(lang), tr(lang, "받기", "is out")) }));
     }
     let now = chrono::Utc::now().timestamp();
     let mut gauges = Vec::new();
@@ -143,7 +151,7 @@ pub fn picture() -> Option<Vec<u8>> {
     }
     let figure = |p: &str| crate::monitor::figure_of(&settings.figures, p);
     NSApplication::sharedApplication(MainThreadMarker::new()?);
-    panel::picture(&model(settings.pixel, settings.lights, &snap, Accounts::default(), settings.language, figure).entries)
+    panel::picture(&model(settings.pixel, settings.lights, &snap, Accounts::default(), settings.language, None, figure).entries)
 }
 
 /// Colors on a light or dark menu bar.
@@ -390,7 +398,7 @@ mod tests {
     use crate::monitor::demo_sessions;
 
     fn show(snap: &Snapshot, accounts: Accounts, lang: Lang) -> Model {
-        model(Pixel::Cat, Lights::Inside, snap, accounts, lang, |_| 7)
+        model(Pixel::Cat, Lights::Inside, snap, accounts, lang, None, |_| 7)
     }
 
     /// Each part as text: the lines of a card and what stands on its right.
@@ -447,6 +455,13 @@ mod tests {
         let windows = vec![window(300, 75.6, now + 900), window(10_080, 11.0, now - 1)];
         let snap = Snapshot { claude_limits: Some(crate::limits::Limits { windows, at: now }), ..Default::default() };
         assert_eq!(texts(&show(&snap, Accounts::default(), Lang::Ko))[1], "Claude 5시간 76");
+    }
+
+    #[test]
+    fn a_new_version_has_a_line() {
+        let m = model(Pixel::Cat, Lights::Inside, &Snapshot::default(), Accounts::default(), Lang::Ko, Some(&Update::demo()), |_| 7);
+        assert_eq!(texts(&m), ["모두 쉬는 중이에요", "새 버전 9.0.0 받기", "DotCrew 열기", "종료"]);
+        assert_eq!(action(&m.entries[1].id), Some(Action::GetUpdate));
     }
 
     #[test]

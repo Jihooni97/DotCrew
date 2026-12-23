@@ -8,6 +8,7 @@ use crate::notify;
 use crate::pixels::{self, Counts, Lights, Pixel};
 use crate::services::{self, KeepAwake, Metrics, MetricsProbe};
 use crate::settings::{tr, ClipEntry, KeepAwake as KeepAwakeMode, Lang, Settings, Store};
+use crate::updates::{self, Update};
 use chrono::{Local, Timelike, Utc};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ pub struct WorkerCfg {
     pub show_resting: bool,
     pub watch_codex: bool,
     pub ko: bool,
+    pub look_for_updates: bool,
 }
 
 #[derive(Default)]
@@ -35,6 +37,7 @@ pub struct Shared {
     pub snapshot: Snapshot,
     pub accounts: Accounts,
     pub metrics: Metrics,
+    pub update: Option<Update>,
 }
 
 pub struct DeckApp {
@@ -92,12 +95,14 @@ impl DeckApp {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
             ko: settings.language == Lang::Ko,
+            look_for_updates: settings.look_for_updates,
         }));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let refresh_now = Arc::new(Mutex::new(false));
         if !offline {
             notify::start();
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
+            spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
         }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
         DeckApp {
@@ -155,6 +160,7 @@ impl DeckApp {
         c.show_resting = self.settings.show_resting;
         c.watch_codex = self.settings.watch_codex;
         c.ko = self.settings.language == Lang::Ko;
+        c.look_for_updates = self.settings.look_for_updates;
     }
 
     /// A pixel character as a texture: its tile, or its menu bar item with this many lights and waiting ones.
@@ -175,6 +181,29 @@ impl DeckApp {
         monitor::figure_of(&self.settings.figures, project)
     }
 
+    /// The new version, if there is one and the person wants to know.
+    pub fn update(&self) -> Option<Update> {
+        self.shared.lock().unwrap().update.clone().filter(|_| self.settings.look_for_updates)
+    }
+
+    /// Each new version is announced once.
+    fn announce_update(&mut self) {
+        let Some(update) = self.update() else { return };
+        if self.store.update_told == update.name() || self.settings.is_quiet(Local::now().hour()) {
+            return;
+        }
+        let note = notify::Note {
+            id: "update".into(),
+            title: format!("DotCrew {}", update.name()),
+            subtitle: self.t("새 버전이 나왔어요", "A new version is out").into(),
+            body: self.t("누르면 받을 수 있는 페이지가 열려요", "Click to open the page where you can get it").into(),
+            opens: update.page(),
+        };
+        notify::send(note, "none".into());
+        self.store.update_told = update.name();
+        self.store.save();
+    }
+
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
         let (snap, accounts) = {
@@ -192,9 +221,11 @@ impl DeckApp {
         if self.shot_path.is_some() {
             return;
         }
+        self.announce_update();
 
+        let update = self.update();
         let model = self.settings.show_in_menu_bar.then(|| {
-            menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, |p| self.figure_of(p))
+            menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, update.as_ref(), |p| self.figure_of(p))
         });
         self.menu_bar.update(model);
         self.menu_bar.update_quit_key(self.settings.language);
@@ -204,6 +235,11 @@ impl DeckApp {
                 menubar::Action::ShowUsage => {
                     self.tab = Tab::Usage;
                     menubar::show_app();
+                }
+                menubar::Action::GetUpdate => {
+                    if let Some(update) = &update {
+                        services::open_page(&update.page());
+                    }
                 }
                 menubar::Action::OpenProject(path) => services::open_project(&path, &self.settings.opener),
                 menubar::Action::Quit => {
@@ -334,7 +370,7 @@ fn spawn_monitor(
             #[allow(unused_mut)]
             let mut snap = mon.scan(c.show_resting, c.watch_codex, c.ko);
             #[cfg(debug_assertions)]
-            // 1, or a login state to look at: missing, login
+            // 1, a login state to look at (missing, login), or update
             if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
                 use crate::accounts::Login;
                 snap.sessions = monitor::demo_sessions(c.ko);
@@ -343,6 +379,7 @@ fn spawn_monitor(
                     Some("login") => Login::Out,
                     _ => Login::In,
                 };
+                shared.lock().unwrap().update = (demo == "update").then(Update::demo);
                 if login != Login::In {
                     snap.stats.claude = Default::default();
                     snap.stats.codex = Default::default();
@@ -382,5 +419,20 @@ fn spawn_accounts(ctx: egui::Context, shared: Arc<Mutex<Shared>>) {
         shared.lock().unwrap().accounts = accounts;
         ctx.request_repaint();
         std::thread::sleep(accounts.next_check());
+    });
+}
+
+/// Looks for a new version once a day, as long as the settings allow it.
+fn spawn_updates(ctx: egui::Context, shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>) {
+    std::thread::spawn(move || {
+        let mut last = updates::Last::load();
+        loop {
+            if cfg.lock().unwrap().look_for_updates {
+                last.refresh(Utc::now().timestamp());
+                shared.lock().unwrap().update = last.found();
+                ctx.request_repaint();
+            }
+            std::thread::sleep(updates::NAP);
+        }
     });
 }

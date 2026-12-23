@@ -178,6 +178,7 @@ impl eframe::App for DeckApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 24, right: 20, top: 6, bottom: 16 }))
             .show(ui, |ui| {
+                self.update_line(ui);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                     Tab::Sessions => self.sessions_tab(ui, &snap),
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
@@ -201,6 +202,30 @@ impl DeckApp {
     fn logo(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let tex = self.art(ui.ctx(), ArtKey::Tile(self.settings.pixel));
         egui::Image::new(tex).paint_at(ui, rect);
+    }
+
+    /// One line about a new version, until the person closes it.
+    fn update_line(&mut self, ui: &mut egui::Ui) {
+        let Some(update) = self.update().filter(|u| u.name() != self.store.update_closed) else { return };
+        Frame::NONE.fill(CARD_HI).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let text = if self.ko() { format!("DotCrew {} 버전이 나왔어요", update.name()) } else { format!("DotCrew {} is out", update.name()) };
+                ui.label(RichText::new(text).size(13.5).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new(self.t("닫기", "Close")).size(12.5).color(DIM)).frame(false)).clicked() {
+                        self.store.update_closed = update.name();
+                        if self.shot_path.is_none() {
+                            self.store.save();
+                        }
+                    }
+                    ui.add_space(6.0);
+                    if ui.button(self.t("받으러 가기", "Get it")).clicked() {
+                        services::open_page(&update.page());
+                    }
+                });
+            });
+        });
+        ui.add_space(10.0);
     }
 
     fn rail(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {

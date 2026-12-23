@@ -19,6 +19,7 @@ mod settings;
 mod theme;
 mod transcript;
 mod turn;
+mod updates;
 
 use std::path::PathBuf;
 
@@ -48,6 +49,15 @@ fn main() -> eframe::Result {
         } else if args[i] == "--limits" {
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
             limits::take_status_line(&input, args.iter().any(|a| a == "--show"));
+            return Ok(());
+        } else if args[i] == "--newest" {
+            match updates::report() {
+                Ok(text) => println!("{text}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
             return Ok(());
         } else if args[i] == "--connect-claude" || args[i] == "--disconnect-claude" {
             // The same as the switch in the settings.

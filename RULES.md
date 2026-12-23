@@ -76,6 +76,16 @@ A session with working helpers is working. When a helper asks something, its ses
 - Models that are not in the list have no price. The amount then says "over", or "price unknown".
 - Subscriptions are not billed this way. The amount is only a comparison.
 
+## New versions (`src/updates.rs`)
+
+- Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the
+  only thing it does over the network. The request holds nothing about the person or their work, but
+  GitHub sees the address of the computer, as with any web page. The settings can turn it off.
+- A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
+- Each new version is announced once, not in the quiet hours. The line in the window can be closed; the
+  one in the menu stays.
+- Nothing is downloaded or installed. A click opens the page of the release.
+
 ## Limits (`src/limits.rs`, `src/claude_link.rs`)
 
 No login data is used and nobody is asked over the network.

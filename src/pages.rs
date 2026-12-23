@@ -613,6 +613,11 @@ impl DeckApp {
                 });
                 changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, "메뉴 막대에 두기", "Keep in the menu bar"), tr(lang, "창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit"));
                 changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
+                changed |= switch(ui, &mut s.look_for_updates, tr(lang, "새 버전 알려 주기", "Tell me about new versions"), tr(
+                    lang,
+                    "하루에 한 번 GitHub에 어떤 버전이 있는지 물어봐요. 기록이나 사용량은 보내지 않아요",
+                    "Asks GitHub once a day which versions there are. Sends nothing about your work",
+                ));
                 changed |= row(ui, tr(lang, "Mac 재우지 않기", "Keep the Mac awake"), "", |ui| {
                     let mut c = false;
                     let label = |m: KeepAwakeMode| match m {
