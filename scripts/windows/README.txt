@@ -6,8 +6,12 @@ DotCrew for Windows - trial
 3. Closing the window leaves DotCrew running next to the clock (maybe behind the ^).
    Left click: the window. Right click: sessions and Quit.
 
+Claude's 5-hour and weekly limits: Settings, "Show Claude's limits". They show up after the next
+answer of Claude Code in a terminal. This adds DotCrew to the status line in Claude Code's settings.
+If you move DotCrew.exe later, turn it on again.
+
 It sees Claude Code and Codex that run on Windows itself, not inside of WSL.
-To remove it: turn off "Start at login" in the settings, quit, and delete DotCrew.exe and
+To remove it: turn off "Start at login" and "Show Claude's limits" in the settings, quit, and delete DotCrew.exe and
 the folder %APPDATA%\DotCrew.
 
 ------------------------------------------------------------------------------------------
@@ -20,6 +24,9 @@ DotCrew Windows 시험판
 3. 창을 닫아도 시계 옆에서 계속 돌아요(^ 안에 숨어 있을 수 있어요).
    왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션 목록과 종료.
 
+Claude의 5시간, 주간 한도: 설정에서 "Claude 한도 보기"를 켜세요. 터미널에서 Claude Code가 답을 한 번
+하면 나와요. Claude Code 설정의 상태 줄에 DotCrew가 추가돼요. 나중에 DotCrew.exe를 옮기면 다시 켜세요.
+
 Windows에서 직접 실행한 Claude Code와 Codex만 보여요. WSL 안에서 실행한 것은 보이지 않아요.
-지우려면: 설정에서 "로그인하면 바로 시작"을 끄고, 종료한 뒤, DotCrew.exe와
+지우려면: 설정에서 "로그인하면 바로 시작"과 "Claude 한도 보기"를 끄고, 종료한 뒤, DotCrew.exe와
 %APPDATA%\DotCrew 폴더를 지우세요.

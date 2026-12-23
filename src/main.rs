@@ -66,6 +66,10 @@ fn main() -> eframe::Result {
         } else if args[i] == "--limits" {
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
             limits::take_status_line(&input, args.iter().any(|a| a == "--show"));
+            #[cfg(windows)]
+            if let Some([_, folder, old]) = args.iter().position(|a| a == "--then").and_then(|t| args.get(t..t + 3)) {
+                std::process::exit(claude_link::go_on(folder, old, &input));
+            }
             return Ok(());
         } else if args[i] == "--connect-claude" || args[i] == "--disconnect-claude" {
             // The same as the switch in the settings.

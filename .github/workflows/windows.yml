@@ -69,6 +69,8 @@ jobs:
           cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | python -X utf8 -I scripts/licenses.py > trial/LICENSES.txt
           ls -l trial
           sha256sum trial/DotCrew.exe
+      - name: Claude's limits come in through its status line
+        run: node scripts/windows/statusline.js trial/DotCrew.exe
       - name: The finished program starts, hides and comes back
         shell: pwsh
         run: scripts/windows/try.ps1 trial/DotCrew.exe

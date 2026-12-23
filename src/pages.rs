@@ -164,9 +164,6 @@ impl DeckApp {
         let lang = self.settings.language;
         let ko = lang == Lang::Ko;
         let now = chrono::Utc::now().timestamp();
-        if agent == Agent::Claude && !self.linked && !claude_link::WORKS {
-            return;
-        }
         if agent == Agent::Claude && !self.linked {
             ui.label(RichText::new(tr(lang, "한도도 볼 수 있어요", "You can see your limits, too")).size(13.5));
             ui.label(RichText::new(link_hint(lang)).size(12.0).color(FAINT));
@@ -591,9 +588,7 @@ impl DeckApp {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
-                if claude_link::WORKS {
-                    switch(ui, &mut linked, tr(lang, "Claude 한도 보기", "Show Claude's limits"), link_hint(lang));
-                }
+                switch(ui, &mut linked, tr(lang, "Claude 한도 보기", "Show Claude's limits"), link_hint(lang));
                 if let Some(e) = &trouble {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
                 }
