@@ -38,5 +38,18 @@ block2 = "0.6"
 objc2-user-notifications = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
 
+[target.'cfg(windows)'.dependencies]
+# Direct3D works on every PC, also in a virtual machine or over remote desktop, where OpenGL often does not.
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["std", "dx12"] }
+tray-icon = { version = "0.27", default-features = false }
+windows = { version = "0.62", features = [
+  "Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_Security",
+  "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [profile.release]
 opt-level = 2

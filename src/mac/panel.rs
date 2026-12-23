@@ -3,6 +3,7 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
+use crate::card::{Entry, Gauge, Part, Tone};
 use crate::crew;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -37,41 +38,6 @@ const CARD_HOT: u32 = 0x48322B;
 const TEXT: u32 = 0xFFEFD8;
 const DIM: u32 = 0xD6BFAC;
 const TRACK: u32 = 0x48322B;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tone {
-    Turn,
-    Failed,
-    Working,
-    Sleeping,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Gauge {
-    pub agent: &'static str,
-    pub window: String,
-    pub percent: u8,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Part {
-    /// A session. The first line is the largest.
-    Card { figure: u32, tone: Tone, lines: Vec<String>, side: String },
-    /// A line that does something, such as "3 more".
-    Line { text: String },
-    /// Nothing to click.
-    Note { text: String },
-    Limits(Vec<Gauge>),
-    Open { text: String },
-    Quit { text: String },
-}
-
-/// A part and the name of what a click on it does.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Entry {
-    pub id: String,
-    pub part: Part,
-}
 
 fn height(part: &Part) -> f64 {
     match part {

@@ -228,6 +228,11 @@ impl Transcript {
         out
     }
 
+    fn is_stored_as(&self, name: &str) -> bool {
+        // On Windows a folder can be written "C:" in one place and "c:" in another.
+        self.stored_in.iter().any(|s| s == name || cfg!(windows) && s.eq_ignore_ascii_case(name))
+    }
+
     fn move_to(&mut self, folder: &str) {
         if self.first_folder.is_empty() {
             self.first_folder = folder.into();
@@ -238,7 +243,7 @@ impl Transcript {
         self.folder = folder.into();
         // The project is this folder or one above it. A session that moves to another project takes its
         // transcript along, so the place of the file is right where the first entry is not.
-        match Path::new(folder).ancestors().find(|d| self.stored_in.contains(&storage_name(d))) {
+        match Path::new(folder).ancestors().find(|d| self.is_stored_as(&storage_name(d))) {
             Some(root) => self.project_folder = root.to_string_lossy().into(),
             None if self.project_folder.is_empty() => self.project_folder = folder.into(),
             None => {}

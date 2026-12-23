@@ -15,7 +15,7 @@ pub enum Login {
     Unknown,
     In,
     Out,
-    /// The command is not on this Mac.
+    /// The command is not on this computer.
     Missing,
 }
 
@@ -62,7 +62,8 @@ fn codex_answer(out: String) -> Login {
     }
 }
 
-/// Folders with commands. An app does not get the PATH of the terminal.
+/// Folders with commands. A Mac app does not get the PATH of the terminal.
+#[cfg(not(windows))]
 fn folders() -> Vec<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     let mut all: Vec<PathBuf> = [".local/bin", ".claude/local", ".npm-global/bin", ".volta/bin", ".bun/bin"].iter().map(|d| home.join(d)).collect();
@@ -72,16 +73,38 @@ fn folders() -> Vec<PathBuf> {
     all
 }
 
+/// Folders with commands: those everyone uses, and what the person added since DotCrew started.
+#[cfg(windows)]
+fn folders() -> Vec<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let mut all: Vec<PathBuf> = [".local/bin", ".volta/bin", ".bun/bin"].iter().map(|d| home.join(d)).collect();
+    all.extend(dirs::config_dir().map(|d| d.join("npm")));
+    all.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|d| d.is_absolute()));
+    all
+}
+
 fn find(name: &str) -> Option<PathBuf> {
-    folders().into_iter().map(|d| d.join(name)).find(|p| p.exists())
+    // npm puts a script without an ending next to the one that Windows can run.
+    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    folders().into_iter().flat_map(|d| endings.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| p.exists())
 }
 
 /// What the command prints, or `None` if it does not start or takes too long.
 fn run(path: &Path, args: [&str; 2]) -> Option<String> {
     // A command that is a Node script needs to find Node.
     let mut search: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().chain(folders()).collect();
+    #[cfg(not(windows))]
     search.extend(["/usr/bin", "/bin"].map(PathBuf::from));
-    let mut child = Command::new(path)
+    search.retain(|d| std::env::join_paths([d]).is_ok());
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Or a black window would flash.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .args(args)
         .env("PATH", std::env::join_paths(search).ok()?)
         .current_dir("/")
@@ -120,7 +143,10 @@ mod tests {
 
     #[test]
     fn commands_are_run_with_a_limit() {
+        #[cfg(not(windows))]
         assert_eq!(run(Path::new("/bin/echo"), ["a", "b"]).as_deref(), Some("a b\n"));
+        #[cfg(windows)]
+        assert_eq!(run(Path::new(r"C:\Windows\System32\cmd.exe"), ["/c", "echo a"]).as_deref(), Some("a\r\n"));
         assert_eq!(run(Path::new("/no/such/command"), ["a", "b"]), None);
         assert_eq!(Accounts { codex: Login::Out, ..Default::default() }.next_check().as_secs(), SOON);
         assert_eq!(Accounts { codex: Login::Missing, claude: Login::In }.next_check().as_secs(), RARELY);

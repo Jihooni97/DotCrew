@@ -51,46 +51,53 @@ pub fn status_color(s: Status) -> Color32 {
     }
 }
 
+/// Hangul needs a system font: these ship with every Mac, or with Windows. The color emoji are for project
+/// icons. Names, files and the place inside of the file.
+#[cfg(not(windows))]
+const SYSTEM_FONTS: [(&str, &str, u32); 3] = [
+    ("hangul", "/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
+    ("hangul_bold", "/System/Library/Fonts/AppleSDGothicNeo.ttc", 6),
+    ("emoji", "/System/Library/Fonts/Apple Color Emoji.ttc", 0),
+];
+#[cfg(windows)]
+const SYSTEM_FONTS: [(&str, &str, u32); 3] = [
+    ("hangul", r"C:\Windows\Fonts\malgun.ttf", 0),
+    ("hangul_bold", r"C:\Windows\Fonts\malgunbd.ttf", 0),
+    ("emoji", r"C:\Windows\Fonts\seguiemj.ttf", 0),
+];
+
 /// Map a font file instead of reading it: the emoji and Hangul fonts are about 300 MB together, and
 /// only the parts that are drawn get loaded this way.
 fn map_font(path: &str, index: u32) -> Option<FontData> {
     let file = std::fs::File::open(path).ok()?;
-    // SAFETY: a mapped file must not shrink while in use. These fonts are on the read-only system volume.
+    // SAFETY: a mapped file must not shrink while in use. These belong to the system, and only it replaces them.
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     Some(FontData::from_blob(Arc::new(map), index))
 }
 
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    // Hangul needs a system font; Apple SD Gothic Neo ships with every Mac.
-    for (name, path, index) in [
-        ("sdgothic", "/System/Library/Fonts/AppleSDGothicNeo.ttc", 0u32),
-        ("sdgothic_bold", "/System/Library/Fonts/AppleSDGothicNeo.ttc", 6u32),
-    ] {
+    for (name, path, index) in SYSTEM_FONTS {
         if let Some(fd) = map_font(path, index) {
             fonts.font_data.insert(name.to_string(), Arc::new(fd));
         }
     }
-    // Color emoji for project icons (sbix bitmaps rendered through epaint's color font support).
-    if let Some(fd) = map_font("/System/Library/Fonts/Apple Color Emoji.ttc", 0) {
-        fonts.font_data.insert("apple_emoji".to_string(), Arc::new(fd));
-    }
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         let mono = fam == FontFamily::Monospace;
         let list = fonts.families.entry(fam).or_default();
-        // Text uses the Mac's own font for both Latin and Hangul; code keeps its fixed-width Latin
+        // Text uses the system's own font for both Latin and Hangul; code keeps its fixed-width Latin
         // font. Color emoji and the bundled symbol fonts follow.
         let mut at = if mono { 1.min(list.len()) } else { 0 };
-        if fonts.font_data.contains_key("sdgothic") {
-            list.insert(at, "sdgothic".into());
+        if fonts.font_data.contains_key("hangul") {
+            list.insert(at, "hangul".into());
             at += 1;
         }
-        if fonts.font_data.contains_key("apple_emoji") {
-            list.insert(at, "apple_emoji".into());
+        if fonts.font_data.contains_key("emoji") {
+            list.insert(at, "emoji".into());
         }
     }
-    if fonts.font_data.contains_key("sdgothic_bold") {
-        let mut bold = vec!["sdgothic_bold".to_string()];
+    if fonts.font_data.contains_key("hangul_bold") {
+        let mut bold = vec!["hangul_bold".to_string()];
         bold.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
         fonts.families.insert(FontFamily::Name("bold".into()), bold);
     } else {

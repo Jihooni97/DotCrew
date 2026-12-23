@@ -95,6 +95,7 @@ impl Figure {
         }
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn color(&self) -> u32 {
         self.color
     }

@@ -1,5 +1,11 @@
+//! DotCrew shows what AI coding agents are doing and when it is your turn.
+
+// Without this, Windows opens a black window next to the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod accounts;
 mod app;
+mod card;
 mod claude_link;
 mod cowork;
 mod crew;
@@ -9,7 +15,6 @@ mod menubar;
 mod news;
 mod notify;
 mod pages;
-mod panel;
 mod pixels;
 mod prices;
 mod ui;
@@ -19,6 +24,13 @@ mod settings;
 mod theme;
 mod transcript;
 mod turn;
+
+#[cfg(target_os = "macos")]
+#[path = "mac/mod.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "win/mod.rs"]
+mod os;
 
 use std::path::PathBuf;
 
@@ -37,12 +49,18 @@ fn main() -> eframe::Result {
             screenshot = Some(PathBuf::from(&args[i + 1]));
             i += 1;
         } else if args[i] == "--export-icon" && i + 1 < args.len() {
+            #[cfg(not(windows))]
+            if args[i + 1].ends_with(".ico") {
+                // The icon of the Windows program, kept in assets.
+                std::fs::write(&args[i + 1], pixels::ico(pixels::Pixel::default()).expect("icon image")).expect("write the icon");
+                return Ok(());
+            }
             // Used by scripts/make-icon.sh to build the bundle's icon.
             let png = pixels::png(&pixels::tile(pixels::Pixel::default(), 1024, true)).expect("icon image");
             std::fs::write(&args[i + 1], png).expect("write the icon");
             return Ok(());
         } else if args[i] == "--screenshot-card" && i + 1 < args.len() {
-            // The card under the menu bar item, without opening it.
+            // The card under the menu bar item, or the Windows taskbar icon in all sizes, without opening it.
             std::fs::write(&args[i + 1], menubar::picture().expect("a picture")).expect("write the picture");
             return Ok(());
         } else if args[i] == "--limits" {
@@ -68,9 +86,9 @@ fn main() -> eframe::Result {
                 body: notify::summary("**테스트 알림** 잘 도착했어요. 이 문장은 보이지 않아야 해요."),
             };
             notify::send(note, sound);
-            // macOS answers on another thread.
+            // The system answers on another thread.
             std::thread::sleep(std::time::Duration::from_secs(2));
-            println!("{}", if notify::blocked() { "blocked by macOS" } else { "sent" });
+            println!("{}", if notify::blocked() { "blocked by the system" } else { "sent" });
             return Ok(());
         }
         i += 1;
@@ -83,6 +101,10 @@ fn main() -> eframe::Result {
         .with_min_inner_size([760.0, 520.0]);
 
     let shot_mode = screenshot.is_some();
+    #[cfg(windows)]
+    if !shot_mode && !os::start() {
+        return Ok(());
+    }
     if shot_mode {
         viewport = viewport.with_active(false);
         #[cfg(target_os = "windows")]
@@ -91,6 +113,7 @@ fn main() -> eframe::Result {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
         persist_window: !shot_mode,

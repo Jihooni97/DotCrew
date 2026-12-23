@@ -4,8 +4,12 @@
 
 use serde_json::{json, Map, Value};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+/// The commands below are for a Unix shell. On Windows it depends on the person which one there is.
+pub const WORKS: bool = cfg!(unix);
 
 const START: &str = "i=$(cat); dotcrew=";
 /// Both parts get the same input. Without DotCrew the rest still works.
@@ -76,9 +80,12 @@ fn read(file: &Path) -> Result<Map<String, Value>, String> {
 
 /// Never leaves half a file, and nobody else may read more of it than before.
 fn write(file: &Path, all: &Map<String, Value>) -> std::io::Result<()> {
-    let mode = std::fs::metadata(file).map_or(0o600, |m| m.permissions().mode() & 0o777);
     let new = file.with_extension(format!("json.dotcrew-{}", std::process::id()));
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&new)?;
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create_new(true);
+    #[cfg(unix)]
+    how.mode(std::fs::metadata(file).map_or(0o600, |m| m.permissions().mode() & 0o777));
+    let mut out = how.open(&new)?;
     let done = writeln!(out, "{}", serde_json::to_string_pretty(all)?).and_then(|_| out.sync_all()).and_then(|_| std::fs::rename(&new, file));
     if done.is_err() {
         let _ = std::fs::remove_file(&new);
@@ -91,6 +98,9 @@ pub fn is_on() -> bool {
 }
 
 pub fn set(on: bool) -> Result<(), String> {
+    if !WORKS {
+        return Err("not on Windows yet".into());
+    }
     let file = settings_file();
     let mut all = read(&file)?;
     if on {
@@ -109,7 +119,7 @@ pub fn set(on: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};

@@ -121,7 +121,7 @@ struct Processes {
 
 impl Processes {
     fn run(&self, agent: Agent, folder: &str, asked_at: DateTime<Utc>) -> Run {
-        let key = (agent, folder.to_string());
+        let key = (agent, folder_key(folder));
         if !self.count.contains_key(&key) {
             return Run::Unknown;
         }
@@ -129,6 +129,44 @@ impl Processes {
         let from = asked_at.timestamp() - 3;
         let started = self.children.get(&key).is_some_and(|v| v.iter().any(|t| *t >= from));
         if started { Run::Started } else { Run::NotStarted }
+    }
+}
+
+/// One spelling for a folder. Windows does not care about capitals and has two kinds of slashes, and the
+/// folder of a process ends with one.
+fn folder_key(folder: &str) -> String {
+    if cfg!(windows) { folder.replace('/', "\\").trim_end_matches('\\').to_lowercase() } else { folder.into() }
+}
+
+/// The agent that a process is, by its name and the start of its command. Installed with npm, the program
+/// is Node and the agent its first argument.
+pub fn agent_of(p: &sysinfo::Process) -> Option<Agent> {
+    let mut names = vec![p.name().to_string_lossy().to_string()];
+    names.extend(p.cmd().iter().take(2).map(|a| a.to_string_lossy().to_string()));
+    let agent = named_agent(&names)?;
+    // On Windows the Claude app has the same name as Claude Code. Apps of this kind bring this folder.
+    let is_app = cfg!(windows) && p.exe().and_then(Path::parent).is_some_and(|d| d.join("resources").is_dir());
+    (!is_app).then_some(agent)
+}
+
+fn named_agent(names: &[String]) -> Option<Agent> {
+    let named = |wanted: &str, script: &str| {
+        names.iter().any(|n| {
+            let last = last_part(n);
+            if !cfg!(windows) {
+                return last == wanted;
+            }
+            // There npm starts Node with the script itself.
+            let whole = n.to_lowercase().replace('/', "\\");
+            [wanted.to_string(), format!("{wanted}.exe")].contains(&last.to_lowercase()) || whole.ends_with(script)
+        })
+    };
+    if named("claude", r"\claude-code\cli.js") {
+        Some(Agent::Claude)
+    } else if named("codex", r"\codex\bin\codex.js") {
+        Some(Agent::Codex)
+    } else {
+        None
     }
 }
 
@@ -256,25 +294,17 @@ impl Monitor {
     fn processes(&mut self) -> Processes {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
         let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet);
+        #[cfg(windows)]
+        let what = what.with_exe(UpdateKind::OnlyIfNotSet);
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
         let mut found = Processes::default();
         let mut agents = HashMap::new();
         for (pid, p) in self.sys.processes() {
-            // Installed with npm, the program is Node and the agent its first argument.
-            let mut names = vec![p.name().to_string_lossy().to_string()];
-            names.extend(p.cmd().iter().take(2).map(|a| last_part(&a.to_string_lossy())));
-            let is = |wanted: &str| names.iter().any(|n| n == wanted);
-            let agent = if is("claude") {
-                Agent::Claude
-            } else if is("codex") {
-                Agent::Codex
-            } else {
-                continue;
-            };
+            let Some(agent) = agent_of(p) else { continue };
             // Our own question about the login is no session.
             let asks_login = p.cmd().iter().any(|a| a == "auth" || a == "login");
             if let (Some(folder), false) = (p.cwd(), asks_login) {
-                agents.insert(*pid, (agent, folder.to_string_lossy().to_string()));
+                agents.insert(*pid, (agent, folder_key(&folder.to_string_lossy())));
             }
         }
         for (pid, key) in &agents {
@@ -342,10 +372,10 @@ impl Monitor {
             let boss = boss_of(path, t);
             let helper = t.is_helper || boss.is_some();
             // The process stays in the folder it was started in, whatever folder the agent works in.
-            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, f.to_string())).is_some_and(|n| *n > 0));
+            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, folder_key(f))).is_some_and(|n| *n > 0));
             let open = home_folder.is_some();
             if let (Some(folder), false) = (home_folder, helper) {
-                *left.get_mut(&(*agent, folder.clone())).unwrap() -= 1;
+                *left.get_mut(&(*agent, folder_key(folder))).unwrap() -= 1;
             }
             let run = match (home_folder, t.calls.first()) {
                 (Some(folder), Some(call)) => processes.run(*agent, folder, call.at),
@@ -583,7 +613,7 @@ mod tests {
     #[test]
     fn a_command_has_run_if_the_agent_started_something_since() {
         let at = |s: i64| DateTime::from_timestamp(s, 0).unwrap();
-        let key = |f: &str| (Agent::Claude, f.to_string());
+        let key = |f: &str| (Agent::Claude, folder_key(f));
         let p = Processes {
             count: HashMap::from([(key("/a"), 1), (key("/b"), 1)]),
             children: HashMap::from([(key("/a"), vec![100, 200])]),
@@ -593,6 +623,24 @@ mod tests {
         assert_eq!(p.run(Agent::Claude, "/b", at(1)), Run::NotStarted);
         assert_eq!(p.run(Agent::Codex, "/a", at(1)), Run::Unknown);
         assert_eq!(p.run(Agent::Claude, "/c", at(1)), Run::Unknown);
+    }
+
+    #[test]
+    fn agents_are_known_by_name() {
+        let of = |names: &[&str]| named_agent(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(of(&["claude"]), Some(Agent::Claude));
+        assert_eq!(of(&["node", "node", "/usr/local/bin/codex"]), Some(Agent::Codex));
+        assert_eq!(of(&["node", "node", "/u/claude/server.js"]), None);
+        assert_eq!(of(&["Claude Helper", "/Applications/Claude.app/Contents/MacOS/Claude"]), None);
+        #[cfg(windows)]
+        {
+            assert_eq!(of(&["claude.exe", r"C:\Users\me\.local\bin\claude.exe"]), Some(Agent::Claude));
+            let npm = r"C:\Users\me\AppData\Roaming\npm\node_modules\";
+            assert_eq!(of(&["node.exe", "node", &format!(r"{npm}@anthropic-ai\claude-code\cli.js")]), Some(Agent::Claude));
+            assert_eq!(of(&["node.exe", "node", &format!(r"{npm}@openai\codex\bin\codex.js")]), Some(Agent::Codex));
+            assert_eq!(of(&["node.exe", "node", r"C:\work\claude\server.js"]), None);
+            assert_eq!(folder_key(r"C:\Users\Me\App\"), folder_key("c:/users/me/app"));
+        }
     }
 
     #[test]

@@ -1,0 +1,25 @@
+DotCrew for Windows - trial
+
+1. Unpack the whole zip, then start DotCrew.exe.
+2. Windows may say "Windows protected your PC", because this trial is not signed.
+   Check that you downloaded it from github.com/Jihooni97/DotCrew. Then: More info, Run anyway.
+3. Closing the window leaves DotCrew running next to the clock (maybe behind the ^).
+   Left click: the window. Right click: sessions and Quit.
+
+It sees Claude Code and Codex that run on Windows itself, not inside of WSL.
+To remove it: turn off "Start at login" in the settings, quit, and delete DotCrew.exe and
+the folder %APPDATA%\DotCrew.
+
+------------------------------------------------------------------------------------------
+
+DotCrew Windows 시험판
+
+1. zip을 모두 푼 다음 DotCrew.exe를 실행하세요.
+2. 이 시험판은 서명이 없어서 "Windows의 PC 보호" 창이 뜰 수 있어요.
+   github.com/Jihooni97/DotCrew 에서 받은 파일이 맞는지 확인한 뒤 "추가 정보", "실행"을 누르세요.
+3. 창을 닫아도 시계 옆에서 계속 돌아요(^ 안에 숨어 있을 수 있어요).
+   왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션 목록과 종료.
+
+Windows에서 직접 실행한 Claude Code와 Codex만 보여요. WSL 안에서 실행한 것은 보이지 않아요.
+지우려면: 설정에서 "로그인하면 바로 시작"을 끄고, 종료한 뒤, DotCrew.exe와
+%APPDATA%\DotCrew 폴더를 지우세요.

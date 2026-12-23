@@ -59,6 +59,7 @@ pub struct Counts {
 }
 
 impl Counts {
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn any(self) -> bool {
         self.waiting + self.working + self.sleeping > 0
     }
@@ -577,6 +578,128 @@ pub fn glitter(pixel: Pixel, dark: bool, awake: bool, frame: Option<usize>) -> I
     img
 }
 
+/// Digits for the number in the Windows taskbar icon, three by five.
+#[cfg(any(windows, test))]
+const DIGITS: [[&str; 5]; 9] = [
+    [".#.", "##.", ".#.", ".#.", "###"],
+    ["##.", "..#", ".#.", "#..", "###"],
+    ["##.", "..#", ".#.", "..#", "##."],
+    ["#.#", "#.#", "###", "..#", "..#"],
+    ["###", "#..", "##.", "..#", "##."],
+    [".##", "#..", "###", "#.#", "###"],
+    ["###", "..#", ".#.", ".#.", ".#."],
+    ["###", "#.#", "###", "#.#", "###"],
+    ["###", "#.#", "###", "..#", "##."],
+];
+
+/// The icon in the Windows taskbar: a square of `size` pixels with the character, and the number of
+/// waiting sessions on a tile in the corner.
+#[cfg(any(windows, test))]
+pub fn tray(pixel: Pixel, lights: Lights, counts: Counts, inks: Inks, dark: bool, frame: Option<usize>, size: usize) -> Image {
+    let from = match lights {
+        Lights::Glitter => glitter(pixel, dark, counts.waiting + counts.working > 0, frame),
+        // A square has no room for lights next to the character.
+        _ => menu_bar(pixel, Lights::Inside, counts, inks),
+    };
+    let a = pixel.art();
+    let cell = (34 / a.rows.len()).min(40 / a.rows[0].len()).max(1);
+    let (cols, rows) = (from.w / cell, a.rows.len());
+    let top = (from.h - rows * cell) / 2;
+    // Whole pixels per cell look sharp; only where that leaves the icon small, they are mixed.
+    let most = cols.max(rows);
+    let sharp = size / most;
+    let step = if (sharp * most) as f32 >= size as f32 * 0.8 { sharp as f32 } else { size as f32 / most as f32 };
+    let left = ((size as f32 - cols as f32 * step) / 2.0).floor();
+    // With a number, the character makes room for it.
+    let above = if counts.waiting > 0 { 0.0 } else { ((size as f32 - rows as f32 * step) / 2.0).floor() };
+    let mut img = Image { rgba: vec![0; size * size * 4], w: size, h: size };
+    const N: usize = 4;
+    for at in 0..size * size {
+        let (mut sum, mut alpha) = ([0.0f32; 3], 0.0f32);
+        for k in 0..N * N {
+            let x = ((at % size) as f32 + ((k % N) as f32 + 0.5) / N as f32 - left) / step;
+            let y = ((at / size) as f32 + ((k / N) as f32 + 0.5) / N as f32 - above) / step;
+            if x < 0.0 || y < 0.0 || x as usize >= cols || y as usize >= rows {
+                continue;
+            }
+            let i = ((top + y as usize * cell) * from.w + x as usize * cell) * 4;
+            let a = from.rgba[i + 3] as f32;
+            (0..3).for_each(|c| sum[c] += from.rgba[i + c] as f32 * a);
+            alpha += a;
+        }
+        if alpha > 0.0 {
+            (0..3).for_each(|c| img.rgba[at * 4 + c] = (sum[c] / alpha).round() as u8);
+            img.rgba[at * 4 + 3] = (alpha / (N * N) as f32).round() as u8;
+        }
+    }
+    if let Some(digit) = counts.waiting.checked_sub(1).map(|n| DIGITS[n.min(8)]) {
+        let k = size.div_ceil(16);
+        let (w, h) = (5 * k, 7 * k);
+        for y in 0..h {
+            for x in 0..w {
+                let (i, j) = (x / k, y / k);
+                let lit = (1..4).contains(&i) && (1..6).contains(&j) && digit[j - 1].as_bytes()[i - 1] == b'#';
+                let color = if lit { [255; 3] } else { [0xD8, 0x32, 0x1A] };
+                let at = ((size - h + y) * size + size - w + x) * 4;
+                img.rgba[at..at + 3].copy_from_slice(&color);
+                img.rgba[at + 3] = 255;
+            }
+        }
+    }
+    img
+}
+
+/// A picture file for Windows with the tile in all sizes that it shows.
+#[cfg(not(windows))]
+pub fn ico(pixel: Pixel) -> Option<Vec<u8>> {
+    const SIZES: [usize; 6] = [16, 24, 32, 48, 64, 256];
+    let pictures: Vec<Vec<u8>> = SIZES.iter().map(|s| png(&tile(pixel, *s, false))).collect::<Option<_>>()?;
+    let mut out = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
+    let mut at = 6 + 16 * SIZES.len();
+    for (size, p) in SIZES.iter().zip(&pictures) {
+        // A size of 256 is written as 0; one plane, 32 bits per pixel.
+        out.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
+        out.extend((p.len() as u32).to_le_bytes());
+        out.extend((at as u32).to_le_bytes());
+        at += p.len();
+    }
+    pictures.iter().for_each(|p| out.extend(p));
+    Some(out)
+}
+
+/// The taskbar icon in all sizes on a dark and a light taskbar, four times as large, to look at.
+#[cfg(any(windows, test))]
+pub fn tray_sheet(pixel: Pixel, looks: &[(Lights, Counts)]) -> Image {
+    const ZOOM: usize = 4;
+    const SIZES: [usize; 4] = [16, 20, 24, 32];
+    let (w, line) = (SIZES.iter().map(|s| s + 6).sum::<usize>() * 2 * ZOOM, 38 * ZOOM);
+    let mut sheet = Image { rgba: vec![255; w * line * looks.len() * 4], w, h: line * looks.len() };
+    for (n, (lights, counts)) in looks.iter().enumerate() {
+        for (side, dark) in [true, false].into_iter().enumerate() {
+            let bar = if dark { [0x1C, 0x1C, 0x1C] } else { [0xEE, 0xEE, 0xEE] };
+            for y in 0..line {
+                for x in w / 2 * side..w / 2 * (side + 1) {
+                    let at = ((n * line + y) * w + x) * 4;
+                    sheet.rgba[at..at + 3].copy_from_slice(&bar);
+                }
+            }
+            let mut left = w / 2 * side + 3 * ZOOM;
+            for size in SIZES {
+                let img = tray(pixel, *lights, *counts, crate::menubar::inks(dark), dark, None, size);
+                for at in 0..size * ZOOM * size * ZOOM {
+                    let (x, y) = (at % (size * ZOOM), at / (size * ZOOM));
+                    let i = (y / ZOOM * size + x / ZOOM) * 4;
+                    let to = ((n * line + 3 * ZOOM + y) * w + left + x) * 4;
+                    let alpha = img.rgba[i + 3] as f32 / 255.0;
+                    (0..3).for_each(|c| sheet.rgba[to + c] = (img.rgba[i + c] as f32 * alpha + bar[c] as f32 * (1.0 - alpha)) as u8);
+                }
+                left += (size + 6) * ZOOM;
+            }
+        }
+    }
+    sheet
+}
+
 pub fn png(img: &Image) -> Option<Vec<u8>> {
     let buf = image::RgbaImage::from_raw(img.w as u32, img.h as u32, img.rgba.clone())?;
     let mut out = std::io::Cursor::new(Vec::new());
@@ -671,6 +794,21 @@ mod tests {
                     })
                     .collect();
                 assert_eq!(lit, expected(c), "{p:?} {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_taskbar_icon_fits_its_square() {
+        for p in Pixel::ALL {
+            for size in [16, 20, 24, 28, 32, 40, 48, 64] {
+                for c in [Counts::default(), Counts { waiting: 12, working: 1, sleeping: 1 }] {
+                    let img = tray(p, Lights::Glitter, c, INKS, true, None, size);
+                    assert_eq!((img.w, img.h, img.rgba.len()), (size, size, size * size * 4));
+                    assert_eq!(img.rgba[size * size * 4 - 1] == 255, c.waiting > 0, "{p:?} {size}: the number is in the corner");
+                    let seen = img.rgba.chunks(4).filter(|c| c[3] > 0).count();
+                    assert!(seen > size * size / 5, "{p:?} {size}: large enough to see");
+                }
             }
         }
     }

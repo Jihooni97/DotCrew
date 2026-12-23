@@ -1,6 +1,7 @@
 //! What the person has chosen, and small things the app keeps for them.
 
 use crate::pixels::{Lights, Pixel};
+use crate::services;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -26,29 +27,14 @@ pub enum KeepAwake {
     Always,
 }
 
-/// Programs that can open a project folder: bundle identifier and name.
-pub const OPENERS: [(&str, &str); 11] = [
-    ("com.microsoft.VSCode", "VS Code"),
-    ("com.todesktop.230313mzl4w4u92", "Cursor"),
-    ("dev.zed.Zed", "Zed"),
-    ("com.apple.dt.Xcode", "Xcode"),
-    ("com.jetbrains.intellij", "IntelliJ IDEA"),
-    ("com.jetbrains.intellij.ce", "IntelliJ IDEA CE"),
-    ("com.googlecode.iterm2", "iTerm"),
-    ("com.mitchellh.ghostty", "Ghostty"),
-    ("dev.warp.Warp-Stable", "Warp"),
-    ("com.apple.Terminal", "Terminal"),
-    ("com.apple.finder", "Finder"),
-];
-
 pub fn opener_name(id: &str) -> &str {
-    OPENERS.iter().find(|o| o.0 == id).map_or(id, |o| o.1)
+    services::OPENERS.iter().find(|o| o.0 == id).map_or(id, |o| o.1)
 }
 
-/// "none", "default" (the one macOS uses), or a file in assets/sounds. With names for the person.
+/// "none", "default" (the one the system uses), or a file in assets/sounds. With names for the person.
 pub const SOUNDS: [(&str, &str, &str); 6] = [
     ("none", "소리 없음", "No sound"),
-    ("default", "macOS 기본음", "macOS default"),
+    ("default", here("macOS 기본음", "Windows 기본음"), here("macOS default", "Windows default")),
     ("star", "별빛", "Starlight"),
     ("knock", "노크", "Knock"),
     ("ember", "불씨", "Ember"),
@@ -62,7 +48,7 @@ pub struct Settings {
     pub show_resting: bool,
     pub watch_codex: bool,
     pub list_style: ListStyle,
-    /// Bundle identifier of the program that opens a project.
+    /// Identifier of the program that opens a project.
     pub opener: String,
     pub on_top: bool,
     pub tell_turn: bool,
@@ -87,14 +73,6 @@ pub struct Settings {
     pub figures: HashMap<String, u32>,
 }
 
-/// The language this Mac is set to.
-fn system_lang() -> Lang {
-    let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output();
-    let list = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-    let first = list.trim_start_matches(|c: char| !c.is_alphabetic());
-    if first.starts_with("ko") { Lang::Ko } else { Lang::En }
-}
-
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -102,7 +80,8 @@ impl Default for Settings {
             show_resting: true,
             watch_codex: true,
             list_style: ListStyle::Grouped,
-            opener: "com.apple.finder".into(),
+            // The last one is there on every computer.
+            opener: services::OPENERS.last().map(|o| o.0).unwrap_or_default().into(),
             on_top: false,
             tell_turn: true,
             tell_failed: true,
@@ -180,8 +159,9 @@ impl Settings {
     pub fn load() -> Settings {
         let saved = std::fs::read_to_string(data_dir().join("settings.json")).ok();
         saved.and_then(|s| Settings::from_json(&s)).unwrap_or_else(|| {
-            let opener = OPENERS.iter().find(|o| crate::services::is_installed(o.0)).map_or("com.apple.finder", |o| o.0);
-            Settings { language: system_lang(), opener: opener.into(), ..Default::default() }
+            let opener = services::openers().first().map(|o| o.0.to_string()).unwrap_or_else(|| Settings::default().opener);
+            let language = if services::speaks_korean() { Lang::Ko } else { Lang::En };
+            Settings { language, opener, ..Default::default() }
         })
     }
 
@@ -243,6 +223,11 @@ impl Store {
     pub fn save(&self) {
         write("store.json", &serde_json::to_string(self).unwrap_or_default());
     }
+}
+
+/// The words for this system.
+pub const fn here(mac: &'static str, windows: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { mac }
 }
 
 /// Small translation helper: Korean first, English second.
