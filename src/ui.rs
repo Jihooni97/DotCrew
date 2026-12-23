@@ -148,6 +148,10 @@ impl eframe::App for DeckApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if crate::menubar::is_hidden() {
+            // `logic` goes on, woken by every new look at the sessions.
+            return ctx.request_repaint_after(Duration::from_millis(1000));
+        }
         let (snap, accounts, metrics) = {
             let s = self.shared.lock().unwrap();
             (s.snapshot.clone(), s.accounts, s.metrics.clone())

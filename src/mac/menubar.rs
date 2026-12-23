@@ -234,6 +234,11 @@ impl QuitKey {
     }
 }
 
+/// Whether drawing would be for nothing. macOS says so by itself.
+pub fn is_hidden() -> bool {
+    false
+}
+
 /// Hide the app like Cmd-H. The Dock, Spotlight and `open` bring the window back by themselves.
 pub fn hide_app() {
     if let Some(mtm) = MainThreadMarker::new() {

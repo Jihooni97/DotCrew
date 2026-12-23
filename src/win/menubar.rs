@@ -7,6 +7,7 @@ use crate::pixels::{self, Lights, Pixel};
 use crate::services::read_number;
 use crate::settings::Lang;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -19,6 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// To show and hide the window from anywhere in the program.
 static WINDOW: OnceLock<egui::Context> = OnceLock::new();
+
+/// Windows does not tell the app that its window is hidden, so it would go on drawing it.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 struct Tray {
     item: TrayIcon,
@@ -218,14 +222,20 @@ pub fn set_dock_icon(pixel: Pixel) {
     }
 }
 
+pub fn is_hidden() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
+
 pub fn hide_app() {
     if let Some(ctx) = WINDOW.get() {
+        HIDDEN.store(true, Ordering::Relaxed);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 }
 
 pub fn show_app() {
     if let Some(ctx) = WINDOW.get() {
+        HIDDEN.store(false, Ordering::Relaxed);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

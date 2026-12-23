@@ -16,6 +16,19 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr x);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    public static IntPtr Tray(int wanted) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((w, x) => {
+            uint pid; GetWindowThreadProcessId(w, out pid);
+            var s = new StringBuilder(200); GetClassName(w, s, 200);
+            if (pid == wanted && s.ToString() == "tray_icon_app") found = w;
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
     public static IntPtr Main(int wanted) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((w, x) => {
@@ -34,6 +47,21 @@ function Screen($name) {
     $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
     $img.Save("$out/$name.png")
+}
+function Cost($what) {
+    $before = (Get-Process -Id $app1.Id).TotalProcessorTime
+    Start-Sleep 10
+    $p = Get-Process -Id $app1.Id
+    $used = ($p.TotalProcessorTime - $before).TotalSeconds
+    Write-Host ("{0}: {1:N1} s of processor time in 10 s, {2:N0} MB" -f $what, $used, ($p.WorkingSet64 / 1MB))
+    $used
+}
+# What Windows sends when the person clicks the icon next to the clock.
+function Click($button) {
+    $tray = [Win]::Tray($app1.Id)
+    if ($tray -eq [IntPtr]::Zero) { throw 'no icon next to the clock' }
+    [Win]::SetCursorPos(700, 700) | Out-Null
+    foreach ($m in @{ left = 0x201, 0x202; right = 0x204, 0x205 }[$button]) { [Win]::PostMessage($tray, 6002, 0, $m) | Out-Null }
 }
 function Until($what, $check) {
     foreach ($i in 1..60) { if (& $check) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }
@@ -71,11 +99,16 @@ try {
     Until 'closing hides the window' { -not [Win]::IsWindowVisible($window) }
     Start-Sleep 5
     if ($app1.HasExited) { throw 'closing the window ended the program' }
-    $cpu = (Get-Process -Id $app1.Id).TotalProcessorTime
-    Start-Sleep 10
-    $p = Get-Process -Id $app1.Id
-    Write-Host ("hidden: {0:N1} s of processor time in 10 s, {1:N0} MB" -f ($p.TotalProcessorTime - $cpu).TotalSeconds, ($p.WorkingSet64 / 1MB))
-    Screen "screen-hidden"
+    if ((Cost 'hidden') -gt 3) { throw 'too much work while the window is hidden' }
+    Click right
+    Start-Sleep 2
+    Screen "screen-menu"
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Click left
+    Until 'a click on the icon shows the window' { [Win]::IsWindowVisible($window) }
+    Cost 'visible' | Out-Null
+    [Win]::PostMessage($window, 0x10, 0, 0) | Out-Null
+    Until 'closing hides it again' { -not [Win]::IsWindowVisible($window) }
     $app2 = Start-Process $app -PassThru
     if (-not $app2.WaitForExit(20000)) { $app2.Kill(); throw 'a second one stays' }
     Until 'starting it again shows the window' { [Win]::IsWindowVisible($window) }
@@ -85,6 +118,18 @@ try {
     $name = Get-ItemProperty 'HKCU:\Software\Classes\AppUserModelId\Jihooni97.DotCrew'
     if ($name.DisplayName -ne 'DotCrew' -or -not (Test-Path $name.IconUri)) { throw 'the name for notifications is missing' }
     Write-Host 'ok: name and picture for notifications'
+    Start-Process $app -ArgumentList '--test-notification' -Wait
+    # The list of notifications: Windows-N.
+    foreach ($k in 0x5B, 0x4E) { [Win]::keybd_event($k, 0, 0, 0) }
+    foreach ($k in 0x4E, 0x5B) { [Win]::keybd_event($k, 0, 2, 0) }
+    Start-Sleep 3
+    Screen "screen-notification"
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep 1
+    Click right
+    Start-Sleep 1
+    [System.Windows.Forms.SendKeys]::SendWait('{UP}{ENTER}')
+    Until 'Quit in the menu ends the program' { $app1.HasExited }
 }
 finally {
     $app1, $agent | Where-Object { -not $_.HasExited } | Stop-Process -Force
