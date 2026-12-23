@@ -6,9 +6,9 @@ DotCrew for Windows - trial
 3. Closing the window leaves DotCrew running next to the clock (maybe behind the ^).
    Left click: the window. Right click: sessions and Quit.
 
-Claude's 5-hour and weekly limits: Settings, "Show Claude's limits". They show up after the next
-answer of Claude Code in a terminal. This adds DotCrew to the status line in Claude Code's settings.
-If you move DotCrew.exe later, turn it on again.
+Claude's 5-hour and weekly limits show up by themselves: DotCrew asks Claude Code with its command
+/usage every 5 to 30 minutes. This uses no tokens. You need a login with a subscription such as Pro or
+Max. If the limits are missing, the usage page says why. The settings can turn this off.
 
 Once a day DotCrew asks GitHub whether there is a new version, and tells you. It sends nothing about
 your work. The settings can turn this off.
@@ -27,8 +27,9 @@ DotCrew Windows 시험판
 3. 창을 닫아도 시계 옆에서 계속 돌아요(^ 안에 숨어 있을 수 있어요).
    왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션 목록과 종료.
 
-Claude의 5시간, 주간 한도: 설정에서 "Claude 한도 보기"를 켜세요. 터미널에서 Claude Code가 답을 한 번
-하면 나와요. Claude Code 설정의 상태 줄에 DotCrew가 추가돼요. 나중에 DotCrew.exe를 옮기면 다시 켜세요.
+Claude의 5시간, 주간 한도는 저절로 나와요. DotCrew가 5~30분마다 Claude Code의 /usage 명령으로 물어봐요.
+토큰은 쓰지 않아요. Pro나 Max 같은 구독으로 로그인되어 있어야 해요. 한도가 안 나오면 사용량 화면에
+이유가 나와요. 설정에서 끌 수 있어요.
 
 하루에 한 번 GitHub에 새 버전이 있는지 물어보고 알려 줘요. 기록이나 사용량은 보내지 않아요.
 설정에서 끌 수 있어요.

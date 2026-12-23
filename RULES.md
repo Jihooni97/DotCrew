@@ -79,7 +79,7 @@ A session with working helpers is working. When a helper asks something, its ses
 ## New versions (`src/updates.rs`)
 
 - Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the
-  only thing it does over the network. The request holds nothing about the person or their work, but
+  only thing it does over the network itself. The request holds nothing about the person or their work, but
   GitHub sees the address of the computer, as with any web page. The settings can turn it off.
 - A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
 - Each new version is announced once, not in the quiet hours. The line in the window can be closed; the
@@ -88,15 +88,21 @@ A session with working helpers is working. When a helper asks something, its ses
 
 ## Limits (`src/limits.rs`, `src/claude_link.rs`)
 
-No login data is used and nobody is asked over the network.
+DotCrew reads no login data.
 
 - Codex writes its limits into its transcripts. The newest entry counts.
-- Claude Code gives its limits to the status line command, for Pro, Max and Ultra subscribers and after
-  the first answer of a session. DotCrew listens there once the person has connected it.
-- Only sessions in a terminal brought numbers in our test (2026-12-23, Claude Code 2.1.337); those of the
-  Claude desktop app did not run the status line.
-- The numbers are as old as the agent's last answer, so their age is shown. A session that rests repeats
-  old numbers; the time of its transcript tells how old they are, and newer ones win.
+- Claude Code is asked with `claude -p /usage --output-format stream-json`, and its `usage_report` is read,
+  which the documentation of the Agent SDK describes and calls experimental. Claude Code gets the numbers
+  from Anthropic with the person's login. On a real Mac (2026-12-23, Claude Code 2.1.337) this took 1 to 4 s,
+  cost nothing, and left no session behind.
+- It is asked every 5 minutes if a session of Claude has written something since, or if it gave no limits,
+  and every 30 minutes otherwise.
+- Without a `claude` command, the Claude Code that the Claude app has brought along is asked.
+- Only the limits for five hours and for the week are shown, not those for a single model.
+- If the person connected DotCrew to the status line (versions up to 0.1.1, or `--connect-claude`), the
+  numbers that come in there count as well. A session that rests repeats old numbers; the time of its
+  transcript tells how old they are, and newer ones win.
+- The age of the numbers is shown.
 - When a window has started anew, its old number is not shown any more.
 
 ## Notifications (`src/news.rs`)

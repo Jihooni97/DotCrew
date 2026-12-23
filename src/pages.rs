@@ -4,7 +4,7 @@ use crate::app::{ArtKey, DeckApp};
 use crate::accounts::{Accounts, Login};
 use crate::claude_link;
 use crate::crew;
-use crate::limits::Limits;
+use crate::limits::{Asked, Limits};
 use crate::monitor::{fmt_tokens, span, Agent, Snapshot};
 use crate::notify;
 use crate::pixels::{self, Counts, Lights, Pixel};
@@ -44,14 +44,6 @@ fn account_help(ui: &mut egui::Ui, lang: Lang, title: &str, hint: &str, help: He
     });
 }
 
-fn link_hint(lang: Lang) -> &'static str {
-    tr(
-        lang,
-        "Claude Code가 상태 줄에 알려 주는 값을 함께 받아요. 지금 쓰는 상태 줄은 그대로 나와요",
-        "Listens to what Claude Code tells its status line. The status line you have stays as it is",
-    )
-}
-
 /// "2시간 14분", "3일 5시간"
 fn wait(minutes: i64, ko: bool) -> String {
     let (d, h, m) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
@@ -82,7 +74,6 @@ fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui
 impl DeckApp {
     pub fn usage_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
         let lang = self.settings.language;
-        self.check_link(ui);
         let agents = [
             (Agent::Claude, "Claude Code", accounts.claude, &snap.stats.claude, "claude auth login", "https://code.claude.com/docs/en/setup"),
             (Agent::Codex, "Codex", accounts.codex, &snap.stats.codex, "codex login", "https://developers.openai.com/codex/cli"),
@@ -107,7 +98,7 @@ impl DeckApp {
                     return;
                 }
                 let limits = if agent == Agent::Claude { &snap.claude_limits } else { &snap.codex_limits };
-                self.limits_part(ui, agent, limits.as_ref());
+                self.limits_part(ui, agent, login, limits.as_ref());
                 if !used {
                     ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(DIM));
                     return;
@@ -160,26 +151,16 @@ impl DeckApp {
     }
 
     /// The limits of one agent, or how to see them.
-    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, limits: Option<&Limits>) {
+    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, login: Login, limits: Option<&Limits>) {
         let lang = self.settings.language;
         let ko = lang == Lang::Ko;
         let now = chrono::Utc::now().timestamp();
-        if agent == Agent::Claude && !self.linked {
-            ui.label(RichText::new(tr(lang, "한도도 볼 수 있어요", "You can see your limits, too")).size(13.5));
-            ui.label(RichText::new(link_hint(lang)).size(12.0).color(FAINT));
-            if ui.button(tr(lang, "Claude Code에 연결", "Connect to Claude Code")).clicked() {
-                self.set_link(true);
-            }
-            if let Some(e) = self.link_trouble() {
-                ui.label(RichText::new(e).size(12.0).color(ERR));
-            }
-            ui.add_space(8.0);
+        if agent == Agent::Claude && !self.settings.claude_limits {
             return;
         }
         let Some(l) = limits else {
             if agent == Agent::Claude {
-                let text = tr(lang, "연결됐어요. 터미널에서 Claude Code가 답을 한 번 하면 한도가 나와요", "Connected. The limits show up after the next answer of Claude Code in a terminal");
-                ui.label(RichText::new(text).size(12.5).color(DIM));
+                self.no_limits_yet(ui, login);
                 ui.add_space(8.0);
             }
             return;
@@ -212,6 +193,40 @@ impl DeckApp {
         ui.add_space(8.0);
     }
 
+    /// Why there are no limits of Claude, and what helps.
+    fn no_limits_yet(&self, ui: &mut egui::Ui, login: Login) {
+        let lang = self.settings.language;
+        let title = tr(lang, "한도를 아직 볼 수 없어요", "The limits cannot be shown yet");
+        let asked = self.shared.lock().unwrap().asked;
+        match asked {
+            Asked::NotYet | Asked::Fine => {
+                ui.label(RichText::new(tr(lang, "Claude Code에 한도를 물어보고 있어요", "Asking Claude Code for the limits")).size(12.5).color(DIM));
+            }
+            // The page already asks the person to log in.
+            _ if login == Login::Out => {}
+            Asked::NoCommand | Asked::NoLimits if login == Login::Missing => {
+                let hint = tr(lang, "Claude Code를 설치하고 터미널에서 claude auth login으로 로그인하면 나와요", "Install Claude Code and log in with claude auth login in a terminal");
+                account_help(ui, lang, title, hint, Help::Page("https://code.claude.com/docs/en/setup"));
+            }
+            Asked::NoCommand | Asked::NoLimits => {
+                let hint = tr(
+                    lang,
+                    "Claude Code가 한도를 알려 주지 않았어요. 인터넷이 되는지, Pro나 Max 같은 구독으로 로그인했는지 확인해 주세요. 5분마다 다시 물어봐요",
+                    "Claude Code told no limits. Check the network, and that you are logged in with a subscription such as Pro or Max. DotCrew asks again every 5 minutes",
+                );
+                account_help(ui, lang, title, hint, Help::Command("claude auth login"));
+            }
+            Asked::NoAnswer => {
+                let hint = tr(
+                    lang,
+                    "Claude Code가 답하지 않았어요. 오래된 버전이면 업데이트해 주세요. 5분마다 다시 물어봐요",
+                    "Claude Code did not answer. If it is an old version, update it. DotCrew asks again every 5 minutes",
+                );
+                account_help(ui, lang, title, hint, Help::Command("claude update"));
+            }
+        }
+    }
+
     /// The person may also change Claude Code's settings by hand.
     fn check_link(&mut self, ui: &egui::Ui) {
         let now = ui.input(|i| i.time);
@@ -221,11 +236,16 @@ impl DeckApp {
         }
     }
 
-    fn set_link(&mut self, on: bool) {
-        if self.shot_path.is_none() {
-            self.link_error = claude_link::set(on).err();
+    /// Versions up to 0.1.1 got the limits through Claude Code's status line.
+    fn unlink(&mut self) {
+        if self.shot_path.is_some() {
+            return;
+        }
+        if self.linked {
+            self.link_error = claude_link::set(false).err();
             self.linked = claude_link::is_on();
         }
+        Limits::forget_claude();
     }
 
     fn link_trouble(&self) -> Option<String> {
@@ -577,7 +597,7 @@ impl DeckApp {
         self.pixel_picker(ui);
         ui.add_space(10.0);
         self.check_link(ui);
-        let mut linked = self.linked;
+        let limits_before = self.settings.claude_limits;
         let trouble = self.link_trouble();
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
@@ -588,7 +608,7 @@ impl DeckApp {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
-                switch(ui, &mut linked, tr(lang, "Claude 한도 보기", "Show Claude's limits"), link_hint(lang));
+                changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
                 if let Some(e) = &trouble {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
                 }
@@ -708,8 +728,8 @@ impl DeckApp {
                 ui.label(RichText::new(thanks).color(FAINT).size(11.0));
             });
         });
-        if linked != self.linked {
-            self.set_link(linked);
+        if limits_before && !self.settings.claude_limits {
+            self.unlink();
         }
         if self.settings.launch_at_login != login_before {
             services::set_launch_at_login(self.settings.launch_at_login);
