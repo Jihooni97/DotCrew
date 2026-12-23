@@ -49,3 +49,4 @@ hdiutil create -quiet -volname DotCrew -srcfolder "$WORK/disk" -fs HFS+ -format 
 hdiutil verify -quiet "$DMG"
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256")
 echo "Wrote $DMG"
+grep -q "v$VERSION/$(basename "$DMG")" docs/index.html || echo "The download links in docs/index.html still point to another version."

@@ -1,5 +1,7 @@
 # DotCrew
 
+**[See it and download it](https://jihooni97.github.io/DotCrew/)**
+
 A small macOS app that shows what your AI coding agents are doing and when it is your turn.
 It watches Claude Code and Codex, in terminals, desktop apps and editors.
 
@@ -54,6 +56,8 @@ scripts/install.sh
 
 This builds `DotCrew.app` and puts it into `/Applications`. `scripts/make-dmg.sh` makes the DMG for a
 release, in `target/dmg`.
+
+The web page is in `docs`. `scripts/make-page-art.py` copies the pixel art of the app into it.
 
 ## How it works
 
