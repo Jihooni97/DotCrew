@@ -9,7 +9,7 @@ use crate::settings::Lang;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{IconMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::core::BOOL;
 use windows::Win32::Foundation::HWND;
@@ -110,16 +110,8 @@ impl Drop for Tray {
 /// One line per entry. "&" would underline the next letter.
 fn line(entry: &Entry) -> String {
     let text = match &entry.part {
-        Part::Card { tone, lines, side, .. } => {
-            let mark = match tone {
-                Tone::Turn => "🔴",
-                Tone::Failed => "⚠",
-                Tone::Working => "🟡",
-                Tone::Sleeping => "🔵",
-            };
-            // The activity is the same as the text on the side unless the session waits.
-            format!("{mark} {}  ({side})", lines.iter().take(2).cloned().collect::<Vec<_>>().join(" · "))
-        }
+        // The activity is the same as the text on the side unless the session waits.
+        Part::Card { lines, side, .. } => format!("{}  ({side})", lines.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")),
         Part::Limits(gauges) => {
             let one = |g: &crate::card::Gauge| format!("{} {} {}%", g.agent, g.window, g.percent);
             gauges.iter().map(one).collect::<Vec<_>>().join("  ")
@@ -129,11 +121,29 @@ fn line(entry: &Entry) -> String {
     text.replace('&', "&&")
 }
 
+/// A pixel in the color of the state. Windows draws emoji in menus without their colors.
+fn mark(tone: Tone) -> Option<tray_icon::menu::Icon> {
+    let inks = inks(false);
+    let [r, g, b] = match tone {
+        Tone::Turn => inks.waiting,
+        Tone::Failed => [0xB0, 0x2A, 0x5B],
+        Tone::Working => inks.working,
+        Tone::Sleeping => inks.sleeping,
+    };
+    let inside = |i: usize| (4..12).contains(&(i % 16)) && (4..12).contains(&(i / 16));
+    let rgba = (0..16 * 16).flat_map(|i| if inside(i) { [r, g, b, 255] } else { [0; 4] }).collect();
+    tray_icon::menu::Icon::from_rgba(rgba, 16, 16).ok()
+}
+
 fn menu(entries: &[Entry]) -> tray_icon::menu::Result<Menu> {
     let menu = Menu::new();
     for e in entries {
         if matches!(e.part, Part::Open { .. } | Part::Limits(_)) {
             menu.append(&PredefinedMenuItem::separator())?;
+        }
+        if let Part::Card { tone, .. } = &e.part {
+            menu.append(&IconMenuItem::with_id(e.id.as_str(), line(e), true, mark(*tone), None))?;
+            continue;
         }
         menu.append(&MenuItem::with_id(e.id.as_str(), line(e), !matches!(e.part, Part::Note { .. }), None))?;
     }
@@ -268,6 +278,6 @@ mod tests {
     fn a_menu_line_says_who_and_what() {
         let lines = vec!["Fix R&D".into(), "shop".into(), "May I?".into()];
         let card = Entry { id: "x".into(), part: Part::Card { figure: 1, tone: Tone::Turn, lines, side: "2 min".into() } };
-        assert_eq!(line(&card), "🔴 Fix R&&D · shop  (2 min)");
+        assert_eq!(line(&card), "Fix R&&D · shop  (2 min)");
     }
 }
