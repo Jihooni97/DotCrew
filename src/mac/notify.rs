@@ -101,6 +101,8 @@ fn opens(info: &NSDictionary) -> String {
 fn clicked(path: &str) {
     if path == services::CLAUDE_APP || Path::new(path).is_dir() {
         services::open_project(path, &Settings::load().opener);
+    } else if crate::updates::is_page(path) {
+        services::open_page(path);
     } else {
         // Nothing to open, or the folder has gone.
         crate::menubar::show_app();

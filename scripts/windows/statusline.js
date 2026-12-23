@@ -43,7 +43,9 @@ for (const line of lines) {
       const [exe, args] = start(command), begin = Date.now();
       const r = spawnSync(exe, args, { input, windowsHide: true, timeout: 30000 });
       const said = r.stdout.toString().replaceAll('\r', '').trim(), saved = fs.existsSync(limits) && JSON.parse(fs.readFileSync(limits, 'utf8')).windows.map(w => w.used).join();
-      const right = said === (there || line.command ? line.says : '') && (there ? saved === '23.5,41.2' : saved === false) && (r.status === 0 || !said);
+      // Without DotCrew it is what the old status line says alone, also where that cannot read Korean.
+      const alone = () => spawnSync(...start(line.command), { input, windowsHide: true, timeout: 30000 }).stdout.toString().replaceAll('\r', '').trim();
+      const right = said === (there ? line.says : line.command ? alone() : '') && (there ? saved === '23.5,41.2' : saved === false) && (r.status === 0 || !said);
       check(right, `${line.name} in ${shell}${there ? '' : ', DotCrew deleted'} (${Date.now() - begin} ms)`);
       if (!right) console.log({ status: r.status, said, saved, error: r.stderr.toString().slice(0, 600) });
     }
@@ -56,4 +58,6 @@ fs.writeFileSync(settings, JSON.stringify({ statusLine: { type: 'command', comma
 const refused = dotcrew('--connect-claude');
 check(/nothing was changed/.test(refused.stderr) && !fs.readFileSync(settings, 'utf8').includes('--limits'), 'a command that cannot be joined is left alone');
 fs.rmSync(settings);
+const newest = dotcrew('--newest');
+check(newest.status === 0 && /-windows-trial\s*$/.test(newest.stdout), `GitHub names the newest version: ${newest.stdout.trim()} ${newest.stderr.trim()}`);
 process.exit(bad ? 1 : 0);

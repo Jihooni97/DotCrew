@@ -24,6 +24,7 @@ mod settings;
 mod theme;
 mod transcript;
 mod turn;
+mod updates;
 
 #[cfg(target_os = "macos")]
 #[path = "mac/mod.rs"]
@@ -69,6 +70,15 @@ fn main() -> eframe::Result {
             #[cfg(windows)]
             if let Some([_, folder, old]) = args.iter().position(|a| a == "--then").and_then(|t| args.get(t..t + 3)) {
                 std::process::exit(claude_link::go_on(folder, old, &input));
+            }
+            return Ok(());
+        } else if args[i] == "--newest" {
+            match updates::report() {
+                Ok(text) => println!("{text}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
             }
             return Ok(());
         } else if args[i] == "--connect-claude" || args[i] == "--disconnect-claude" {

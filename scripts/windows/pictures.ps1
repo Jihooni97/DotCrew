@@ -12,7 +12,10 @@ foreach ($lang in 'Ko', 'En') {
     }
     $running | Wait-Process -Timeout 120
 }
+$env:DOTCREW_TAB = 'sessions'
+$env:DOTCREW_DEMO = 'update'
+Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -NoNewWindow
 & $app --screenshot-card "$out/taskbar-icon.png"
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 11) { throw "only $made of 11 pictures" }
+if ($made -ne 12) { throw "only $made of 12 pictures" }

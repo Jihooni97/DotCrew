@@ -10,6 +10,9 @@ Claude's 5-hour and weekly limits: Settings, "Show Claude's limits". They show u
 answer of Claude Code in a terminal. This adds DotCrew to the status line in Claude Code's settings.
 If you move DotCrew.exe later, turn it on again.
 
+Once a day DotCrew asks GitHub whether there is a new version, and tells you. It sends nothing about
+your work. The settings can turn this off.
+
 It sees Claude Code and Codex that run on Windows itself, not inside of WSL.
 To remove it: turn off "Start at login" and "Show Claude's limits" in the settings, quit, and delete DotCrew.exe and
 the folder %APPDATA%\DotCrew.
@@ -26,6 +29,9 @@ DotCrew Windows 시험판
 
 Claude의 5시간, 주간 한도: 설정에서 "Claude 한도 보기"를 켜세요. 터미널에서 Claude Code가 답을 한 번
 하면 나와요. Claude Code 설정의 상태 줄에 DotCrew가 추가돼요. 나중에 DotCrew.exe를 옮기면 다시 켜세요.
+
+하루에 한 번 GitHub에 새 버전이 있는지 물어보고 알려 줘요. 기록이나 사용량은 보내지 않아요.
+설정에서 끌 수 있어요.
 
 Windows에서 직접 실행한 Claude Code와 Codex만 보여요. WSL 안에서 실행한 것은 보이지 않아요.
 지우려면: 설정에서 "로그인하면 바로 시작"과 "Claude 한도 보기"를 끄고, 종료한 뒤, DotCrew.exe와

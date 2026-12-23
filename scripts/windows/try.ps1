@@ -87,6 +87,9 @@ $call = $common + @{ type = 'assistant'; uuid = 'a1'; message = @{
 $lines = ($ask, $call | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress }) -join "`n"
 [IO.File]::WriteAllText("$stored\one.jsonl", "$lines`n")
 [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "lights": "glitter"}')
+# As if GitHub had just told about a newer version.
+$asked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+[IO.File]::WriteAllText("$env:APPDATA\DotCrew\update.json", "{`"asked_at`": $asked, `"found`": {`"tag`": `"v9.0.0-windows-trial`"}}")
 
 $app1 = Start-Process $app -PassThru
 try {
@@ -94,6 +97,7 @@ try {
     Until 'the session waits for the person' { (Get-Process -Id $app1.Id).MainWindowTitle -like '* 1 *' }
     Start-Sleep 3
     Screen "screen-with-window"
+    Until 'a new version is announced' { (Test-Path "$env:APPDATA\DotCrew\store.json") -and (Get-Content "$env:APPDATA\DotCrew\store.json" | ConvertFrom-Json).update_told -eq '9.0.0' }
     $window = [Win]::Main($app1.Id)
     [Win]::PostMessage($window, 0x10, 0, 0) | Out-Null
     Until 'closing hides the window' { -not [Win]::IsWindowVisible($window) }
