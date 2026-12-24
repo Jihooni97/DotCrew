@@ -764,14 +764,14 @@ impl DeckApp {
         if can_open(s) {
             let tip = self.open_tip(s);
             // A child of its own, so that the next row does not move up to it.
-            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 14.0, DIM, false, &tip);
+            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, DIM, false, &tip);
             if hit.clicked() {
                 services::open_project(&s.project_path, &self.settings.opener);
             }
         }
         let tip = self.t("자세히 보기", "Show more");
         let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
-        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 14.0, FAINT, false, tip);
+        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, FAINT, false, tip);
         if (resp.clicked() || more.clicked()) && !self.details.remove(&s.key) {
             self.details.insert(s.key.clone());
         }

@@ -176,6 +176,11 @@ fn main() -> eframe::Result {
             if let Some((w, h)) = std::env::var("DOTCREW_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
             }
+            // As on a screen with fewer pixels.
+            #[cfg(debug_assertions)]
+            if let Some(scale) = std::env::var("DOTCREW_SCALE").ok().and_then(|s| s.parse().ok()) {
+                cc.egui_ctx.set_pixels_per_point(scale);
+            }
             Ok(Box::new(app::DeckApp::new(cc, screenshot, updated)))
         }),
     )

@@ -22,6 +22,8 @@ try {
 }
 finally {
     [IO.File]::WriteAllText("$PWD/Cargo.toml", $toml); [IO.File]::WriteAllText("$PWD/Cargo.lock", $lock)
+    # The next steps use the real version again.
+    Copy-Item "$work/old.exe" target/debug/dotcrew.exe -Force
 }
 Copy-Item "$work/good.exe" "$work/changed.exe"
 'fn main() { if std::env::args().nth(1).as_deref() == Some("--version") { println!("9.0.0") } else { std::process::exit(3) } }' | Set-Content "$work/crash.rs"

@@ -169,6 +169,9 @@ try {
     Start-Sleep 1
     Click right
     Until 'the card opens for the last time' { [Win]::Card() }
+    # The keys go on from the line under the pointer, so it must not be on the card.
+    [Win]::SetCursorPos(300, 300) | Out-Null
+    Start-Sleep 1
     [System.Windows.Forms.SendKeys]::SendWait('{UP}{ENTER}')
     Until 'Quit on the card ends the program' { $app1.HasExited }
 }

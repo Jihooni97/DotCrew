@@ -45,11 +45,15 @@ pub fn paint(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
     let scale = p.ctx().pixels_per_point();
     let cell = (rect.width() / 8.0 * scale).floor().max(1.0) / scale;
     let from = ((rect.center() - Vec2::new(8.0, rows.len() as f32) * cell / 2.0) * scale).round() / scale;
-    for (y, row) in rows.iter().enumerate() {
-        for (x, _) in row.bytes().enumerate().filter(|(_, k)| *k == b'#') {
-            p.rect_filled(Rect::from_min_size(from + Vec2::new(x as f32, y as f32) * cell, Vec2::splat(cell)), 0, color);
-        }
-    }
+    let lit = rows.iter().enumerate().flat_map(|(y, row)| row.bytes().enumerate().filter(|(_, k)| *k == b'#').map(move |(x, _)| (x, y)));
+    squares(p, lit.map(|(x, y)| (Rect::from_min_size(from + Vec2::new(x as f32, y as f32) * cell, Vec2::splat(cell)), color)));
+}
+
+/// Squares with sharp edges. Rectangles get soft ones, and those of a single screen pixel vanish.
+pub fn squares(p: &Painter, all: impl Iterator<Item = (Rect, Color32)>) {
+    let mut mesh = egui::Mesh::default();
+    all.for_each(|(rect, color)| mesh.add_colored_rect(rect, color));
+    p.add(mesh);
 }
 
 /// A square icon button with a quiet hover and an optional "on" background.

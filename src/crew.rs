@@ -131,10 +131,11 @@ impl Figure {
         let cell = ((rect.width() / w as f32).min(rect.height() / h as f32) * scale).floor().max(1.0) / scale;
         let from = ((rect.center() - Vec2::new(w as f32, h as f32) * cell / 2.0) * scale).round() / scale;
         let behind = u32::from_be_bytes([0, behind.r(), behind.g(), behind.b()]);
-        for (x, y, color) in self.cells(pose, behind) {
+        let cells = self.cells(pose, behind).into_iter().map(|(x, y, color)| {
             let [_, r, g, b] = color.to_be_bytes();
-            p.rect_filled(Rect::from_min_size(from + Vec2::new(x as f32, y as f32) * cell, Vec2::splat(cell)), 0, Color32::from_rgb(r, g, b));
-        }
+            (Rect::from_min_size(from + Vec2::new(x as f32, y as f32) * cell, Vec2::splat(cell)), Color32::from_rgb(r, g, b))
+        });
+        crate::icons::squares(p, cells);
     }
 }
 
