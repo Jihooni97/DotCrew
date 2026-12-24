@@ -47,6 +47,8 @@ Remove-Item Env:DOTCREW_UPDATES -ErrorAction SilentlyContinue
 Invoke-WebRequest https://github.com/Jihooni97/DotCrew/releases/download/v0.1.3-windows-trial/DotCrew-0.1.3-windows-trial.zip -OutFile "$work/0.1.3.zip"
 Expand-Archive "$work/0.1.3.zip" "$work/loose" -Force
 [IO.File]::WriteAllText("$data\settings.json", '{"language": "Ko", "claude_limits": false, "look_for_updates": false, "launch_at_login": true}')
+# A new computer may not have this key yet.
+if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 Set-ItemProperty $run DotCrew "`"$work\loose\DotCrew.exe`""
 [IO.File]::WriteAllText($claude, '{"model": "opus", "statusLine": {"type": "command", "command": "echo mine"}}')
 Start-Process "$work/loose/DotCrew.exe" -ArgumentList '--connect-claude' -Wait
