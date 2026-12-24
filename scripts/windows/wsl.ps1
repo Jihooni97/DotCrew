@@ -33,7 +33,8 @@ sleep 8
 END
 chmod +x /usr/local/bin/claude
 '@
-$make.Replace("`r", '') + "`n" | wsl -d $name --exec sh
+# PowerShell ends what it hands over with a sign that `sh` does not know; the last line is a comment for it.
+$make.Replace("`r", '') + "`n#" | wsl -d $name --exec sh
 if ($LASTEXITCODE) { throw 'no agent' }
 $agent = Start-Process wsl -ArgumentList '-d', $name, '--exec', '/usr/local/bin/claude' -PassThru -WindowStyle Hidden
 
