@@ -115,6 +115,8 @@ pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, 
     }
     if !gauges.is_empty() {
         entries.push(entry(ID_USAGE, Part::Limits(gauges)));
+        let all = [("Claude", snap.claude_limits.as_ref()), ("Codex", snap.codex_limits.as_ref())];
+        entries.extend(crate::budget::soonest(all, &snap.pace, now, lang).map(|text| entry("", Part::Note { text })));
     }
     entries.push(entry(ID_SHOW, Part::Open { text: tr(lang, "DotCrew 열기", "Open DotCrew").into() }));
     entries.push(entry(ID_QUIT, Part::Quit { text: tr(lang, "종료", "Quit").into() }));
@@ -130,6 +132,7 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
         Status::YourTurn => Tone::Turn,
         Status::Failed => Tone::Failed,
         Status::Working => Tone::Working,
+        Status::Done => Tone::Done,
         _ => Tone::Sleeping,
     };
     let mut lines = vec![s.title.clone(), s.project_name.clone()];
@@ -139,12 +142,21 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
         lines.reverse();
         lines = vec![s.activity.clone(), lines.join(", ")];
     }
+    if s.status == Status::Done {
+        // What came of it, so that the person knows without opening it.
+        let changed = s.changed.text(lang == Lang::Ko);
+        if let Some(last) = lines.last_mut().filter(|_| !changed.is_empty()) {
+            *last = format!("{last}, {changed}");
+        }
+        lines.extend(Some(crate::notify::plain_start(&s.last_text, 120)).filter(|a| !a.is_empty()));
+    }
     // Whole minutes only, so that the card does not change every second.
     let since = s.waiting_since.filter(|t| (chrono::Utc::now() - *t).num_seconds() >= 60).map(|at| fmt_waited(at, lang == Lang::Ko));
     let side = match tone {
         Tone::Turn => since.unwrap_or_else(|| tr(lang, "내 차례", "Your turn").into()),
         Tone::Failed => since.unwrap_or_default(),
         Tone::Working => s.activity.clone(),
+        Tone::Done => tr(lang, "다 했어요", "Finished").into(),
         Tone::Sleeping => tr(lang, "쉬는 중", "Resting").into(),
     };
     let id = if s.host.is_some() { format!("{ID_GO}{}", s.key) } else { format!("{ID_PROJECT}{}\n{}", s.key, s.project_path) };
@@ -223,7 +235,7 @@ mod tests {
         let t = texts(&m);
         assert_eq!(t[0], "이 명령, 돌려도 될까요? / payment-server, 결제 테이블 마이그레이션 [2분째]");
         assert_eq!(t[1], "에러로 멈췄어요 / docs, 설치 문서 정리 []");
-        assert_eq!(t[4..], ["출시 소식 글 초안 / blog [쉬는 중]", "runcat-snowfall [쉬는 중]", "DotCrew 열기", "종료"]);
+        assert_eq!(t[4..], ["출시 소식 글 초안 / blog, 파일 3개 +123 −12 / 글 초안을 draft.md에 다 썼어요. [다 했어요]", "runcat-snowfall [쉬는 중]", "DotCrew 열기", "종료"]);
         let mut closed = snap.clone();
         closed.sessions.iter_mut().for_each(|s| s.open = false);
         assert_eq!(show(&closed, Accounts::default(), Lang::Ko).face.counts.sleeping, 0, "a closed session has no light");

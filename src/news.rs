@@ -51,7 +51,8 @@ fn note(s: &Session, settings: &Settings) -> Option<(Note, String)> {
                 Agent::Claude => tr(lang, "Claude 작업 완료", "Claude is done"),
                 Agent::Codex => tr(lang, "Codex 작업 완료", "Codex is done"),
             };
-            (who, notify::summary(&s.last_text), &settings.sound_done)
+            let changed = s.changed.text(lang == crate::settings::Lang::Ko);
+            (who, [changed, notify::summary(&s.last_text)].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"), &settings.sound_done)
         }
         _ => return None,
     };

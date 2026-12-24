@@ -8,7 +8,7 @@ use crate::crew::{self, Pose};
 use crate::install::{Step, Trouble};
 use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
 use crate::notify;
-use crate::room::{self, Guest, Place};
+use crate::room::{self, Guest, Place, Season};
 use crate::services;
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle};
 use crate::signed::Offer;
@@ -242,9 +242,9 @@ impl DeckApp {
         let size = Vec2::new(wide as f32, room::HIGH as f32) * cell;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
 
-        let now = (guests, wide, tick);
+        let now = (guests, wide, self.season(), tick);
         if self.room.as_ref().is_none_or(|(was, _)| *was != now) {
-            let img = room::draw(&now.0, wide, tick);
+            let img = room::draw(&now.0, wide, now.2, tick);
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
             match &mut self.room {
                 Some((was, tex)) => {
@@ -270,6 +270,10 @@ impl DeckApp {
                 self.go_to(s);
             }
         }
+    }
+
+    pub fn season(&self) -> Season {
+        if self.settings.seasons { Season::now() } else { Season::Plain }
     }
 
     /// What a session does, in a few words.
@@ -791,7 +795,8 @@ impl DeckApp {
         let quiet = s.status == Status::Resting;
         let open = self.details.contains(&s.key);
         let answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
-        let high = if answer.is_empty() { 34.0 } else { 54.0 };
+        let changed = if s.status == Status::Done { s.changed.text(ko) } else { String::new() };
+        let high = if answer.is_empty() && changed.is_empty() { 34.0 } else { 54.0 };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::click());
         if resp.hovered() || open {
             ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
@@ -821,10 +826,12 @@ impl DeckApp {
             format!("{}{} {}", if s.title.is_empty() { String::new() } else { format!("{} · ", s.title) }, self.t("도우미", "Helpers"), s.helpers.len())
         };
         put(part(left + 194.0, right - 256.0), &title, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        // What came of it: the start of the answer, and what has changed.
+        let below = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.bottom() - 6.0), egui::pos2(to, rect.bottom() - 4.0));
         if !answer.is_empty() {
-            let below = egui::Rect::from_min_max(egui::pos2(left + 54.0, line.bottom() - 6.0), egui::pos2(right - 60.0, rect.bottom() - 4.0));
-            put(below, &answer, FontId::proportional(13.0), TEXT, Align2::LEFT_CENTER);
+            put(below(left + 54.0, right - if changed.is_empty() { 60.0 } else { 256.0 }), &answer, FontId::proportional(13.0), TEXT, Align2::LEFT_CENTER);
         }
+        put(below(right - 244.0, right - 60.0), &changed, FontId::proportional(13.0), DIM, Align2::LEFT_CENTER);
         self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
 
         let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, line.center().y), Vec2::splat(24.0));
@@ -877,6 +884,27 @@ impl DeckApp {
                 ui.add_space(4.0);
                 ui.label(RichText::new(hint).size(12.0).color(FAINT));
             });
+            let changed = s.changed.list(&s.project_path);
+            if !changed.is_empty() {
+                let title = format!("{} {}", tr(lang, "마지막 일에서 바꾼", "Last changed"), s.changed.text(ko));
+                ui.label(RichText::new(title).size(12.5).color(DIM));
+                const SHOWN: usize = 8;
+                for (path, lines) in changed.iter().take(SHOWN) {
+                    let size = Vec2::new(ui.available_width(), 17.0);
+                    ui.allocate_ui(size, |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(lines).size(12.0).color(DIM));
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(egui::Label::new(RichText::new(path).font(FontId::monospace(12.0)).color(FAINT)).truncate());
+                            });
+                        });
+                    });
+                }
+                if changed.len() > SHOWN {
+                    let more = changed.len() - SHOWN;
+                    ui.label(RichText::new(if ko { format!("외 {more}개") } else { format!("and {more} more") }).size(12.0).color(FAINT));
+                }
+            }
             for sub in &s.helpers {
                 two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), DIM, &fmt_ago(sub.modified, ko), FAINT, 12.5);
             }

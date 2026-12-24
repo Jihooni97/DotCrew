@@ -1,33 +1,31 @@
 {
-  "version": "0.1.5",
+  "version": "0.1.6",
   "mac": {
     "ko": [
-      "한도를 80%, 95% 썼을 때와 다시 풀렸을 때 알려 줘요",
-      "나를 기다리는 세션을 누르면 바로 그 터미널이나 앱이 앞으로 와요",
-      "설정에서 \"여기서 허락, 거절하기\"를 켜면 카드에서 허락하거나 거절할 수 있어요. 명령은 전부 그대로 보여 줘요",
-      "통계 화면에서 오늘 하루를 난롯가 그림으로 돌아보고 저장할 수 있어요. 저녁에 한 번 알려 줘요"
+      "일이 끝나면 바뀐 파일과 줄 수, 답의 첫 문장이 카드와 알림에 나와요. 아직 Claude Code만 돼요",
+      "이 속도면 언제쯤 한도를 다 쓰는지 카드에 나와요",
+      "난롯가 방 창밖에 계절이 바뀌고, 성탄절 무렵엔 트리가 놓여요",
+      "터미널을 닫아도 질문이 한동안 남아 있던 것을 고쳤어요"
     ],
     "en": [
-      "You hear when 80% and 95% of a limit are used, and when it is free again",
-      "A click on a session that waits brings its terminal or app to the front",
-      "Turn on \"Allow and deny here\" in the settings to allow or deny from the card. You see the whole command",
-      "The statistics show your day by the fire, as a picture you can save. One notice in the evening tells about it"
+      "When a job is done, the card and the notification show the changed files and lines, and how the answer starts. Only for Claude Code so far",
+      "The card says around when a limit runs out at this pace",
+      "Seasons go by outside the window of the room, with a tree around Christmas",
+      "A question no longer stays on the list after its terminal was closed"
     ]
   },
   "windows": {
     "ko": [
-      "한도를 80%, 95% 썼을 때와 다시 풀렸을 때 알려 줘요",
-      "나를 기다리는 세션을 누르면 바로 그 터미널이나 앱이 앞으로 와요",
-      "설정에서 \"여기서 허락, 거절하기\"를 켜면 카드에서 허락하거나 거절할 수 있어요. 명령은 전부 그대로 보여 줘요",
-      "통계 화면에서 오늘 하루를 난롯가 그림으로 돌아보고 저장할 수 있어요. 저녁에 한 번 알려 줘요",
-      "WSL 안에서 돌아가는 세션도 보여요"
+      "일이 끝나면 바뀐 파일과 줄 수, 답의 첫 문장이 카드와 알림에 나와요. 아직 Claude Code만 돼요",
+      "이 속도면 언제쯤 한도를 다 쓰는지 카드에 나와요",
+      "난롯가 방 창밖에 계절이 바뀌고, 성탄절 무렵엔 트리가 놓여요",
+      "터미널을 닫아도 질문이 한동안 남아 있던 것을 고쳤어요"
     ],
     "en": [
-      "You hear when 80% and 95% of a limit are used, and when it is free again",
-      "A click on a session that waits brings its terminal or app to the front",
-      "Turn on \"Allow and deny here\" in the settings to allow or deny from the card. You see the whole command",
-      "The statistics show your day by the fire, as a picture you can save. One notice in the evening tells about it",
-      "Sessions inside of WSL show up too"
+      "When a job is done, the card and the notification show the changed files and lines, and how the answer starts. Only for Claude Code so far",
+      "The card says around when a limit runs out at this pace",
+      "Seasons go by outside the window of the room, with a tree around Christmas",
+      "A question no longer stays on the list after its terminal was closed"
     ]
   }
 }

@@ -2,6 +2,7 @@
 
 use crate::limits::Limits;
 use crate::prices::{self, Request};
+use crate::changes::Changes;
 use crate::turn::{Freedom, Kind};
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde_json::Value;
@@ -122,6 +123,8 @@ pub struct Transcript {
     pub turn_began: Option<DateTime<Utc>>,
     pub last_at: Option<DateTime<Utc>>,
     pub answer: String,
+    /// What the turn has changed so far.
+    pub changed: Changes,
     /// Written by an agent that works for another one.
     pub is_helper: bool,
     /// Codex: the session a helper works for.
@@ -302,6 +305,7 @@ impl Transcript {
         self.ball = Ball::Agent;
         self.turn_began = at;
         self.calls.clear();
+        self.changed = Changes::default();
         self.failed = false;
         self.stopped = false;
     }
@@ -367,7 +371,12 @@ impl Transcript {
         match text(v, "type") {
             Some("assistant") => self.claude_says(v, content, at, flag("isApiErrorMessage"), counted),
             Some("user") if flag("isMeta") || flag("isCompactSummary") => {}
-            Some("user") => self.person_says(content, at),
+            Some("user") => {
+                self.person_says(content, at);
+                if let Some(result) = v.get("toolUseResult") {
+                    self.changed.read(&self.project_folder, result);
+                }
+            }
             _ => return,
         }
         self.mark(at);
@@ -567,6 +576,16 @@ mod tests {
         assert_eq!((t.ball, t.stopped), (Ball::Person, true));
         let t = claude(&[ask, end, person(json!("<command-name>/cost</command-name>"))]);
         assert_eq!(t.ball, Ball::Person, "a command of the person starts no work");
+    }
+
+    #[test]
+    fn each_turn_counts_its_own_changes() {
+        let mut result = person(json!([{"type": "tool_result", "tool_use_id": "a"}]));
+        result["toolUseResult"] = json!({"filePath": "/u/App/a", "structuredPatch": [{"lines": ["+x"]}]});
+        let end = says("2", "end_turn", json!([{"type": "text", "text": "Done."}]));
+        let all = [person(json!("go")), result, end, person(json!("and now?"))];
+        assert_eq!(claude(&all[..3]).changed.text(false), "1 file +1");
+        assert_eq!(claude(&all).changed, Changes::default());
     }
 
     #[test]

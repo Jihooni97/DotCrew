@@ -34,11 +34,25 @@ runs (99 of 100 answers began within 46 s). A finished answer stays "done" for 1
 for an hour, a question for 3 hours. After that the session rests, and it leaves the list when its
 process ends.
 
+When the terminal of a session is closed, it stops working and asking at once. Claude Code notes down which
+process works on which session (`~/.claude/sessions`), so that is certain. Notes from another system, such as a
+container, are left alone.
+
 Known limits:
 
 - A tool that is slower than its limit looks like a question until its result arrives.
 - Two sessions in the same folder share their processes, so a command of one can hide the question of the other.
 - As many sessions of a folder are "open" as agents run there, the newest ones first.
+
+## What a turn has changed (`src/changes.rs`)
+
+- Claude Code writes the patch next to the result of a tool that changes a file (`toolUseResult`), and the
+  changes that a command made (`bashEditDiff`). DotCrew counts the files and the lines that came and went.
+- Every request of the person starts the count anew. What helpers changed since then counts as well.
+- The lines of all changes are added up: a line that is changed twice counts twice, unlike in `git diff`.
+- Files in folders for temporary files and in `.claude` do not count, unless the project is there.
+- If nothing is known, nothing is shown, never "no changes". Codex writes its patches in the middle of
+  scripts, so its sessions show none.
 
 ## Cowork (`src/cowork.rs`)
 
@@ -148,6 +162,9 @@ DotCrew reads no login data.
   transcript tells how old they are, and newer ones win.
 - The age of the numbers is shown.
 - When a window has started anew, its old number is not shown any more.
+- When a limit runs out is a guess (`src/budget.rs`), shown from 20% on and only if it comes before the
+  window ends. For windows of up to a day it goes by the reports of the last hour, if they span 15 minutes
+  or more; otherwise, and for the week, by the average since the window began. The card shows the first one.
 
 ## Notifications (`src/news.rs`)
 
@@ -204,10 +221,13 @@ works or is done, closed eyes rest.
 - The room is drawn cell by cell, 39 cells high. A cell is 5 points, or 4 in a window less than 620 high.
 - Four pictures a second while the window has the focus, else one. It stands still when the system is set to
   reduce motion. "Show the room" in the settings turns it off.
+- Outside the window it is spring from March, summer from June, autumn from September and winter from
+  December, as in the north. From 15 to 26 December there is a tree. "Seasons" in the settings turns this off.
 - A click on a figure in the room opens its project; a click on one in the list changes how it looks.
 - The state never shows as a filled background. Fire red is for "your turn" only: the button, the question
   mark, the number on the left and the time on the card.
-- Sessions that need nothing take one line. A click on the line shows the model, tokens, activity and helpers.
+- Sessions that need nothing take one line. A click on the line shows the model, tokens, activity, changed files
+  and helpers.
 - Next to the title, each agent shows the one limit that is used the most. All of them show under the pointer.
 
 ## Sounds

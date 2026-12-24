@@ -9,6 +9,7 @@ mod ask;
 mod board;
 mod budget;
 mod card;
+mod changes;
 mod claude_link;
 mod cowork;
 mod crew;
@@ -94,7 +95,7 @@ fn main() -> eframe::Result {
                 let (projects, waited) = day::demo();
                 let day = day::Day { date: chrono::Local::now().date_naive(), projects, waited: waited.secs, asked: waited.asked };
                 let lang = if std::env::var_os("DOTCREW_LANG").is_some_and(|l| l == "en") { settings::Lang::En } else { settings::Lang::Ko };
-                let img = day.picture(lang, true, crew::number);
+                let img = day.picture(lang, true, room::Season::now(), crew::number);
                 std::fs::write(&args[i + 1], pixels::png(&img).expect("a picture")).expect("write the picture");
             }
             return Ok(());

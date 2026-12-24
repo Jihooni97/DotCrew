@@ -69,6 +69,8 @@ pub struct Settings {
     pub day_hour: u32,
     /// Project names on the picture of the day.
     pub day_names: bool,
+    /// The room looks like the time of the year.
+    pub seasons: bool,
     /// Before a limit runs out, and when it starts anew.
     pub tell_limits: bool,
     /// Shorter turns end without a notice: the person is still looking.
@@ -113,6 +115,7 @@ impl Default for Settings {
             tell_day: true,
             day_hour: 20,
             day_names: true,
+            seasons: true,
             tell_limits: true,
             done_after_secs: 30,
             sound_turn: "knock".into(),

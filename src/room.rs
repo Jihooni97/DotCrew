@@ -5,6 +5,7 @@
 
 use crate::crew::{self, Pose};
 use crate::pixels::Image;
+use chrono::{Datelike, Local, NaiveDate};
 
 /// Height in cells. The width follows the window.
 pub const HIGH: usize = 39;
@@ -26,6 +27,40 @@ pub enum Place {
 pub struct Guest {
     pub figure: u32,
     pub place: Place,
+}
+
+/// What the time of the year adds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Season {
+    /// Switched off.
+    Plain,
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+    /// Winter with a tree.
+    Christmas,
+}
+
+impl Season {
+    pub fn on(date: NaiveDate) -> Season {
+        match (date.month(), date.day()) {
+            (12, 15..=26) => Season::Christmas,
+            (12 | 1 | 2, _) => Season::Winter,
+            (3..=5, _) => Season::Spring,
+            (6..=8, _) => Season::Summer,
+            _ => Season::Autumn,
+        }
+    }
+
+    pub fn now() -> Season {
+        // For pictures of another time of the year. Only for development.
+        #[cfg(debug_assertions)]
+        if let Some(date) = std::env::var("DOTCREW_DATE").ok().and_then(|d| d.parse().ok()) {
+            return Season::on(date);
+        }
+        Season::on(Local::now().date_naive())
+    }
 }
 
 const FLOOR: i32 = 30;
@@ -119,7 +154,7 @@ pub fn places(guests: &[Guest], w: usize) -> Vec<Option<(i32, i32)>> {
 }
 
 /// `tick` counts the pictures; the same one gives the same picture.
-pub fn draw(guests: &[Guest], w: usize, tick: u64) -> Image {
+pub fn draw(guests: &[Guest], w: usize, season: Season, tick: u64) -> Image {
     let mut c = Canvas { img: Image { rgba: vec![0; w * HIGH * 4], w, h: HIGH } };
     let (wide, high) = (w as i32, HIGH as i32);
     let busy = guests.iter().any(|g| matches!(g.place, Place::Asks | Place::Fell));
@@ -134,8 +169,11 @@ pub fn draw(guests: &[Guest], w: usize, tick: u64) -> Image {
         c.fill(x, FLOOR + 1, 1, 3, 0x3F2922);
         c.fill(x + 13, FLOOR + 5, 1, 4, 0x3F2922);
     }
-    window(&mut c, tick);
+    window(&mut c, season, tick);
     hearth(&mut c, wide - HEARTH, busy, tick);
+    if season == Season::Christmas {
+        christmas(&mut c, wide - HEARTH, tick);
+    }
 
     let spots = places(guests, w);
     for (n, (g, at)) in guests.iter().zip(&spots).enumerate() {
@@ -189,7 +227,102 @@ pub fn draw(guests: &[Guest], w: usize, tick: u64) -> Image {
     c.img
 }
 
-fn window(c: &mut Canvas, tick: u64) {
+/// What goes by outside. Everything stays within the panes.
+fn outside(c: &mut Canvas, season: Season, tick: u64) {
+    const HIGH: i32 = 19;
+    const WIDE: i32 = 46;
+    let t = tick as i32 % (HIGH * WIDE * 12);
+    // Falls by one cell in `slow` pictures and drifts to the side.
+    let mut fall = |many: i32, slow: i32, drift: i32, inks: &[u32]| {
+        for n in 0..many {
+            let down = t / slow + n * 11;
+            let x = (n * 17 + down * drift / 3 + (down / 3 % 2)).rem_euclid(WIDE);
+            c.dot(10 + x, 4 + down.rem_euclid(HIGH), inks[n as usize % inks.len()], if n % 3 == 0 { 0.6 } else { 0.95 });
+        }
+    };
+    match season {
+        Season::Plain => {}
+        Season::Spring => {
+            fall(9, 3, 2, &[0xF7C6D2, 0xEFA9BC]);
+            // A branch with blossoms.
+            c.map(10, 4, &["bbbbb.p....", "..p.bbbp...", ".ppp..pbbp.", "..p.....pp."], |k| if k == b'b' { 0x5A4038 } else { 0xF2B4C6 });
+        }
+        Season::Summer => {
+            // Fireflies over the grass.
+            c.fill(10, 21, WIDE, 2, 0x23402F);
+            for x in (0..WIDE).step_by(3) {
+                c.dot(10 + x, 20, 0x23402F, 1.0);
+            }
+            for n in 0..7 {
+                let glow = [0.25, 0.7, 1.0, 0.7, 0.25, 0.0, 0.0, 0.0][((t / 2 + n * 3) % 8) as usize];
+                let (x, y) = ((n * 13 + t / 9) % WIDE, 9 + (n * 5 + (t / 7) % 3) % 10);
+                c.dot(10 + x, 4 + y, 0xE9F07A, glow);
+            }
+        }
+        Season::Autumn => fall(8, 3, -2, &[0xD98A3D, 0xE8B04A, 0xA8663A]),
+        Season::Winter | Season::Christmas => {
+            fall(17, 3, 1, &[0xFFFFFF, 0xDCE4FF]);
+            c.fill(10, 21, WIDE, 2, 0xDDE3F5);
+            for (x, w) in [(3, 9), (18, 6), (30, 12)] {
+                c.fill(10 + x, 20, w, 1, 0xDDE3F5);
+            }
+        }
+    }
+}
+
+const TREE: [&str; 22] = [
+    ".......s.......",
+    "......sss......",
+    ".......g.......",
+    "......ggd......",
+    ".....gggdd.....",
+    "....g1gggdd....",
+    "......ggd......",
+    ".....gg2dd.....",
+    "....ggggddd....",
+    "...ggggg3ddd...",
+    "..gg3ggggdddd..",
+    ".....gggdd.....",
+    "....gggggdd....",
+    "...g2ggg1ddd...",
+    "..gggggggdddd..",
+    ".gggg3gggg2ddd.",
+    "gg1ggggggggdddd",
+    "......www......",
+    "......www......",
+    "....ppppppp....",
+    "....ppppppp....",
+    ".....ppppp.....",
+];
+
+/// A tree next to the window, and the fireplace dressed up. `x` is the left edge of the fireplace.
+fn christmas(c: &mut Canvas, x: i32, tick: u64) {
+    // Every light has its own moment to be dim.
+    let light = |n: u64, ink: u32, dim: u32| if (tick / 3 + n) % 4 == 0 { dim } else { ink };
+    let (gold, rose, blue) = (light(0, GOLD, 0x8A7A3C), light(1, 0xF29BB0, 0x7D5F62), light(2, 0x9CC2FF, 0x5A7383));
+    // Not in a narrow window, where the guests need the room.
+    if x > 95 {
+        c.map(61, FLOOR + 1 - TREE.len() as i32, &TREE, |k| match k {
+            b's' => STAR,
+            b'g' => 0x3E7D58,
+            b'd' => 0x2D5E43,
+            b'1' => gold,
+            b'2' => rose,
+            b'3' => blue,
+            b'w' => WOOD,
+            _ => 0x7A4A5E,
+        });
+    }
+    for i in 0..30 {
+        let hangs = 7 + [0, 1, 1, 1, 0][(i % 5) as usize];
+        c.dot(x + i, hangs, if i % 5 == 2 { [gold, rose, blue][(i / 5 % 3) as usize] } else { 0x3E7D58 }, 1.0);
+    }
+    for (at, ink) in [(x + 2, 0xA8475C), (x + 25, 0x4C6CA8)] {
+        c.map(at, 11, &["lll.", "lll.", "iii.", "iii.", "iiii", "iiii"], |k| if k == b'l' { LIGHT } else { ink });
+    }
+}
+
+fn window(c: &mut Canvas, season: Season, tick: u64) {
     c.fill(9, 3, 48, 21, WOOD);
     c.fill(10, 4, 46, 19, 0x151B3A);
     c.fill(10, 17, 46, 6, 0x1E2750);
@@ -199,6 +332,7 @@ fn window(c: &mut Canvas, tick: u64) {
         c.dot(x, y, LIGHT, if dim { light * 0.4 } else { light });
     }
     c.map(46, 6, &["..##", "##..", "##..", "####", ".##."], |_| LIGHT);
+    outside(c, season, tick);
     c.fill(32, 4, 1, 19, WOOD);
     c.fill(8, 24, 50, 1, 0x80594A);
 }
@@ -291,9 +425,28 @@ mod tests {
     #[test]
     fn the_picture_is_full_and_moves() {
         let all = guests(1, 1, 1);
-        let (a, b) = (draw(&all, 179, 0), draw(&all, 179, 1));
+        let (a, b) = (draw(&all, 179, Season::Plain, 0), draw(&all, 179, Season::Plain, 1));
         assert_eq!(a.rgba.len(), 179 * HIGH * 4);
         assert!(a.rgba.chunks(4).all(|p| p[3] == 255));
-        assert!(a.rgba != b.rgba && a.rgba == draw(&all, 179, 0).rgba);
+        assert!(a.rgba != b.rgba && a.rgba == draw(&all, 179, Season::Plain, 0).rgba);
+    }
+
+    #[test]
+    fn every_season_has_its_days_and_its_picture() {
+        let on = |m, d| Season::on(NaiveDate::from_ymd_opt(2027, m, d).unwrap());
+        assert_eq!([(12, 14), (12, 24), (12, 27), (2, 28), (3, 1), (6, 1), (9, 1), (11, 30)].map(|(m, d)| on(m, d)), [
+            Season::Winter, Season::Christmas, Season::Winter, Season::Winter, Season::Spring, Season::Summer, Season::Autumn, Season::Autumn,
+        ]);
+        let plain = draw(&[], 179, Season::Plain, 5).rgba;
+        for s in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter, Season::Christmas] {
+            let img = draw(&[], 179, s, 5);
+            assert!(img.rgba != plain && img.rgba.len() == plain.len(), "{s:?}");
+            // Only Christmas changes anything but the view from the window.
+            let elsewhere = (0..plain.len() / 4).filter(|i| plain[i * 4..i * 4 + 4] != img.rgba[i * 4..i * 4 + 4]).any(|i| !(10..56).contains(&(i % 179)) || !(4..23).contains(&(i / 179)));
+            assert_eq!(elsewhere, s == Season::Christmas);
+            for tick in [u64::MAX / 2, 1 << 33] {
+                draw(&[], 60, s, tick);
+            }
+        }
     }
 }

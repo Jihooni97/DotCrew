@@ -7,6 +7,8 @@ pub enum Tone {
     Turn,
     Failed,
     Working,
+    /// The answer is there.
+    Done,
     Sleeping,
 }
 
@@ -94,7 +96,7 @@ pub const ON_FIRE: u32 = 0x2A1408;
 pub fn inks(tone: Tone) -> (u32, u32) {
     match tone {
         Tone::Turn => (TEXT, ON_FIRE),
-        Tone::Failed | Tone::Working => (TEXT, DIM),
+        Tone::Failed | Tone::Working | Tone::Done => (TEXT, DIM),
         Tone::Sleeping => (DIM, FAINT),
     }
 }
@@ -103,7 +105,7 @@ pub fn pose(tone: Tone) -> Pose {
     match tone {
         Tone::Turn => Pose::Wave,
         Tone::Failed => Pose::Down,
-        Tone::Working => Pose::Sit,
+        Tone::Working | Tone::Done => Pose::Sit,
         Tone::Sleeping => Pose::Sleep,
     }
 }

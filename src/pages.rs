@@ -100,7 +100,7 @@ impl DeckApp {
                     return;
                 }
                 let limits = if agent == Agent::Claude { &snap.claude_limits } else { &snap.codex_limits };
-                self.limits_part(ui, agent, login, limits.as_ref());
+                self.limits_part(ui, agent, login, limits.as_ref(), &snap.pace);
                 if !used {
                     ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(DIM));
                     return;
@@ -153,7 +153,7 @@ impl DeckApp {
     }
 
     /// The limits of one agent, or how to see them.
-    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, login: Login, limits: Option<&Limits>) {
+    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, login: Login, limits: Option<&Limits>, pace: &budget::Pace) {
         let lang = self.settings.language;
         let ko = lang == Lang::Ko;
         let now = chrono::Utc::now().timestamp();
@@ -191,7 +191,7 @@ impl DeckApp {
                     }
                 }
             });
-            if let Some(guess) = budget::forecast(w, now, &chrono::Local, lang) {
+            if let Some(guess) = budget::forecast(if agent == Agent::Claude { "Claude" } else { "Codex" }, w, pace, now, &chrono::Local, lang) {
                 ui.add_space(-8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(52.0 + ui.spacing().item_spacing.x);
@@ -265,14 +265,15 @@ impl DeckApp {
     /// The day as a picture, just as it is saved.
     fn day_part(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let lang = self.settings.language;
-        let now = (self.day(snap), lang, self.settings.day_names);
+        let season = self.season();
+        let now = (self.day(snap), lang, self.settings.day_names, season);
         // Whole minutes are enough: every new look at the sessions moves the seconds a little.
         let same = |a: &Day, b: &Day| {
             let short = |d: &Day| (d.date, d.done(), d.asked, (d.waited / 60.0) as u64, d.projects.iter().map(|p| (p.name.clone(), (p.secs / 60.0) as u64)).collect::<Vec<_>>());
             short(a) == short(b)
         };
-        if self.day_shown.as_ref().is_none_or(|((d, l, n), _)| !same(d, &now.0) || (*l, *n) != (now.1, now.2)) {
-            let img = now.0.picture(lang, now.2, |p| self.figure_of(p));
+        if self.day_shown.as_ref().is_none_or(|((d, l, n, s), _)| !same(d, &now.0) || (*l, *n, *s) != (now.1, now.2, now.3)) {
+            let img = now.0.picture(lang, now.2, season, |p| self.figure_of(p));
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
             let tex = ui.ctx().load_texture("day", image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)));
             self.day_shown = Some((now, tex));
@@ -287,7 +288,7 @@ impl DeckApp {
         let mut names = self.settings.day_names;
         ui.horizontal(|ui| {
             if ui.button(tr(lang, "그림으로 저장", "Save as a picture")).clicked() {
-                let saved = day::save(&day.picture(lang, names, |p| self.figure_of(p)), day.date);
+                let saved = day::save(&day.picture(lang, names, season, |p| self.figure_of(p)), day.date);
                 if let Ok(file) = &saved {
                     services::show_file(file);
                 }
@@ -674,6 +675,7 @@ impl DeckApp {
             card(&mut cols[0], |ui| {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
                 changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
+                changed |= switch(ui, &mut s.seasons, tr(lang, "계절 꾸미기", "Seasons"), tr(lang, "난롯가 방 창밖에 눈이 오고 꽃잎이 날려요. 성탄절 무렵엔 트리도 놓여요", "Snow, petals and leaves outside the window of the room, and a tree around Christmas"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
                 if self.has_wsl {

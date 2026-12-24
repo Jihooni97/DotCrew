@@ -4,6 +4,8 @@ use crate::cowork;
 use crate::crew;
 use crate::day::Worked;
 use crate::jump::Host;
+use crate::budget::Pace;
+use crate::changes::Changes;
 use crate::limits::Limits;
 use crate::services::CLAUDE_APP;
 use crate::transcript::{day, title_text, Ball, Counted, Tally, Transcript, PULSE_STEPS};
@@ -44,6 +46,8 @@ pub struct Session {
     pub spent: Tally,
     pub helpers_spent: Tally,
     pub last_text: String,
+    /// What the last turn has changed, with its helpers.
+    pub changed: Changes,
     /// The command, file or question a waiting session asks about.
     pub ask_detail: String,
     /// The request itself, if the person may answer it here.
@@ -119,6 +123,7 @@ pub struct Snapshot {
     pub stats: Stats,
     pub claude_limits: Option<Limits>,
     pub codex_limits: Option<Limits>,
+    pub pace: Pace,
     pub scanned_at: Option<DateTime<Local>>,
 }
 
@@ -330,7 +335,41 @@ impl CodexTitles {
     }
 }
 
+/// Which process works on which session of Claude Code, as it notes down itself in "sessions/<pid>.json". It
+/// tidies up when it ends, but not when somebody closes the terminal.
+#[derive(Default)]
+struct Owners(HashMap<String, u32>);
+
+impl Owners {
+    fn refresh(&mut self, home: &Path, runs: impl Fn(u32) -> bool) {
+        for entry in std::fs::read_dir(home.join(".claude/sessions")).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Some(pid) = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".json")?.parse().ok()) else { continue };
+            let named = std::fs::read(&path).ok().and_then(|t| serde_json::from_slice::<serde_json::Value>(&t).ok());
+            let text = |key: &str| named.as_ref().and_then(|v| v.get(key)?.as_str());
+            if let Some(id) = text("sessionId") {
+                // In a container the same number is another process, about which nothing is known here.
+                if text("pidDomain") != Some(if cfg!(windows) { "win32" } else { "darwin" }) {
+                    self.0.remove(id);
+                    continue;
+                }
+                // Continued somewhere else, a session has an old note and a new one.
+                if runs(pid) || !self.0.contains_key(id) {
+                    self.0.insert(id.into(), pid);
+                }
+            }
+        }
+    }
+
+    /// The process of this session has gone, for certain.
+    fn has_ended(&self, id: &str, runs: impl Fn(u32) -> bool) -> bool {
+        self.0.get(id).is_some_and(|pid| !runs(*pid))
+    }
+}
+
 pub struct Monitor {
+    pace: Pace,
+    owners: Owners,
     files: HashMap<PathBuf, Transcript>,
     codex_titles: CodexTitles,
     cowork_titles: cowork::Titles,
@@ -348,6 +387,8 @@ pub struct Monitor {
 impl Monitor {
     pub fn new() -> Self {
         Monitor {
+            pace: Pace::default(),
+            owners: Owners::default(),
             files: HashMap::new(),
             codex_titles: CodexTitles::default(),
             cowork_titles: cowork::Titles::default(),
@@ -471,13 +512,17 @@ impl Monitor {
         for (distro, known) in linux.iter().filter(|(_, k)| k.awake) {
             processes.add_linux(distro, &known.look.processes);
         }
+        let runs = |pid: u32| self.sys.process(sysinfo::Pid::from_u32(pid)).and_then(agent_of) == Some(Agent::Claude);
+        self.owners.refresh(home, runs);
         let mut left = processes.count.clone();
         let mut sessions = Vec::new();
         let mut helpers: HashMap<String, Vec<Session>> = HashMap::new();
         let mut helpers_spent: HashMap<(Agent, String), Tally> = HashMap::new();
+        let mut helpers_changed: HashMap<String, Vec<(Option<DateTime<Utc>>, &Changes)>> = HashMap::new();
         for f in &found {
             let t = &self.files[&f.path];
             if let Some(boss) = boss_of(&f.path, t) {
+                helpers_changed.entry(boss.clone()).or_default().push((t.last_at, &t.changed));
                 helpers_spent.entry((f.agent, boss)).or_default().add(&t.total());
             }
         }
@@ -485,8 +530,9 @@ impl Monitor {
             let t = &self.files[path];
             let boss = boss_of(path, t);
             let helper = t.is_helper || boss.is_some();
+            let ended = *agent == Agent::Claude && distro.is_empty() && self.owners.has_ended(boss.as_deref().unwrap_or(&id_of(*agent, path)), runs);
             // The process stays in the folder it was started in, whatever folder the agent works in.
-            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, folder_key(distro, f))).is_some_and(|n| *n > 0));
+            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().filter(|_| !ended).find(|f| left.get(&(*agent, folder_key(distro, f))).is_some_and(|n| *n > 0));
             let open = home_folder.is_some();
             if let (Some(folder), false) = (home_folder, helper) {
                 *left.get_mut(&(*agent, folder_key(distro, folder))).unwrap() -= 1;
@@ -498,6 +544,10 @@ impl Monitor {
             let quiet = quiet_for(*modified);
             let since = t.asked_at().map_or(0.0, seconds_since);
             let status = turn::status(t, since, Now { quiet, open, run });
+            // Somebody closed the terminal: nobody works there any more, and nobody can answer.
+            if ended && status.is_active() {
+                continue;
+            }
             if status == Status::Resting && (!open || helper || t.ball == Ball::Nobody) {
                 continue;
             }
@@ -511,6 +561,11 @@ impl Monitor {
             let helpers_spent = helpers_spent.get(&(*agent, id_of(*agent, path))).filter(|_| !helper).copied().unwrap_or_default();
             let mut spent = t.total();
             spent.add(&helpers_spent);
+            let mut changed = t.changed.clone();
+            // Only of the helpers that worked in this turn.
+            for (_, c) in helpers_changed.get(&id_of(*agent, path)).into_iter().flatten().filter(|(at, _)| *at >= t.turn_began) {
+                changed.join(c);
+            }
             let mut origin = origin(*agent, &t.started_from, *place, ko);
             if !distro.is_empty() {
                 origin = format!("{origin} · {distro}");
@@ -535,6 +590,7 @@ impl Monitor {
                 spent,
                 helpers_spent,
                 last_text: t.answer.clone(),
+                changed,
                 ask_detail: t.calls.first().map(|c| c.detail.clone()).unwrap_or_default(),
                 ask: None,
                 waiting_since: t.asked_at().filter(|_| status == Status::YourTurn),
@@ -562,7 +618,10 @@ impl Monitor {
         sessions.retain(|s| show_resting || s.status != Status::Resting);
         sessions.sort_by_key(|s| (s.status.order(), std::cmp::Reverse(s.modified)));
         let codex_limits = self.files.values().filter_map(|t| t.limits.as_ref()).max_by_key(|l| l.at).cloned();
-        Snapshot { sessions, stats: self.stats(&found), claude_limits: Limits::load_claude(), codex_limits, scanned_at: Some(Local::now()) }
+        let claude_limits = Limits::load_claude();
+        self.pace.look("Claude", claude_limits.as_ref());
+        self.pace.look("Codex", codex_limits.as_ref());
+        Snapshot { sessions, stats: self.stats(&found), claude_limits, codex_limits, pace: self.pace.clone(), scanned_at: Some(Local::now()) }
     }
 
     /// Looking is slow, and an agent never moves to another terminal.
@@ -720,7 +779,7 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
         _ => ("", ""),
     };
     let make = |name: &str, status, activity: String, ago: u64, tokens: u64, usd: f64, text: &str, detail: &str, seed: u16| {
-        let codex = name == "blog";
+        let codex = name == "runcat-snowfall";
         let agent = if codex { Agent::Codex } else { Agent::Claude };
         Session {
             key: format!("demo-{name}-{seed}"),
@@ -737,6 +796,7 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
             spent: Tally { again: tokens, usd, ..Default::default() },
             helpers_spent: Tally::default(),
             last_text: text.to_string(),
+            changed: Changes::default(),
             ask_detail: detail.to_string(),
             ask: None,
             waiting_since: Some(Utc::now() - chrono::Duration::seconds(ago as i64)),
@@ -752,12 +812,14 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
     let mut app = make("mobile-app", Status::Working, Kind::Change.doing(ko), 3, 6_400_000, 9.73, "", "", 4);
     app.helpers = vec![make("helper", Status::Working, Kind::Look.doing(ko), 6, 0, 0.0, "", "", 2)];
     let failed = if ko { "에러로 멈췄어요" } else { "Stopped by an error" };
+    let mut blog = make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, if ko { "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요." } else { "The **draft** is in `draft.md`. Please pick one of the three titles." }, "", 9);
+    blog.changed = Changes::demo(&[("draft.md", 86, 0), ("images/cover.svg", 34, 0), ("index.md", 3, 12)]);
     vec![
         make("payment-server", Status::YourTurn, Kind::Command.asking(ko), 130, 18_400_000, 28.46, "", "npm run migrate -- --env staging", 3),
         make("docs", Status::Failed, failed.into(), 40, 900_000, 0.41, "API Error: 529 overloaded", "", 6),
         app,
         make("payment-server", Status::Working, Kind::Command.doing(ko), 11, 3_100_000, 4.82, "", "", 7),
-        make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, if ko { "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요." } else { "The **draft** is in `draft.md`. Please pick one of the three titles." }, "", 9),
+        blog,
         make("runcat-snowfall", Status::Resting, String::new(), 900, 2_800_000, 4.29, "", "", 0),
     ]
 }
@@ -877,6 +939,57 @@ mod tests {
         let snap = mon.scan_in(&home, &look(&(one + &answer("b", "/home/me/App")), true), true, true, true);
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(snap.stats.week().tokens(), 2000);
+    }
+
+    fn note_of(id: &str) -> String {
+        format!("{{\"sessionId\":\"{id}\",\"pidDomain\":\"{}\"}}", if cfg!(windows) { "win32" } else { "darwin" })
+    }
+
+    #[test]
+    fn a_closed_terminal_asks_nothing() {
+        let home = std::env::temp_dir().join(format!("dotcrew-closed-{}", std::process::id()));
+        let (project, notes) = (home.join(".claude/projects/-u-App"), home.join(".claude/sessions"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&notes).unwrap();
+        let now = Utc::now().to_rfc3339();
+        let asks = format!("{{\"type\":\"assistant\",\"timestamp\":\"{now}\",\"cwd\":\"/u/App\",\"message\":{{\"id\":\"a\",\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"AskUserQuestion\",\"input\":{{}}}}]}}}}\n");
+        std::fs::write(project.join("one.jsonl"), &asks).unwrap();
+        std::fs::write(project.join("two.jsonl"), &asks).unwrap();
+        std::fs::write(project.join("done.jsonl"), answer("b", "/u/App")).unwrap();
+        // This test is no agent, so its number stands for a process that has ended.
+        for id in ["one", "done"] {
+            std::fs::write(notes.join(format!("{}.json", std::process::id())), note_of(id)).unwrap();
+        }
+        std::fs::write(notes.join("4000000.json"), note_of("one")).unwrap();
+        // From inside of a container.
+        std::fs::write(notes.join("12.json"), "{\"sessionId\":\"two\",\"pidDomain\":\"linux\"}").unwrap();
+        let mut mon = Monitor::new();
+        let names = |snap: &Snapshot| {
+            let mut all: Vec<String> = snap.sessions.iter().map(|s| id_of(Agent::Claude, Path::new(&s.key))).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(names(&mon.scan_in(&home, &HashMap::new(), true, true, true)), ["done", "two"], "nothing is known about the second one, and a result stays");
+        // It is remembered when the note is tidied away.
+        std::fs::remove_dir_all(&notes).unwrap();
+        assert_eq!(names(&mon.scan_in(&home, &HashMap::new(), true, true, true)), ["done", "two"]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_session_goes_with_its_newest_process() {
+        let home = std::env::temp_dir().join(format!("dotcrew-owners-{}", std::process::id()));
+        let notes = home.join(".claude/sessions");
+        std::fs::create_dir_all(&notes).unwrap();
+        for pid in [7, 8] {
+            std::fs::write(notes.join(format!("{pid}.json")), note_of("one")).unwrap();
+        }
+        std::fs::write(notes.join("7.abc.key"), "x").unwrap();
+        let mut owners = Owners::default();
+        owners.refresh(&home, |pid| pid == 8);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(!owners.has_ended("one", |pid| pid == 8) && !owners.has_ended("two", |_| false));
+        assert!(owners.has_ended("one", |_| false));
     }
 
     #[test]

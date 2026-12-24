@@ -62,7 +62,7 @@ pub struct DeckApp {
     /// Sessions that show more than one line.
     pub details: HashSet<String>,
     /// The room as it was drawn last: its guests, width and moment.
-    pub room: Option<((Vec<crate::room::Guest>, usize, u64), egui::TextureHandle)>,
+    pub room: Option<((Vec<crate::room::Guest>, usize, crate::room::Season, u64), egui::TextureHandle)>,
     pub news: News,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
@@ -74,7 +74,7 @@ pub struct DeckApp {
     pub next_link_check: f64,
     pub waited_saved: Instant,
     /// The picture of the day as it was drawn last, and what came of saving it.
-    pub day_shown: Option<((Day, Lang, bool), egui::TextureHandle)>,
+    pub day_shown: Option<((Day, Lang, bool, crate::room::Season), egui::TextureHandle)>,
     pub day_saved: Option<Result<PathBuf, String>>,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
@@ -315,7 +315,7 @@ impl DeckApp {
         }
         let before = self.store.limits_told.clone();
         let all = [("Claude", snap.claude_limits.as_ref()), ("Codex", snap.codex_limits.as_ref())];
-        for (note, loud) in budget::collect(&mut self.store.limits_told, all, Utc::now().timestamp(), self.settings.language) {
+        for (note, loud) in budget::collect(&mut self.store.limits_told, all, &snap.pace, Utc::now().timestamp(), self.settings.language) {
             notify::send(note, if loud { self.settings.sound_turn.clone() } else { "none".into() });
         }
         if self.store.limits_told != before {
