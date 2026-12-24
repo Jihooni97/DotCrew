@@ -75,11 +75,26 @@
   <section class="wrap" id="install" aria-labelledby="how">
     <h2 id="how" data-en="Install">설치 방법</h2>
     <h3>Mac</h3>
-    <ol>
-      <li data-en="Download the <b>DMG</b>, open it, and drag DotCrew onto the <b>Applications</b> folder."><b>DMG</b>를 받아서 열고, DotCrew를 <b>Applications</b> 폴더로 끌어다 놓으세요.</li>
-      <li data-en="Open DotCrew. macOS says that it cannot check the app, because it is not notarized by Apple. Close that message.">DotCrew를 여세요. Apple 인증을 받지 않은 앱이라 확인할 수 없다는 경고가 떠요. 경고를 닫으세요.</li>
-      <li data-en="Go to <b>System Settings &gt; Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. You only do this once for each version that you download here."><b>시스템 설정 &gt; 개인정보 보호 및 보안</b> 아래쪽에서 <b>그래도 열기</b>를 누르세요. 여기서 받은 버전마다 한 번만 하면 돼요.</li>
-    </ol>
+    <div class="open">
+      <ol>
+        <li data-en="Download the <b>DMG</b>, open it, and drag DotCrew onto the <b>Applications</b> folder. Do not start it from inside the DMG window."><b>DMG</b>를 받아서 열고, DotCrew를 <b>Applications</b> 폴더로 끌어다 놓으세요. DMG 창 안에서 바로 열지는 마세요.</li>
+        <li data-en="Open DotCrew in the Applications folder. When macOS says <b>“DotCrew” Not Opened</b>, click <b>Done</b>, not Move to Trash.">응용 프로그램 폴더에서 DotCrew를 여세요. <b>‘DotCrew’을(를) 열지 않음</b>이라고 뜨면 휴지통으로 옮기지 말고 <b>완료</b>를 누르세요.</li>
+        <li data-en="Go to <b>System Settings &gt; Privacy &amp; Security</b> and scroll to the bottom. Click <b>Open Anyway</b> next to the line about DotCrew."><b>시스템 설정 &gt; 개인정보 보호 및 보안</b>을 열고 맨 아래로 내려가세요. DotCrew를 차단했다는 문구 옆의 <b>그래도 열기</b>를 누르세요.</li>
+        <li data-en="If macOS asks once more, click <b>Open Anyway</b> and confirm with your password or Touch ID. You only do this once for each version that you download here.">한 번 더 물으면 <b>그래도 열기</b>를 누르고 암호나 Touch ID로 확인하세요. 여기서 받은 버전마다 한 번만 하면 돼요.</li>
+      </ol>
+      <div class="seen" aria-hidden="true">
+        <div class="alert"><i>2</i>
+          <strong data-en="“DotCrew” Not Opened">‘DotCrew’을(를) 열지 않음</strong>
+          <p data-en="Apple could not verify “DotCrew” is free of malware that may harm your Mac or compromise your privacy.">Apple은 ‘DotCrew’에 사용자의 Mac에 손상을 입히거나 사용자의 개인정보에 침입할 수 있는 악성 코드가 없음을 확인할 수 없습니다.</p>
+          <span class="yes" data-en="Done">완료</span>
+        </div>
+        <div class="alert flat"><i>3</i>
+          <p data-en="“DotCrew” was blocked to protect your Mac.">Mac을 보호하기 위해 ‘DotCrew’을(를) 차단했습니다.</p>
+          <span data-en="Open Anyway">그래도 열기</span>
+        </div>
+      </div>
+    </div>
+    <p class="why" data-en="The warning appears because DotCrew is not notarized by Apple yet: Apple has not checked it. It does not mean that something bad was found. Only do this with a file from this page or from DotCrew’s GitHub. On macOS 14 and older, right-click DotCrew and choose <b>Open</b> instead of steps 2 to 4.">아직 Apple의 공증을 받지 않은 앱이라 뜨는 경고예요. Apple이 확인한 적이 없다는 뜻이지, 악성 코드가 발견됐다는 뜻은 아니에요. 이 페이지나 DotCrew의 GitHub에서 받은 파일에만 이렇게 하세요. macOS 14 이하에서는 2~4번 대신 DotCrew를 오른쪽 클릭하고 <b>열기</b>를 고르세요.</p>
     <div class="last">
       <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.3/DotCrew-0.1.3-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
       <a class="plain" href="https://github.com/Jihooni97/DotCrew#build-it-yourself" data-en="Build it yourself">직접 빌드하기</a>

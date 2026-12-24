@@ -33,11 +33,17 @@ is all it does over the network itself, and a switch in the settings turns it of
 For Macs with an Apple chip (M1 or later) and macOS 11 or later.
 
 1. Download the `.dmg` file from the [newest release](https://github.com/Jihooni97/DotCrew/releases/latest).
-2. Open it and drag DotCrew onto the Applications folder.
-3. Open DotCrew. The first time, macOS says that it cannot check the app, because DotCrew is not
-   notarized by Apple. Close that message, go to **System Settings > Privacy & Security**, scroll down,
-   and click **Open Anyway** next to DotCrew. On macOS 14 and older you can also right-click the app and
-   choose **Open**.
+2. Open it and drag DotCrew onto the Applications folder. Do not start it from inside the DMG window.
+3. Open DotCrew in the Applications folder. When macOS says **"DotCrew" Not Opened**, click **Done**, not
+   Move to Trash.
+4. Go to **System Settings > Privacy & Security**, scroll to the bottom, and click **Open Anyway** next to
+   the line about DotCrew.
+5. If macOS asks once more, click **Open Anyway** and confirm with your password or Touch ID. You only do
+   this once for each version that you download yourself.
+
+The warning appears because DotCrew is not notarized by Apple yet: Apple has not checked it. It does not mean
+that something bad was found. Only do this with a file from this repository or its web page. On macOS 14 and
+older, right-click DotCrew and choose **Open** instead of steps 3 to 5.
 
 From version 0.1.3 on, DotCrew installs new versions itself when you click "Update now". To update an older
 one, quit DotCrew and do the same with the new file. To check a download, compare
