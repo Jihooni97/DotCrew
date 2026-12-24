@@ -76,6 +76,36 @@ A session with working helpers is working. When a helper asks something, its ses
 - Models that are not in the list have no price. The amount then says "over", or "price unknown".
 - Subscriptions are not billed this way. The amount is only a comparison.
 
+## The day (`src/day.rs`)
+
+- A piece of work is a turn that ended by itself today: not one that the person stopped or that failed.
+- The agents' time is the time between the entries of a turn. A gap of more than ten minutes does not count: it
+  was a question, or the computer slept. The project with the most time is the busiest one.
+- How long the agents waited is what the app itself has seen while it ran. Two that wait at the same time count
+  once. It is kept over a restart, for this day only.
+- The notice comes once a day, at the chosen hour or later, unless nothing got done or it is quiet time.
+
+## Permission questions (`src/ask.rs`)
+
+- Tried with Claude Code 2.1.357 on 2026-12-24: the hook `PermissionRequest` runs while the terminal asks as
+  well. Its answer counts like a key there. If the person answers in the terminal first, the hook goes on
+  running, so DotCrew looks into the transcript for the result and takes its question back.
+- Questions with several answers and plans to review stay in the terminal.
+- The hook says nothing, and Claude Code asks as always, if the app does not run, if nobody sits in front of the
+  terminal (`claude -p`), or after 55 minutes.
+- An answer belongs to one request with its whole content. If that has changed or gone, the click does nothing.
+- "Allow" does nothing in the first 0.8 s after a question appears or moves, so a click meant for something else
+  cannot hit it.
+- Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
+
+## WSL (`src/wsl.rs`)
+
+- One script in each running Linux tells about processes and transcripts: every 4 s while an agent runs there,
+  otherwise every 40 s, so that a Linux without work can end after its 15 s.
+- Files in it are only opened right after it has told of a change. A sleeping Linux is never started, and what
+  it had used still counts.
+- Only the usual user of each Linux is looked at.
+
 ## New versions (`src/updates.rs`)
 
 - Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the

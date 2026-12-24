@@ -15,14 +15,22 @@
   the fire in the room above it.
 - **A pixel character in the menu bar.** It lights up or glitters while agents work. Twelve to choose from.
   A click opens a card with all sessions and your limits.
-- **Notifications** for questions, errors and finished work, each told once.
+- **Notifications** for questions, errors and finished work, each told once. A click on a question brings the
+  waiting terminal or app to the front.
 - **Titles** tell the sessions of one project apart.
-- **Limits** of your subscription, in percent, for Codex and Claude Code.
+- **Limits** of your subscription, in percent, for Codex and Claude Code, with a notice at 80% and 95% and
+  when they are free again.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
+- **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
+- **Your day by the fire**: what got done, the busiest project and how long the agents waited for you, as one
+  picture. One notice in the evening tells about it, and you can save it without the project names.
 
-DotCrew reads only the transcripts that the agents write on your Mac. It sends nothing about you or
+![The day as a picture: the figures that worked today by the fire, and the numbers of the day](docs/images/day-en.png)
+
+DotCrew reads the transcripts that the agents write on your computer. It sends nothing about you or
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
-agents' own commands (`claude auth status`, `codex login status`).
+agents' own commands (`claude auth status`, `codex login status`). It answers an agent only if you turned on
+"Allow and deny here", and only when you click.
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
@@ -54,7 +62,8 @@ one, quit DotCrew and do the same with the new file. To check a download, compar
 Download the setup program from the [web page](https://jihooni97.github.io/DotCrew/#windows) and open it. It
 needs no administrator. The trial is not signed, so Windows may say that it protected your PC: click **More
 info**, then **Run anyway**. To remove DotCrew, use the list of installed apps in the Windows settings. There
-is also a zip for those who do not want to install anything. Sessions inside of WSL do not show up yet.
+is also a zip for those who do not want to install anything. Sessions inside of WSL show up too; the limits,
+answers from the card and going to the terminal only work for sessions on Windows itself.
 
 ### Claude limits
 
@@ -70,6 +79,23 @@ limits" off and on again, or run:
 ```bash
 /Applications/DotCrew.app/Contents/MacOS/DotCrew --disconnect-claude
 ```
+
+### Answering permission questions
+
+"Allow and deny here" in the settings is off at first. Turning it on puts one `PermissionRequest` hook into
+`~/.claude/settings.json`. When Claude Code then asks for a permission, DotCrew gets the same question.
+
+- The terminal goes on asking. The first answer counts, and the other question goes away.
+- The card shows short commands in full. Longer ones, and those that may be hard to undo, open in the window.
+- There is no "always allow". One click is for one command.
+- Nothing changes while DotCrew is not running, or for scripts (`claude -p`).
+- Turning it off takes the hook out again. Codex and sessions inside of WSL are not supported yet.
+
+### Going to the terminal
+
+In Terminal and iTerm the very tab that waits comes to the front. DotCrew has to ask these apps for it, so macOS
+wants your permission once. Without it, the project opens instead. Of other terminals and editors only the app
+comes to the front. A switch in the settings turns this off.
 
 ## Build it yourself
 

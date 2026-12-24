@@ -34,7 +34,7 @@
     <h1 id="title">DotCrew</h1>
     <p data-en="Your agents work through the night.<br>DotCrew calls you when it is your turn.">에이전트가 일하는 동안 쉬고 있어요.<br>내 차례가 되면 DotCrew가 부를게요.</p>
     <div class="get">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.3/DotCrew-0.1.3-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5/DotCrew-0.1.5-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
       <a class="plain" href="#windows" data-en="Windows trial">Windows 시험판</a>
     </div>
     <small data-en="Free. For Macs with an Apple chip, macOS 11 or later.<br>Watches Claude Code and Codex.">무료. Apple 칩 Mac, macOS 11 이상.<br>Claude Code와 Codex를 지켜봐요.</small>
@@ -66,10 +66,17 @@
     <p class="lead" data-en="Everyone is in one room: whoever needs you waves at the fire, whoever works sits at a desk. Questions and errors stand large on top of the list, everything else takes one quiet line.">모두가 한 방에 모여 있어요. 나를 기다리는 친구는 난로 앞에서 손을 들고, 일하는 친구는 책상에 앉아요. 질문과 에러는 목록 맨 위에 크게, 나머지는 한 줄로 조용히.</p>
     <img class="window" id="shot" src="images/window-ko.png" width="1960" height="1050" loading="lazy" alt="">
     <dl class="facts">
-      <div><dt data-en="Told once">한 번만 알려요</dt><dd data-en="A notification for each question, error and finished job. A click opens the project.">질문, 에러, 끝난 일마다 알림 하나. 누르면 프로젝트가 열려요.</dd></div>
-      <div><dt data-en="Limits and usage">한도와 사용량</dt><dd data-en="How much of your subscription is used, and what your tokens would cost at API prices.">구독 한도를 얼마나 썼는지, 쓴 토큰이 API 가격으로는 얼마인지 보여줘요.</dd></div>
+      <div><dt data-en="Told once">한 번만 알려요</dt><dd data-en="A notification for each question, error and finished job. A click on a question brings the waiting terminal to the front.">질문, 에러, 끝난 일마다 알림 하나. 질문을 누르면 기다리는 터미널이 앞으로 와요.</dd></div>
+      <div><dt data-en="Limits and usage">한도와 사용량</dt><dd data-en="How much of your subscription is used, with a notice before it runs out, and what your tokens would cost at API prices.">구독 한도를 얼마나 썼는지 보여주고 다 쓰기 전에 알려줘요. 쓴 토큰이 API 가격으로는 얼마인지도 나와요.</dd></div>
+      <div><dt data-en="Allow from the card">카드에서 허락해요</dt><dd data-en="If you turn it on, you read Claude Code’s command on the card and click Allow or Deny. Nothing is ever allowed by itself, and the terminal goes on asking.">원하면 켜세요. Claude Code가 물어본 명령을 카드에서 그대로 읽고 허락하거나 거절해요. 스스로 허락하는 일은 없고, 터미널에서도 그대로 답할 수 있어요.</dd></div>
       <div><dt data-en="Stays on your Mac">Mac 밖으로 안 나가요</dt><dd data-en="DotCrew sends your work nowhere and never reads your login data. It only asks GitHub once a day about new versions, which you can turn off, and gets one when you click <b>Update now</b>. The source is open.">작업 내용은 어디로도 보내지 않고, 로그인 정보도 읽지 않아요. 하루에 한 번 GitHub에 새 버전이 있는지만 물어보고(끌 수 있어요), <b>지금 업데이트</b>를 누르면 거기서 받아요. 소스도 공개돼 있어요.</dd></div>
     </dl>
+  </section>
+
+  <section class="wrap" aria-labelledby="day">
+    <h2 id="day" data-en="Look back at your day by the fire">난롯가에서 하루를 돌아봐요</h2>
+    <p class="lead" data-en="What got done, which project was the busiest, and how long the agents waited for you. One notice in the evening, and one picture to keep, with or without the project names.">오늘 끝낸 일, 가장 바빴던 프로젝트, 에이전트가 나를 기다린 시간. 저녁에 한 번 알려주고, 그림 한 장으로 간직할 수 있어요. 프로젝트 이름은 빼도 돼요.</p>
+    <img class="window" id="evening" src="images/day-ko.png" width="1600" height="764" loading="lazy" alt="">
   </section>
 
   <section class="wrap" id="install" aria-labelledby="how">
@@ -96,20 +103,20 @@
     </div>
     <p class="why" data-en="The warning appears because DotCrew is not notarized by Apple yet: Apple has not checked it. It does not mean that something bad was found. Only do this with a file from this page or from DotCrew’s GitHub. On macOS 14 and older, right-click DotCrew and choose <b>Open</b> instead of steps 2 to 4.">아직 Apple의 공증을 받지 않은 앱이라 뜨는 경고예요. Apple이 확인한 적이 없다는 뜻이지, 악성 코드가 발견됐다는 뜻은 아니에요. 이 페이지나 DotCrew의 GitHub에서 받은 파일에만 이렇게 하세요. macOS 14 이하에서는 2~4번 대신 DotCrew를 오른쪽 클릭하고 <b>열기</b>를 고르세요.</p>
     <div class="last">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.3/DotCrew-0.1.3-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5/DotCrew-0.1.5-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
       <a class="plain" href="https://github.com/Jihooni97/DotCrew#build-it-yourself" data-en="Build it yourself">직접 빌드하기</a>
     </div>
     <h3 id="windows" data-en="Windows trial">Windows 시험판</h3>
-    <p class="lead" data-en="Installing, updating and removing were tried on a test machine; on a real PC, 0.1.2 showed sessions and limits as it should. It shows sessions and calls you like on a Mac. Not there yet: sessions inside of WSL.">설치, 업데이트, 제거는 시험용 컴퓨터에서 시험했고, 실제 PC에서는 0.1.2로 세션과 한도가 나오는 것을 확인했어요. 세션을 보여주고 내 차례에 부르는 건 Mac과 같아요. WSL 안의 세션은 아직 안 보여요.</p>
+    <p class="lead" data-en="Installing, updating and removing were tried on a test machine; on a real PC, 0.1.2 showed sessions and limits as it should. It shows sessions and calls you like on a Mac. Sessions inside of WSL show up too; the limits, answers from the card and going to the terminal only work for sessions on Windows itself.">설치, 업데이트, 제거는 시험용 컴퓨터에서 시험했고, 실제 PC에서는 0.1.2로 세션과 한도가 나오는 것을 확인했어요. 세션을 보여주고 내 차례에 부르는 건 Mac과 같아요. WSL 안의 세션도 보여요. 한도, 카드에서 허락하기, 터미널로 가기는 Windows에서 직접 실행한 세션에서만 돼요.</p>
     <ol>
       <li data-en="Download the <b>setup program</b> and open it."><b>설치 파일</b>을 받아서 여세요.</li>
       <li data-en="Windows may say that it protected your PC, because the trial is not signed. If you downloaded it here, click <b>More info</b>, then <b>Run anyway</b>. After that, click <b>Install</b>.">서명이 없는 시험판이라 Windows의 PC 보호 창이 뜰 수 있어요. 여기서 받은 파일이라면 <b>추가 정보</b>를 누른 다음 <b>실행</b>을 누르세요. 그다음 <b>설치</b>를 누르면 돼요.</li>
       <li data-en="DotCrew is in the start menu, and sits next to the clock while it runs, maybe among the hidden icons. Click it for the window, right-click it for a card with your sessions and limits.">DotCrew는 시작 메뉴에서 열고, 켜져 있는 동안 시계 옆에 있어요. 숨겨진 아이콘 사이에 있을 수도 있어요. 누르면 창이 열리고, 오른쪽 클릭하면 세션과 한도가 있는 카드가 떠요.</li>
     </ol>
     <div class="last">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.4-windows-trial/DotCrew-0.1.4-windows-setup.exe" data-en="Download for Windows">Windows용 설치 파일 받기</a>
-      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.4-windows-trial/DotCrew-0.1.4-windows-trial.zip" data-en="Zip, without installing">설치 없이 쓰는 zip 받기</a>
-      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/tag/v0.1.4-windows-trial" data-en="About this trial">시험판 안내</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5-windows-trial/DotCrew-0.1.5-windows-setup.exe" data-en="Download for Windows">Windows용 설치 파일 받기</a>
+      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5-windows-trial/DotCrew-0.1.5-windows-trial.zip" data-en="Zip, without installing">설치 없이 쓰는 zip 받기</a>
+      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/tag/v0.1.5-windows-trial" data-en="About this trial">시험판 안내</a>
     </div>
   </section>
 </main>

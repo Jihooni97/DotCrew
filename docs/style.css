@@ -78,7 +78,7 @@ h3+ol,.open ol{margin-top:20px}
 .end span{font-weight:500;color:var(--dim)}
 
 .window{display:block;width:100%;height:auto;border-radius:14px 14px 0 0;border:1px solid var(--line);border-bottom:0;box-shadow:0 -2px 60px #0005}
-.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:36px;border-top:1px solid var(--line);padding-top:28px}
+.facts{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 48px;border-top:1px solid var(--line);padding-top:28px}
 dt{font-weight:700;font-size:18px;margin-bottom:6px}
 dd{color:var(--dim)}
 

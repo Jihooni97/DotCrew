@@ -244,6 +244,8 @@ function speak() {
   all('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   $('#crew').innerHTML = PIXELS.map(p => `<button data-pixel="${p.id}"><canvas width="128" height="128" aria-hidden="true"></canvas>${p[lang]}</button>`).join('');
   all('#crew canvas').forEach((c, i) => tile(c, PIXELS[i]));
+  $('#evening').src = `images/day-${lang}.png`;
+  $('#evening').alt = t('오늘 하루 그림: 난로가 있는 방에 오늘 일한 캐릭터 다섯이 앉아 있고, 아래에 끝낸 일 18개, 일한 시간, 나를 기다린 시간이 적혀 있어요.', 'The picture of a day: the five figures that worked sit in a room with a fire. Below it 18 finished pieces of work, the time the agents worked and the time they waited.');
   $('#shot').src = `images/window-${lang}.png`;
   $('#shot').alt = t('DotCrew 창: 위에는 난로가 있는 방에 픽셀 캐릭터 여섯이 있고, 아래 목록에는 허락을 기다리는 세션과 에러로 멈춘 세션이 먼저, 작업 중인 세션이 그다음에 있어요.', 'The DotCrew window: six pixel figures in a room with a fire, and below it the list. A session that asks for permission and one stopped by an error come first, then the working ones.');
   $('#clock').textContent = new Intl.DateTimeFormat(lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date());
