@@ -43,6 +43,13 @@ From version 0.1.3 on, DotCrew installs new versions itself when you click "Upda
 one, quit DotCrew and do the same with the new file. To check a download, compare
 `shasum -a 256 <file>` with the `.sha256` file next to it.
 
+### Windows trial
+
+Download the setup program from the [web page](https://jihooni97.github.io/DotCrew/#windows) and open it. It
+needs no administrator. The trial is not signed, so Windows may say that it protected your PC: click **More
+info**, then **Run anyway**. To remove DotCrew, use the list of installed apps in the Windows settings. There
+is also a zip for those who do not want to install anything. Sessions inside of WSL do not show up yet.
+
 ### Claude limits
 
 DotCrew asks Claude Code with its own command `/usage`, every 5 minutes while Claude works and every 30

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jihooni97/DotCrew/releases/latest"><strong>↓ Mac용 DMG 다운로드</strong></a> &nbsp;&nbsp;|&nbsp;&nbsp; <a href="https://jihooni97.github.io/DotCrew/#windows"><strong>↓ Windows 시험판 ZIP 다운로드</strong></a><br>
+  <a href="https://github.com/Jihooni97/DotCrew/releases/latest"><strong>↓ Mac용 DMG 다운로드</strong></a> &nbsp;&nbsp;|&nbsp;&nbsp; <a href="https://jihooni97.github.io/DotCrew/#windows"><strong>↓ Windows 시험판 설치 파일 받기</strong></a><br>
   <sub>Mac은 Apple 칩(M1 이후), macOS 11 이상이 필요해요.</sub>
 </p>
 
@@ -70,9 +70,11 @@
 
 ### Windows 시험판
 
-1. [홈페이지](https://jihooni97.github.io/DotCrew/#windows)에서 ZIP을 받아 모두 풀고 `DotCrew.exe`를 실행하세요.
-2. 서명이 없는 시험판이라 PC 보호 창이 뜰 수 있어요. 여기서 받은 파일이라면 **추가 정보 → 실행**을 누르세요.
+1. [홈페이지](https://jihooni97.github.io/DotCrew/#windows)에서 설치 파일을 받아 여세요. 관리자 권한은 필요 없어요.
+2. 서명이 없는 시험판이라 PC 보호 창이 뜰 수 있어요. 여기서 받은 파일이라면 **추가 정보 → 실행**을 누르고, 이어서 **설치**를 누르세요.
 3. 시계 옆 아이콘을 누르면 창이, 오른쪽 클릭하면 카드가 떠요. WSL 안의 세션은 아직 안 보여요.
+
+지울 때는 Windows 설정의 **앱 → 설치된 앱**에서 DotCrew를 제거하세요. 설치하지 않고 쓰고 싶다면 같은 곳에서 ZIP을 받아 계속 둘 폴더에 풀고 `DotCrew.exe`를 실행하세요.
 
 > **업데이트는 버튼 한 번으로.** 0.1.3부터는 새 버전이 나오면 앱이 알려주고, **지금 업데이트**를 누르면 직접 설치해요. 그보다 옛 버전은 DotCrew를 종료하고 새 파일로 바꿔 주세요.
 
