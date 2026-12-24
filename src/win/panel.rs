@@ -5,6 +5,8 @@
 //! hidden. All of this runs on the main thread, where the icon lives. Calls that change the window can
 //! come back into `answer`, so nothing may be borrowed meanwhile.
 
+use crate::ask::CALM;
+use crate::menubar::ID_ALLOW;
 use crate::board::{self, Board, Picture, MARGIN};
 use crate::card::{self, Entry};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -23,7 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowTextW, ShowWindow, UpdateLayeredWindow, IDC_ARROW,
-    SW_HIDE, SW_SHOW, ULW_ALPHA, WM_ACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW,
+    SW_HIDE, SW_SHOW, ULW_ALPHA, WM_ACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -40,6 +42,10 @@ struct Panel {
     /// Where the icon is, in pixels.
     icon: Cell<RECT>,
     scale: Cell<f64>,
+    /// When something on it last changed its place.
+    moved: Cell<Option<Instant>>,
+    /// Where the mouse button went down.
+    pressed: RefCell<Option<String>>,
     /// Windows was asked to tell when the pointer leaves.
     watched: Cell<bool>,
     board: RefCell<Option<Board>>,
@@ -59,6 +65,9 @@ pub fn on_pick(f: impl Fn(&str) + 'static) {
 pub fn set(entries: &[Entry]) {
     PANEL.with(|p| {
         if *p.entries.borrow() != entries {
+            if card::has_moved(&p.entries.borrow(), entries) {
+                p.moved.set(Some(Instant::now()));
+            }
             *p.entries.borrow_mut() = entries.to_vec();
             if p.is_open.get() {
                 p.show();
@@ -99,6 +108,10 @@ pub fn close() {
 }
 
 fn pick(id: &str) {
+    // This click may have been meant for what stood here a moment ago.
+    if id.starts_with(ID_ALLOW) && PANEL.with(|p| p.moved.get()).is_some_and(|t| t.elapsed() < CALM) {
+        return;
+    }
     close();
     PANEL.with(|p| {
         if let Some(f) = p.picked.get() {
@@ -197,6 +210,7 @@ impl Panel {
     fn open(&self) {
         let Some(window) = self.window() else { return };
         self.is_open.set(true);
+        self.moved.set(Some(Instant::now()));
         self.show();
         // SAFETY: plain calls with a window of this thread.
         unsafe {
@@ -283,8 +297,9 @@ unsafe extern "system" fn answer(window: HWND, message: u32, w: WPARAM, l: LPARA
                 p.watched.set(false);
                 p.mark(None);
             }
+            WM_LBUTTONDOWN => drop(p.pressed.replace(p.at(l))),
             WM_LBUTTONUP => {
-                if let Some(id) = p.at(l) {
+                if let Some(id) = p.at(l).filter(|id| p.pressed.take().as_ref() == Some(id)) {
                     pick(&id);
                 }
             }

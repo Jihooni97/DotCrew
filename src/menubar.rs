@@ -39,6 +39,12 @@ pub enum Action {
     /// Show the limits, and how to log in.
     ShowUsage,
     OpenProject(String),
+    /// Go to where the session with this key waits.
+    GoTo(String),
+    /// The person allows or denies the request with this name.
+    Answer(String, bool),
+    /// Show the sessions, where the whole request is.
+    ShowAsk,
     /// Open the page of the new version.
     GetUpdate,
     Quit,
@@ -51,6 +57,12 @@ const ID_UPDATE: &str = "update";
 const ID_MORE: &str = "more";
 /// Followed by the session, since two of them can be in one project, and by what to open.
 const ID_PROJECT: &str = "project:";
+/// Followed by the session.
+const ID_GO: &str = "go:";
+/// Followed by the request.
+pub const ID_ALLOW: &str = "allow:";
+const ID_DENY: &str = "deny:";
+const ID_LOOK: &str = "look:";
 
 pub fn action(id: &str) -> Option<Action> {
     match id {
@@ -58,6 +70,10 @@ pub fn action(id: &str) -> Option<Action> {
         _ if id.starts_with(ID_USAGE) => Some(Action::ShowUsage),
         ID_UPDATE => Some(Action::GetUpdate),
         ID_QUIT => Some(Action::Quit),
+        _ if id.starts_with(ID_GO) => Some(Action::GoTo(id[ID_GO.len()..].into())),
+        _ if id.starts_with(ID_LOOK) => Some(Action::ShowAsk),
+        _ if id.starts_with(ID_ALLOW) => Some(Action::Answer(id[ID_ALLOW.len()..].into(), true)),
+        _ if id.starts_with(ID_DENY) => Some(Action::Answer(id[ID_DENY.len()..].into(), false)),
         _ => {
             let (_, path) = id.strip_prefix(ID_PROJECT)?.split_once('\n')?;
             Some(if path.is_empty() { Action::ShowWindow } else { Action::OpenProject(path.to_string()) })
@@ -72,7 +88,7 @@ pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, 
     let sleeping = of(&|s| s.sleeps());
     let all: Vec<&Session> = [&mine[..], &working, &sleeping].concat();
     let entry = |id: &str, part: Part| Entry { id: id.into(), part };
-    let mut entries: Vec<Entry> = all.iter().take(MAX_CARDS).map(|s| card(s, figure(&s.project_name), lang)).collect();
+    let mut entries: Vec<Entry> = all.iter().take(MAX_CARDS).flat_map(|s| std::iter::once(card(s, figure(&s.project_name), lang)).chain(answers(s, lang))).collect();
     if all.is_empty() {
         entries.push(entry("", Part::Note { text: tr(lang, "모두 쉬는 중이에요", "The crew is off duty").into() }));
     }
@@ -131,7 +147,22 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
         Tone::Working => s.activity.clone(),
         Tone::Sleeping => tr(lang, "쉬는 중", "Resting").into(),
     };
-    Entry { id: format!("{ID_PROJECT}{}\n{}", s.key, s.project_path), part: Part::Card { figure, tone, lines, side } }
+    let id = if s.host.is_some() { format!("{ID_GO}{}", s.key) } else { format!("{ID_PROJECT}{}\n{}", s.key, s.project_path) };
+    Entry { id, part: Part::Card { figure, tone, lines, side } }
+}
+
+/// Below a card whose question can be answered here: what it is about, and the two answers.
+fn answers(s: &Session, lang: Lang) -> Vec<Entry> {
+    let Some(ask) = &s.ask else { return vec![] };
+    let entry = |id: &str, part: Part| Entry { id: if id.is_empty() { String::new() } else { format!("{id}{}", ask.id) }, part };
+    match ask.short() {
+        Some(lines) => vec![
+            entry("", Part::Quote { lines }),
+            entry(ID_DENY, Part::Deny { text: tr(lang, "거절", "Deny").into() }),
+            entry(ID_ALLOW, Part::Allow { text: tr(lang, "허락", "Allow").into() }),
+        ],
+        None => vec![entry(ID_LOOK, Part::Look { text: tr(lang, "전부 읽고 정하기", "Read it all and decide").into() })],
+    }
 }
 
 /// What the card shows now.
@@ -146,6 +177,9 @@ pub fn current() -> Model {
     #[cfg(debug_assertions)]
     if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
         snap.sessions = crate::monitor::demo_sessions(ko);
+        if demo == "ask" {
+            crate::ask::demo_all(&mut snap.sessions);
+        }
         update = (demo == "update").then(Update::demo);
     }
     let figure = |p: &str| crate::monitor::figure_of(&settings.figures, p);
@@ -174,6 +208,8 @@ mod tests {
         let of = |e: &Entry| match &e.part {
             Part::Card { lines, side, .. } => format!("{} [{side}]", lines.join(" / ")),
             Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
+            Part::Quote { lines } => lines.join("|"),
+            Part::Deny { text } | Part::Allow { text } | Part::Look { text } => text.clone(),
             Part::Limits(g) => g.iter().map(|g| format!("{} {} {}", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
         };
         m.entries.iter().map(of).collect()
@@ -195,6 +231,19 @@ mod tests {
         assert_eq!(m, show(&snap, Accounts::default(), Lang::Ko));
         let ids: std::collections::HashSet<_> = m.entries.iter().map(|e| &e.id).collect();
         assert_eq!(ids.len(), m.entries.len(), "two sessions of one project are apart");
+    }
+
+    #[test]
+    fn a_request_can_be_answered_on_the_card() {
+        let mut sessions = demo_sessions(true);
+        let ask = |command: &str| Some(crate::ask::demo("s", "Bash", serde_json::json!({"command": command})));
+        sessions[0].ask = ask("npm run lint");
+        let m = show(&Snapshot { sessions: sessions.clone(), ..Default::default() }, Accounts::default(), Lang::Ko);
+        assert_eq!(texts(&m)[1..4], ["npm run lint", "거절", "허락"]);
+        assert_eq!([2, 3].map(|i| action(&m.entries[i].id)), [false, true].map(|yes| Some(Action::Answer("demo-s".into(), yes))));
+        sessions[0].ask = ask("rm -rf build");
+        let m = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko);
+        assert_eq!((texts(&m)[1].as_str(), action(&m.entries[1].id)), ("전부 읽고 정하기", Some(Action::ShowAsk)));
     }
 
     #[test]
@@ -239,6 +288,10 @@ mod tests {
         assert_eq!(action("project:/log.jsonl\n/a/b"), Some(Action::OpenProject("/a/b".into())));
         assert_eq!((action("show"), action("more")), (Some(Action::ShowWindow), Some(Action::ShowWindow)));
         assert_eq!((action("usage"), action("usage:codex")), (Some(Action::ShowUsage), Some(Action::ShowUsage)));
+        let mut sessions = demo_sessions(true);
+        sessions[0].host = Some(crate::jump::Host::new(5, "Terminal"));
+        let first = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko).entries.remove(0);
+        assert_eq!(action(&first.id), Some(Action::GoTo("demo-payment-server-3".into())));
         assert_eq!((action("quit"), action("other")), (Some(Action::Quit), None));
     }
 }

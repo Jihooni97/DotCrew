@@ -21,6 +21,13 @@ pub struct Gauge {
 pub enum Part {
     /// A session. The first line is the largest.
     Card { figure: u32, tone: Tone, lines: Vec<String>, side: String },
+    /// What would be allowed, word for word, in lines that fit. Belongs to the card above it.
+    Quote { lines: Vec<String> },
+    /// The two answers to it, in one line.
+    Deny { text: String },
+    Allow { text: String },
+    /// Instead of the answers, when there is more to read than fits here.
+    Look { text: String },
     /// A line that does something, such as "3 more".
     Line { text: String },
     /// Nothing to click.
@@ -42,6 +49,8 @@ pub fn spoken(part: &Part) -> String {
     match part {
         Part::Card { lines, side, .. } => format!("{}, {side}", lines.join(", ")),
         Part::Limits(g) => g.iter().map(|g| format!("{} {} {}%", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
+        Part::Quote { lines } => lines.join("\n"),
+        Part::Deny { text } | Part::Allow { text } | Part::Look { text } => text.clone(),
         Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
     }
 }
@@ -54,6 +63,11 @@ pub const GAP: f64 = 6.0;
 pub const FIGURE: f64 = 30.0;
 pub const LINE: f64 = 17.0;
 pub const RULE: f64 = 7.0;
+/// One line of a quote, and the size of its letters.
+pub const QUOTE_LINE: f64 = 15.0;
+pub const QUOTE_SIZE: f64 = 11.0;
+/// Everything below a card starts where its words start.
+pub const INDENT: f64 = INNER + FIGURE + 10.0;
 /// The height of the last line, with "open" and "quit".
 pub const LAST: f64 = 32.0;
 /// Pixels of a gauge.
@@ -67,6 +81,10 @@ pub const TEXT: u32 = 0xFFEFD8;
 pub const DIM: u32 = 0xD6BFAC;
 pub const FAINT: u32 = 0xB0968A;
 pub const TRACK: u32 = 0x48322B;
+
+/// The answer that lets the agent go on, and the text on it.
+pub const GOLD: u32 = 0xFFD48A;
+pub const ON_GOLD: u32 = 0x2A1408;
 
 /// Behind the time that an agent has been waiting, and the text on it. Nothing else has this color.
 pub const FIRE: u32 = 0xFF5A3C;
@@ -109,6 +127,8 @@ pub struct Area {
 fn height(part: &Part) -> f64 {
     match part {
         Part::Card { lines, .. } => 12.0 + LINE * lines.len().max(2) as f64,
+        Part::Quote { lines } => 12.0 + QUOTE_LINE * lines.len() as f64,
+        Part::Deny { .. } | Part::Allow { .. } | Part::Look { .. } => 28.0,
         Part::Line { .. } | Part::Note { .. } => 30.0,
         Part::Limits(g) => 14.0 + gauge_top(g, g.len() - 1) + 20.0,
         Part::Open { .. } | Part::Quit { .. } => LAST,
@@ -130,6 +150,13 @@ pub fn layout(entries: &[Entry]) -> (Vec<Area>, f64) {
     for e in entries {
         let h = height(&e.part);
         let (x, w) = match e.part {
+            Part::Quote { .. } | Part::Look { .. } => (INDENT, inner - INDENT - INNER),
+            Part::Deny { .. } => (INDENT, (inner - INDENT - INNER - GAP) / 2.0),
+            Part::Allow { .. } => {
+                y = last;
+                let w = (inner - INDENT - INNER - GAP) / 2.0;
+                (INDENT + w + GAP, w)
+            }
             // The last two share a line, below a thin rule.
             Part::Open { .. } => {
                 y += RULE;
@@ -146,6 +173,12 @@ pub fn layout(entries: &[Entry]) -> (Vec<Area>, f64) {
         y += h + GAP;
     }
     (out, y - GAP + EDGE)
+}
+
+/// Whether a click could now hit something else than a moment ago.
+pub fn has_moved(before: &[Entry], after: &[Entry]) -> bool {
+    let places = |e: &[Entry]| e.iter().map(|e| e.id.clone()).zip(layout(e).0).collect::<Vec<_>>();
+    places(before) != places(after)
 }
 
 /// The next or the last entry that can be chosen, for the arrow keys.
@@ -177,6 +210,19 @@ mod tests {
         assert_eq!(r[2].y, r[3].y, "open and quit share a line");
         assert_eq!(r[2].x + r[2].w, r[3].x);
         assert_eq!(high, r[3].y + LAST + EDGE);
+    }
+
+    #[test]
+    fn the_answers_stand_below_their_question() {
+        let turn = |side: &str| entry("p", Part::Card { figure: 1, tone: Tone::Turn, lines: vec!["a".into(), "b".into()], side: side.into() });
+        let ask = |side: &str| vec![turn(side), entry("", Part::Quote { lines: vec!["ls".into(), "x".into()] }), entry("deny:1", Part::Deny { text: "n".into() }), entry("allow:1", Part::Allow { text: "y".into() }), entry("o", Part::Open { text: "o".into() }), entry("q", Part::Quit { text: "q".into() })];
+        let (r, _) = layout(&ask("1"));
+        assert_eq!((r[1].y, r[1].h), (r[0].y + r[0].h + GAP, 42.0));
+        assert_eq!((r[2].y, r[2].x), (r[3].y, r[1].x));
+        assert!(r[2].x + r[2].w < r[3].x && (r[3].x + r[3].w - r[1].x - r[1].w).abs() < 0.01);
+        assert_eq!(r[4].y, r[3].y + r[3].h + GAP + RULE);
+        assert!(!has_moved(&ask("1"), &ask("2")), "only the time is another");
+        assert!(has_moved(&ask("1"), &ask("1")[1..]) && has_moved(&ask("1"), &[&[turn("1")], &ask("1")[..]].concat()));
     }
 
     #[test]

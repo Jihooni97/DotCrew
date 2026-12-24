@@ -2,7 +2,7 @@
 //! the app's own window, but the processor instead of the graphics card, so it looks the same on every
 //! PC and costs nothing while it is closed. A Mac draws the card with AppKit (`mac/panel.rs`).
 
-use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
 use crate::crew;
 use crate::theme;
 use egui::epaint::{Mesh, Primitive, Shadow, Vertex};
@@ -59,6 +59,18 @@ impl Pen<'_> {
         self.p.layout_no_wrap(s.into(), font(size, bold), Color32::WHITE).size().x.ceil().into()
     }
 
+    /// Never cut: the lines were made to fit.
+    fn code(&self, s: &str, a: Area) {
+        let galley = self.p.layout_no_wrap(s.into(), FontId::monospace(QUOTE_SIZE as f32), color(TEXT));
+        let r = rect(self.x + a.x, self.y + a.y, a.w, a.h);
+        self.p.galley(Align2::LEFT_CENTER.align_size_within_rect(galley.size(), r).min, galley, color(TEXT));
+    }
+
+    fn middle(&self, s: &str, a: Area, c: u32) {
+        let r = rect(self.x + a.x, self.y + a.y, a.w, a.h);
+        self.p.text(r.center(), Align2::CENTER_CENTER, s, font(12.5, true), color(c));
+    }
+
     /// One line of text, cut with "…" where it does not fit.
     fn text(&self, s: &str, a: Area, size: f64, bold: bool, c: u32, right: bool) {
         let mut job = LayoutJob::single_section(s.replace('\n', " "), TextFormat::simple(font(size, bold), color(c)));
@@ -112,6 +124,20 @@ fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
                 pen.text(line, area(left, y, room, LINE), size, bold, c, false);
                 y += LINE;
             }
+        }
+        Part::Quote { lines } => {
+            pen.fill(all, 6.0, CARD);
+            for (i, line) in lines.iter().enumerate() {
+                pen.code(line, area(8.0, 6.0 + i as f64 * QUOTE_LINE, w - 10.0, QUOTE_LINE));
+            }
+        }
+        Part::Deny { text } | Part::Look { text } => {
+            pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            pen.middle(text, all, TEXT);
+        }
+        Part::Allow { text } => {
+            pen.fill(all, 6.0, if hot { TEXT } else { GOLD });
+            pen.middle(text, all, ON_GOLD);
         }
         Part::Line { text } => {
             marked(CARD_HOT);

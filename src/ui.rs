@@ -155,9 +155,10 @@ impl eframe::App for DeckApp {
             // `logic` goes on, woken by every new look at the sessions.
             return ctx.request_repaint_after(Duration::from_millis(1000));
         }
-        let (snap, accounts, metrics) = {
+        let snap = self.snapshot();
+        let (accounts, metrics) = {
             let s = self.shared.lock().unwrap();
-            (s.snapshot.clone(), s.accounts, s.metrics.clone())
+            (s.accounts, s.metrics.clone())
         };
         if self.applied_on_top != Some(self.settings.on_top) {
             self.applied_on_top = Some(self.settings.on_top);
@@ -265,8 +266,8 @@ impl DeckApp {
             let tip = format!("{}\n{}", s.project_name, self.state_text(s));
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
             let resp = resp.on_hover_text(tip);
-            if !s.project_path.is_empty() && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                services::open_project(&s.project_path, &self.settings.opener);
+            if (!s.project_path.is_empty() || s.host.is_some()) && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.go_to(s);
             }
         }
     }
@@ -613,6 +614,9 @@ impl DeckApp {
 
     /// What the button for opening does.
     fn open_tip(&self, s: &Session) -> String {
+        if let Some(host) = &s.host {
+            return host.name.clone();
+        }
         if s.project_path == services::CLAUDE_APP {
             return self.t("Claude 앱 열기", "Open the Claude app").into();
         }
@@ -642,16 +646,24 @@ impl DeckApp {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 42.0), Sense::hover());
                 self.figure_button(ui, s, rect, if failed { Pose::Down } else { Pose::Wave });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if can_open(s) {
-                        let label = if s.project_path == services::CLAUDE_APP { self.t("Claude 열기", "Open Claude") } else { self.t("프로젝트 열기", "Open project") };
+                    if can_open(s) || s.host.is_some() {
+                        let label = match &s.host {
+                            Some(host) => host.label(self.ko()),
+                            None if s.project_path == services::CLAUDE_APP => self.t("Claude 열기", "Open Claude").into(),
+                            None => self.t("프로젝트 열기", "Open project").into(),
+                        };
+                        // With an answer below, that is the first thing to do.
+                        let failed = failed || s.ask.is_some();
                         let label = RichText::new(label).font(bold(13.0)).color(if failed { TEXT } else { ON_BRAND });
                         let b = egui::Button::new(label).min_size(Vec2::new(0.0, 32.0));
                         let b = if failed { b.fill(BG).stroke(Stroke::new(1.0, CONTROL_BORDER)) } else { b.fill(BRAND).stroke(Stroke::NONE) };
                         if ui.add(b).on_hover_text(self.open_tip(s)).clicked() {
-                            services::open_project(&s.project_path, &self.settings.opener);
+                            self.go_to(s);
                         }
                     }
                     let detail = if failed { &s.last_text } else { &s.ask_detail }.replace('\n', " ");
+                    // The whole request stands below.
+                    let detail = if s.ask.is_some() { String::new() } else { detail };
                     let mono = |size| FontId::monospace(size);
                     let long = ui.painter().layout_no_wrap(detail.clone(), mono(12.0), FAINT).size().x;
                     // A short command stands next to the question, a long one gets a line of its own.
@@ -680,8 +692,63 @@ impl DeckApp {
                 });
             });
         });
+        if let Some(ask) = &s.ask {
+            self.request(ui, ask);
+        }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
             self.figure_picker(ui, &s.project_name);
+        }
+    }
+
+    /// Everything that would be allowed, word for word, and the two answers.
+    fn request(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask) {
+        let full = ask.full();
+        let lines = full.lines().count();
+        let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
+        let mut said = None;
+        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical().id_salt(("ask", &ask.id)).max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(&full).font(FontId::monospace(12.5)).color(TEXT)).wrap());
+                });
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let size = Vec2::new(76.0, 30.0);
+                    let allow = egui::Button::new(RichText::new(self.t("허락", "Allow")).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(size);
+                    if ui.add_enabled(calm, allow).clicked() {
+                        said = Some(true);
+                    }
+                    let deny = egui::Button::new(RichText::new(self.t("거절", "Deny")).font(bold(13.0)).color(TEXT)).min_size(size);
+                    if ui.add(deny).clicked() {
+                        said = Some(false);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let reason = ask.reason();
+                        if !reason.is_empty() {
+                            let text = format!("{} {reason}", self.t("에이전트의 설명:", "The agent says:"));
+                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(DIM)).truncate());
+                        }
+                        if ask.is_risky() {
+                            let text = self.t("되돌리기 어려운 명령일 수 있어요. 끝까지 읽고 정해 주세요", "This may be hard to undo. Please read it to the end");
+                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(WARN)).truncate());
+                        } else if lines > 12 {
+                            let text = if self.ko() { format!("모두 {lines}줄이에요") } else { format!("{lines} lines in all") };
+                            ui.label(RichText::new(text).size(12.0).color(FAINT));
+                        }
+                    });
+                });
+            });
+        });
+        if let Some(allow) = said {
+            self.answer(&ask.id, allow);
+        }
+        if !calm {
+            ui.ctx().request_repaint_after(crate::ask::CALM);
         }
     }
 

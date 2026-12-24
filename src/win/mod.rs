@@ -1,6 +1,7 @@
 //! Everything that only Windows has. `mac` has the same names for a Mac.
 
 pub mod install;
+pub mod jump;
 pub mod menubar;
 pub mod notify;
 mod panel;

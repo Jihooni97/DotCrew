@@ -2,6 +2,7 @@
 
 use crate::cowork;
 use crate::crew;
+use crate::jump::Host;
 use crate::limits::Limits;
 use crate::services::CLAUDE_APP;
 use crate::transcript::{day, title_text, Ball, Counted, Tally, Transcript, PULSE_STEPS};
@@ -43,7 +44,13 @@ pub struct Session {
     pub last_text: String,
     /// The command, file or question a waiting session asks about.
     pub ask_detail: String,
+    /// The request itself, if the person may answer it here.
+    pub ask: Option<crate::ask::Ask>,
     pub waiting_since: Option<DateTime<Utc>>,
+    /// The process that works on it, as far as that is certain.
+    pub pid: Option<u32>,
+    /// Where it runs. Only looked up for sessions that wait for the person.
+    pub host: Option<Host>,
     /// Names what happened last, so that nobody hears about it twice.
     pub moment: String,
     /// How long the last turn took, in seconds.
@@ -115,11 +122,30 @@ pub struct Snapshot {
 #[derive(Default)]
 struct Processes {
     count: HashMap<(Agent, String), usize>,
+    pids: HashMap<(Agent, String), Vec<u32>>,
     /// When the programs they started began, in unix seconds.
     children: HashMap<(Agent, String), Vec<i64>>,
 }
 
 impl Processes {
+    /// The process of a session. Two in the same folder can only be told apart if Claude Code says so.
+    fn pid(&self, agent: Agent, folder: &str, id: &str, home: &Path) -> Option<u32> {
+        let all = self.pids.get(&(agent, folder_key(folder)))?;
+        let named = |pid: &&u32| {
+            let text = std::fs::read_to_string(home.join(format!(".claude/sessions/{pid}.json"))).ok()?;
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(v.get("sessionId")?.as_str()? == id)
+        };
+        if agent == Agent::Claude {
+            if let Some(pid) = all.iter().find(|p| named(p) == Some(true)) {
+                return Some(*pid);
+            }
+            // The only one there is another session for certain.
+            return if let [pid] = all[..] { (named(&&pid) != Some(false)).then_some(pid) } else { None };
+        }
+        if let [pid] = all[..] { Some(pid) } else { None }
+    }
+
     fn run(&self, agent: Agent, folder: &str, asked_at: DateTime<Utc>) -> Run {
         let key = (agent, folder_key(folder));
         if !self.count.contains_key(&key) {
@@ -147,6 +173,15 @@ pub fn agent_of(p: &sysinfo::Process) -> Option<Agent> {
     // On Windows the Claude app has the same name as Claude Code. Apps of this kind bring this folder.
     let is_app = cfg!(windows) && p.exe().and_then(Path::parent).is_some_and(|d| d.join("resources").is_dir());
     (!is_app).then_some(agent)
+}
+
+/// Whether an agent still has this number.
+pub fn is_agent(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let (mut sys, pid) = (System::new(), Pid::from_u32(pid));
+    let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, what);
+    sys.process(pid).and_then(agent_of).is_some()
 }
 
 fn named_agent(names: &[String]) -> Option<Agent> {
@@ -278,6 +313,7 @@ pub struct Monitor {
     cowork_titles: cowork::Titles,
     counted: Counted,
     sys: sysinfo::System,
+    hosts: HashMap<u32, Option<Host>>,
 }
 
 impl Monitor {
@@ -288,6 +324,7 @@ impl Monitor {
             cowork_titles: cowork::Titles::default(),
             counted: Counted::default(),
             sys: sysinfo::System::new(),
+            hosts: HashMap::new(),
         }
     }
 
@@ -312,6 +349,7 @@ impl Monitor {
             let parent = self.sys.process(*pid).and_then(|p| p.parent());
             if parent.is_none_or(|pp| agents.get(&pp) != Some(key)) {
                 *found.count.entry(key.clone()).or_default() += 1;
+                found.pids.entry(key.clone()).or_default().push(pid.as_u32());
             }
         }
         for (pid, p) in self.sys.processes() {
@@ -396,6 +434,7 @@ impl Monitor {
                 (_, Place::Cowork) => Some(self.cowork_titles.of(path)).filter(|t| !t.is_empty()).unwrap_or_else(|| t.title.clone()),
                 _ => t.title.clone(),
             };
+            let pid = home_folder.filter(|_| status.needs_you()).and_then(|f| processes.pid(*agent, f, &id_of(*agent, path), home));
             let helpers_spent = helpers_spent.get(&(*agent, id_of(*agent, path))).filter(|_| !helper).copied().unwrap_or_default();
             let mut spent = t.total();
             spent.add(&helpers_spent);
@@ -415,7 +454,10 @@ impl Monitor {
                 helpers_spent,
                 last_text: t.answer.clone(),
                 ask_detail: t.calls.first().map(|c| c.detail.clone()).unwrap_or_default(),
+                ask: None,
                 waiting_since: t.asked_at().filter(|_| status == Status::YourTurn),
+                pid,
+                host: None,
                 moment: moment(t, status),
                 turn_secs: t.turn_began.zip(t.last_at).map_or(0.0, |(a, b)| (b - a).num_seconds() as f64),
                 stopped: t.stopped,
@@ -434,10 +476,25 @@ impl Monitor {
                 take_in(s, list, ko);
             }
         }
+        self.find_hosts(&mut sessions);
         sessions.retain(|s| show_resting || s.status != Status::Resting);
         sessions.sort_by_key(|s| (s.status.order(), std::cmp::Reverse(s.modified)));
         let codex_limits = self.files.values().filter_map(|t| t.limits.as_ref()).max_by_key(|l| l.at).cloned();
         Snapshot { sessions, stats: self.stats(&found), claude_limits: Limits::load_claude(), codex_limits, scanned_at: Some(Local::now()) }
+    }
+
+    /// Looking is slow, and an agent never moves to another terminal.
+    fn find_hosts(&mut self, sessions: &mut [Session]) {
+        let wanted: Vec<u32> = sessions.iter().filter_map(|s| s.pid).collect();
+        self.hosts.retain(|pid, _| wanted.contains(pid));
+        let new: Vec<u32> = wanted.into_iter().filter(|p| !self.hosts.contains_key(p)).collect();
+        if !new.is_empty() {
+            let mut found = crate::os::jump::hosts(&new);
+            self.hosts.extend(new.into_iter().map(|p| (p, found.remove(&p))));
+        }
+        for s in sessions {
+            s.host = s.pid.and_then(|p| self.hosts.get(&p).cloned().flatten());
+        }
     }
 
     fn stats(&self, found: &[Found]) -> Stats {
@@ -514,6 +571,7 @@ fn take_in(s: &mut Session, list: Vec<Session>, ko: bool) {
         s.activity = asks.activity.clone();
         s.ask_detail = asks.ask_detail.clone();
         s.waiting_since = asks.waiting_since;
+        s.pid = s.pid.or(asks.pid);
         s.moment = asks.moment.clone();
     } else if matches!(s.status, Status::Done | Status::Resting) {
         s.status = Status::Working;
@@ -589,7 +647,10 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
             helpers_spent: Tally::default(),
             last_text: text.to_string(),
             ask_detail: detail.to_string(),
+            ask: None,
             waiting_since: Some(Utc::now() - chrono::Duration::seconds(ago as i64)),
+            pid: None,
+            host: None,
             moment: String::new(),
             turn_secs: 0.0,
             stopped: false,
@@ -620,6 +681,7 @@ mod tests {
         let key = |f: &str| (Agent::Claude, folder_key(f));
         let p = Processes {
             count: HashMap::from([(key("/a"), 1), (key("/b"), 1)]),
+            pids: HashMap::new(),
             children: HashMap::from([(key("/a"), vec![100, 200])]),
         };
         assert_eq!(p.run(Agent::Claude, "/a", at(202)), Run::Started);
@@ -627,6 +689,23 @@ mod tests {
         assert_eq!(p.run(Agent::Claude, "/b", at(1)), Run::NotStarted);
         assert_eq!(p.run(Agent::Codex, "/a", at(1)), Run::Unknown);
         assert_eq!(p.run(Agent::Claude, "/c", at(1)), Run::Unknown);
+    }
+
+    #[test]
+    fn a_session_finds_its_process() {
+        let home = std::env::temp_dir().join(format!("dotcrew-pids-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+        for (pid, id) in [(11, "one"), (12, "two"), (21, "other")] {
+            std::fs::write(home.join(format!(".claude/sessions/{pid}.json")), format!("{{\"sessionId\":\"{id}\"}}")).unwrap();
+        }
+        let key = |agent, f: &str| (agent, folder_key(f));
+        let pids = [(key(Agent::Claude, "/a"), vec![11, 12]), (key(Agent::Claude, "/b"), vec![21]), (key(Agent::Claude, "/c"), vec![31]), (key(Agent::Codex, "/a"), vec![41, 42])];
+        let p = Processes { pids: HashMap::from(pids), ..Default::default() };
+        let of = |agent, folder: &str, id: &str| p.pid(agent, folder, id, &home);
+        assert_eq!((of(Agent::Claude, "/a", "two"), of(Agent::Claude, "/a", "three")), (Some(12), None));
+        assert_eq!((of(Agent::Claude, "/b", "one"), of(Agent::Claude, "/c", "one")), (None, Some(31)), "without a list the only one is it");
+        assert_eq!(of(Agent::Codex, "/a", "x"), None, "never a guess");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

@@ -3,8 +3,10 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
-use crate::card::{self, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::ask::CALM;
 use crate::crew::{self, Pose};
+use crate::menubar::ID_ALLOW;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
@@ -78,6 +80,20 @@ fn text(s: &str, r: NSRect, size: f64, weight: Weight, c: u32, right: bool) -> f
     }
 }
 
+/// One line of a command. Never cut: the lines were made to fit.
+fn code(s: &str, x: f64, y: f64) {
+    // SAFETY: a plain constant of AppKit.
+    let font = NSFont::monospacedSystemFontOfSize_weight(QUOTE_SIZE, unsafe { NSFontWeightRegular });
+    let color = color(TEXT);
+    let s = NSString::from_str(s);
+    // SAFETY: each name gets a value of the type it asks for.
+    unsafe {
+        let values: [&AnyObject; 2] = [font.as_ref(), color.as_ref()];
+        let attributes = NSDictionary::from_slices(&[NSFontAttributeName, NSForegroundColorAttributeName], &values);
+        s.drawAtPoint_withAttributes(NSPoint::new(x, y), Some(&attributes));
+    }
+}
+
 fn width_of(s: &str, size: f64, weight: Weight) -> f64 {
     text(s, rect(0.0, 0.0, 0.0, 0.0), size, weight, 0, false)
 }
@@ -125,6 +141,22 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
                 text(line, rect(left, y, room, LINE), size, weight, c, false);
                 y += LINE;
             }
+        }
+        Part::Quote { lines } => {
+            fill(all, 6.0, CARD);
+            for (i, line) in lines.iter().enumerate() {
+                code(line, 8.0, 6.0 + i as f64 * QUOTE_LINE);
+            }
+        }
+        Part::Deny { text: t } | Part::Look { text: t } => {
+            fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            let wide = width_of(t, 12.5, Weight::Bold);
+            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, TEXT, false);
+        }
+        Part::Allow { text: t } => {
+            fill(all, 6.0, if hot { TEXT } else { GOLD });
+            let wide = width_of(t, 12.5, Weight::Bold);
+            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, ON_GOLD, false);
         }
         Part::Line { text: t } => {
             marked(CARD_HOT);
@@ -366,6 +398,8 @@ struct Panel {
     /// Tells about clicks outside while the card is open.
     monitor: RefCell<Option<Retained<AnyObject>>>,
     closed: Cell<Option<Instant>>,
+    /// When something on it last changed its place.
+    moved: Cell<Option<Instant>>,
     picked: OnceCell<Box<dyn Fn(&str)>>,
 }
 
@@ -405,6 +439,9 @@ pub fn attach(button: Option<Retained<NSStatusBarButton>>) {
 pub fn set(entries: &[Entry]) {
     with(|p| {
         if *p.entries.borrow() != entries {
+            if card::has_moved(&p.entries.borrow(), entries) {
+                p.moved.set(Some(Instant::now()));
+            }
             *p.entries.borrow_mut() = entries.to_vec();
             if p.is_open.get() {
                 p.fill();
@@ -415,6 +452,10 @@ pub fn set(entries: &[Entry]) {
 
 fn pick(id: &str) {
     if id.is_empty() {
+        return;
+    }
+    // This click may have been meant for what stood here a moment ago.
+    if id.starts_with(ID_ALLOW) && with(|p| p.moved.get()).flatten().is_some_and(|t| t.elapsed() < CALM) {
         return;
     }
     let id = id.to_string();
@@ -535,6 +576,7 @@ impl Panel {
         let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
         *self.monitor.borrow_mut() = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(clicks, &away);
         self.is_open.set(true);
+        self.moved.set(Some(Instant::now()));
         self.window(mtm).makeKeyAndOrderFront(None);
         if let Some(b) = &*self.button.borrow() {
             b.highlight(true);

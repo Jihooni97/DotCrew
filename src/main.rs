@@ -5,6 +5,7 @@
 
 mod accounts;
 mod app;
+mod ask;
 #[cfg(any(windows, debug_assertions))]
 mod board;
 mod budget;
@@ -14,6 +15,7 @@ mod cowork;
 mod crew;
 mod icons;
 mod install;
+mod jump;
 mod limits;
 mod menubar;
 mod news;
@@ -90,6 +92,13 @@ fn main() -> eframe::Result {
             #[cfg(windows)]
             if let Some([_, folder, old]) = args.iter().position(|a| a == "--then").and_then(|t| args.get(t..t + 3)) {
                 std::process::exit(claude_link::go_on(folder, old, &input));
+            }
+            return Ok(());
+        } else if args[i] == "--ask" {
+            // Started by Claude Code when it needs a permission. Says nothing unless the person clicked.
+            let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+            if let Some(answer) = ask::wait(&input) {
+                println!("{answer}");
             }
             return Ok(());
         } else if args[i] == "--leave" {

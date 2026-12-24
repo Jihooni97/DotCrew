@@ -1,6 +1,7 @@
 //! Application state, background workers and screen-independent logic.
 
 use crate::accounts::Accounts;
+use crate::ask::{self, Asks};
 use crate::budget;
 use crate::install::{self, Step};
 use crate::limits::{self, Asked};
@@ -32,6 +33,7 @@ pub struct WorkerCfg {
     pub show_resting: bool,
     pub watch_codex: bool,
     pub claude_limits: bool,
+    pub answer_here: bool,
     pub ko: bool,
     pub look_for_updates: bool,
 }
@@ -44,6 +46,8 @@ pub struct Shared {
     pub asked: Asked,
     pub metrics: Metrics,
     pub update: Option<Update>,
+    /// The permission questions that can be answered here.
+    pub asks: Asks,
 }
 
 pub struct DeckApp {
@@ -64,6 +68,8 @@ pub struct DeckApp {
     pub linked: bool,
     pub link_error: Option<String>,
     pub next_link_check: f64,
+    /// What went wrong when Claude Code was told to hand over its permission questions.
+    pub ask_error: Option<String>,
     pub keep_awake: KeepAwake,
     pub last_clip: String,
     pub last_clip_poll: Instant,
@@ -104,7 +110,6 @@ pub enum ArtKey {
 
 impl DeckApp {
     pub fn new(cc: &eframe::CreationContext<'_>, shot_path: Option<PathBuf>, updated: bool) -> Self {
-        #[allow(unused_mut)]
         let mut settings = Settings::load();
         // For pictures only: these are never saved.
         #[cfg(debug_assertions)]
@@ -118,10 +123,19 @@ impl DeckApp {
         }
         let store = Store::load();
         let offline = shot_path.is_some();
+        if !offline && settings.answer_here {
+            crate::claude_link::keep_asking();
+            // The hook was taken out, by hand or with an earlier installation.
+            if !crate::claude_link::is_asking() {
+                settings.answer_here = false;
+                settings.save();
+            }
+        }
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
             claude_limits: settings.claude_limits,
+            answer_here: settings.answer_here,
             ko: settings.language == Lang::Ko,
             look_for_updates: settings.look_for_updates,
         }));
@@ -133,6 +147,7 @@ impl DeckApp {
             }
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
             spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
+            spawn_asks(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
             spawn_limits(shared.clone(), cfg.clone(), refresh_now.clone());
         }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
@@ -157,6 +172,7 @@ impl DeckApp {
             linked: false,
             link_error: None,
             next_link_check: 0.0,
+            ask_error: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
             last_clip_poll: Instant::now(),
@@ -197,6 +213,7 @@ impl DeckApp {
         c.show_resting = self.settings.show_resting;
         c.watch_codex = self.settings.watch_codex;
         c.claude_limits = self.settings.claude_limits;
+        c.answer_here = self.settings.answer_here;
         c.ko = self.settings.language == Lang::Ko;
         c.look_for_updates = self.settings.look_for_updates;
     }
@@ -217,6 +234,32 @@ impl DeckApp {
 
     pub fn figure_of(&self, project: &str) -> u32 {
         monitor::figure_of(&self.settings.figures, project)
+    }
+
+    /// The sessions with the questions that can be answered here.
+    pub fn snapshot(&self) -> Snapshot {
+        let shared = self.shared.lock().unwrap();
+        let mut snap = shared.snapshot.clone();
+        if self.settings.answer_here {
+            shared.asks.apply(&mut snap.sessions, self.settings.language == Lang::Ko);
+        }
+        if !self.settings.go_to_terminal {
+            snap.sessions.iter_mut().for_each(|s| s.host = None);
+        }
+        snap
+    }
+
+    /// The person allows or denies a request. Only a click gets here.
+    pub fn answer(&self, id: &str, allow: bool) {
+        self.shared.lock().unwrap().asks.answer(id, allow);
+    }
+
+    /// Where the session waits for the person, or else its project.
+    pub fn go_to(&self, s: &monitor::Session) {
+        match &s.host {
+            Some(host) => crate::jump::go(host.pid, s.project_path.clone()),
+            None => services::open_project(&s.project_path, &self.settings.opener),
+        }
     }
 
     /// The new version, if there is one and the person wants to know.
@@ -263,10 +306,7 @@ impl DeckApp {
 
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
-        let (snap, accounts) = {
-            let s = self.shared.lock().unwrap();
-            (s.snapshot.clone(), s.accounts)
-        };
+        let (snap, accounts) = (self.snapshot(), self.shared.lock().unwrap().accounts);
         if snap.scanned_at.is_some() {
             self.react_to_snapshot(ctx, &snap);
         }
@@ -321,6 +361,16 @@ impl DeckApp {
                     }
                 }
                 menubar::Action::OpenProject(path) => services::open_project(&path, &self.settings.opener),
+                menubar::Action::GoTo(key) => {
+                    if let Some(s) = snap.sessions.iter().find(|s| s.key == key) {
+                        self.go_to(s);
+                    }
+                }
+                menubar::Action::Answer(id, allow) => self.answer(&id, allow),
+                menubar::Action::ShowAsk => {
+                    self.tab = Tab::Sessions;
+                    menubar::show_app();
+                }
                 menubar::Action::Quit => self.quit(ctx),
             }
         }
@@ -336,6 +386,9 @@ impl DeckApp {
             self.store.save();
         }
         self.quitting = true;
+        if self.settings.answer_here {
+            ask::close();
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
@@ -475,6 +528,9 @@ fn spawn_monitor(
             if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
                 use crate::accounts::Login;
                 snap.sessions = monitor::demo_sessions(c.ko);
+                if demo == "ask" {
+                    ask::demo_all(&mut snap.sessions);
+                }
                 match demo.to_str() {
                     Some("calm") => snap.sessions.retain(|s| !s.status.needs_you()),
                     Some("empty") => snap.sessions.clear(),
@@ -523,6 +579,29 @@ fn spawn_monitor(
                     break;
                 }
             }
+        }
+    });
+}
+
+/// Takes Claude Code's permission questions, as long as the settings allow it.
+fn spawn_asks(ctx: egui::Context, shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>) {
+    std::thread::spawn(move || {
+        let mut desk = None;
+        loop {
+            if cfg.lock().unwrap().answer_here {
+                let open = desk.get_or_insert_with(ask::Desk::new).look();
+                let mut s = shared.lock().unwrap();
+                let new = s.asks.open != open;
+                s.asks.take(open);
+                drop(s);
+                if new {
+                    ctx.request_repaint();
+                }
+            } else if desk.take().is_some() {
+                ask::close();
+                shared.lock().unwrap().asks = Asks::default();
+            }
+            std::thread::sleep(Duration::from_millis(if desk.is_some() { 300 } else { 1000 }));
         }
     });
 }

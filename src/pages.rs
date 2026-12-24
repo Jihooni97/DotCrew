@@ -599,6 +599,11 @@ impl DeckApp {
         if now >= self.next_access_check {
             self.next_access_check = now + 2.0;
             notify::refresh();
+            // Somebody took the hook out of Claude Code's settings by hand.
+            if self.settings.answer_here && self.shot_path.is_none() && !claude_link::is_asking() {
+                self.settings.answer_here = false;
+                self.save_settings();
+            }
         }
         let lang = self.settings.language;
         let mut changed = false;
@@ -607,6 +612,11 @@ impl DeckApp {
         self.check_link(ui);
         let limits_before = self.settings.claude_limits;
         let trouble = self.link_trouble();
+        let ask_error = self.ask_error.as_ref().map(|e| {
+            let text = tr(lang, "Claude Code 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Claude Code. They are as before:");
+            format!("{text} {e}")
+        });
+        let asks_before = self.settings.answer_here;
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
         let s = &mut self.settings;
@@ -635,6 +645,31 @@ impl DeckApp {
                     });
                     c
                 });
+            });
+            cols[0].add_space(10.0);
+            card(&mut cols[0], |ui| {
+                section_title(ui, tr(lang, "내 차례일 때", "When it is my turn"));
+                changed |= switch(ui, &mut s.go_to_terminal, tr(lang, "기다리는 터미널로 가기", "Go to the waiting terminal"), tr(
+                    lang,
+                    here("누르면 물어보는 바로 그 탭이 앞으로 와요 (Terminal, iTerm). 다른 앱은 앱만 앞으로 와요. macOS가 한 번 허락을 물어요", "누르면 물어보는 창이 앞으로 와요. 끄면 프로젝트를 열어요"),
+                    here("A click brings the very tab to the front (Terminal, iTerm), or else its app. macOS asks once whether it may", "A click brings its window to the front. Off: it opens the project"),
+                ));
+                changed |= switch(ui, &mut s.answer_here, tr(lang, "여기서 허락, 거절하기", "Allow and deny here"), tr(
+                    lang,
+                    "Claude Code의 허락 질문에 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
+                    "Answer Claude Code's permission questions on the card and in the window. The terminal goes on asking as well",
+                ));
+                if s.answer_here {
+                    let text = tr(
+                        lang,
+                        "허락하면 그 명령이 바로 실행돼요. 한 번에 하나만 허락되고, 저절로 허락되는 일은 없어요. ~/.claude/settings.json에 훅 하나를 넣고, 끄면 빼요. Codex 질문은 아직 못 받아요.",
+                        "What you allow runs at once. Each click allows one request, and nothing is allowed by itself. Adds one hook to ~/.claude/settings.json and removes it when you switch this off. Not for Codex yet.",
+                    );
+                    ui.label(RichText::new(text).size(11.0).color(WARN));
+                }
+                if let Some(e) = &ask_error {
+                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                }
             });
             cols[0].add_space(10.0);
             card(&mut cols[0], |ui| {
@@ -730,8 +765,8 @@ impl DeckApp {
                 ui.label(RichText::new(concat!("DotCrew ", env!("CARGO_PKG_VERSION"))).font(bold(14.0)));
                 let about = tr(
                     lang,
-                    here("에이전트가 이 Mac에 남기는 기록만 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록만 읽고, 어디로도 보내지 않아요."),
-                    here("Reads only what the agents write down on this Mac, and sends nothing anywhere.", "Reads only what the agents write down on this PC, and sends nothing anywhere."),
+                    here("에이전트가 이 Mac에 남기는 기록을 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록을 읽고, 어디로도 보내지 않아요."),
+                    here("Reads what the agents write down on this Mac, and sends nothing anywhere.", "Reads what the agents write down on this PC, and sends nothing anywhere."),
                 );
                 ui.label(RichText::new(about).color(DIM).size(12.0));
                 let thanks = tr(lang, "so-agentbar(MIT, © 2026 sotthang)에서 영감을 받았어요.", "Inspired by so-agentbar (MIT, © 2026 sotthang).");
@@ -740,6 +775,12 @@ impl DeckApp {
         });
         if limits_before && !self.settings.claude_limits {
             self.unlink();
+        }
+        if self.settings.answer_here != asks_before {
+            self.ask_error = if self.shot_path.is_some() { None } else { claude_link::set_asking(self.settings.answer_here).err() };
+            if self.ask_error.is_some() {
+                self.settings.answer_here = asks_before;
+            }
         }
         if self.settings.launch_at_login != login_before {
             services::set_launch_at_login(self.settings.launch_at_login);

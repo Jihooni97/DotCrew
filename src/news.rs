@@ -56,7 +56,9 @@ fn note(s: &Session, settings: &Settings) -> Option<(Note, String)> {
         _ => return None,
     };
     let title = if s.title.is_empty() { s.project_name.clone() } else { format!("{} · {}", s.project_name, notify::shorten(&s.title, 40)) };
-    let note = Note { id: s.key.clone(), title, subtitle: subtitle.into(), body, opens: s.project_path.clone() };
+    // A question is answered where it is asked. Everything else is about the project.
+    let opens = if s.status.needs_you() { crate::jump::opens(s) } else { s.project_path.clone() };
+    let note = Note { id: s.key.clone(), title, subtitle: subtitle.into(), body, opens };
     Some((note, sound.clone()))
 }
 

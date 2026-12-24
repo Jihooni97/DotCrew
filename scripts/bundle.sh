@@ -32,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>So that a click brings the terminal to the front in which an agent waits for you.</string>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"

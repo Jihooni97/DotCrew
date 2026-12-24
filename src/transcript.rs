@@ -160,11 +160,13 @@ pub fn title_text(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE_CHARS).collect()
 }
 
-/// The part of a call that tells the person what they would allow.
-fn detail(input: &Value) -> String {
-    let question = input.pointer("/questions/0/question").and_then(Value::as_str);
-    let found = question.or_else(|| ["command", "file_path", "url", "query", "description"].iter().find_map(|k| text(input, k)));
-    found.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(DETAIL_CHARS).collect()
+impl Call {
+    /// The part of its input that tells the person what they would allow, in one line.
+    pub fn line(input: &Value) -> String {
+        let question = input.pointer("/questions/0/question").and_then(Value::as_str);
+        let found = question.or_else(|| ["command", "file_path", "url", "query", "description"].iter().find_map(|k| text(input, k)));
+        found.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(DETAIL_CHARS).collect()
+    }
 }
 
 impl Transcript {
@@ -280,7 +282,7 @@ impl Transcript {
         let kind = Kind::of(tool);
         self.ball = Ball::Agent;
         let limit = input.get("timeout").and_then(Value::as_f64).map(|ms| ms / 1000.0);
-        self.calls.push(Call { id: id.into(), kind, detail: detail(input), at: at.unwrap_or_else(Utc::now), limit });
+        self.calls.push(Call { id: id.into(), kind, detail: Call::line(input), at: at.unwrap_or_else(Utc::now), limit });
     }
 
     fn say(&mut self, words: &str) {

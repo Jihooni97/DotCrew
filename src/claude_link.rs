@@ -1,6 +1,6 @@
-//! Connects DotCrew to Claude Code's status line, the documented way to get the limits. Only when the
-//! person asks for it. A status line that is already there goes on working and comes back unchanged
-//! when the connection is removed.
+//! Connects DotCrew to Claude Code's status line, the documented way to get the limits, and to its
+//! permission questions. Only when the person asks for it. A status line that is already there goes on
+//! working, and all settings come back unchanged when the connection is removed.
 
 use serde_json::{json, Map, Value};
 use std::io::Write;
@@ -180,6 +180,12 @@ fn is_ours() -> Option<bool> {
 /// If a copy of the program was connected, connect this one in its place.
 #[cfg(windows)]
 pub fn follow() {
+    let own = std::env::current_exe().ok();
+    if read(&settings_file()).ok().and_then(|all| asks(&all)).is_some_and(|app| Some(app) != own) {
+        if let Err(e) = set_asking(true) {
+            eprintln!("permission questions: {e}");
+        }
+    }
     if is_ours() == Some(false) {
         if let Err(e) = set(true) {
             eprintln!("status line: {e}");
@@ -187,9 +193,113 @@ pub fn follow() {
     }
 }
 
+const EVENT: &str = "PermissionRequest";
+const ASKS_FROM: &str = "dotcrew='";
+const ASKS_TO: &str = "'; if [ -x \"$dotcrew\" ]; then exec \"$dotcrew\" --ask; fi";
+const ASKS_FROM_WINDOWS: &str = "$dotcrew = '";
+/// PowerShell waits for a program without a console only if it reads what comes out of it.
+const ASKS_TO_WINDOWS: &str = "'; if (Test-Path -LiteralPath $dotcrew) { & $dotcrew --ask | Out-String -Stream }";
+
+/// Hands a permission question to `app`. Without DotCrew it does nothing, and Claude Code asks as always.
+fn asking(app: &str, windows: bool) -> Value {
+    let mut hook = json!({"type": "command", "command": "", "timeout": crate::ask::TIME_LIMIT});
+    if windows {
+        hook["shell"] = "powershell".into();
+        hook["command"] = format!("{ASKS_FROM_WINDOWS}{}{ASKS_TO_WINDOWS}", app.replace('\'', "''")).into();
+    } else {
+        hook["command"] = format!("{ASKS_FROM}{}{ASKS_TO}", app.replace('\'', r"'\''")).into();
+    }
+    hook
+}
+
+/// The program that one of our hooks starts.
+fn asked(hook: &Value) -> Option<PathBuf> {
+    let command = hook.get("command")?.as_str()?;
+    let mac = command.strip_prefix(ASKS_FROM).and_then(|c| c.strip_suffix(ASKS_TO)).map(|a| a.replace(r"'\''", "'"));
+    let windows = || command.strip_prefix(ASKS_FROM_WINDOWS).and_then(|c| c.strip_suffix(ASKS_TO_WINDOWS)).map(|a| a.replace("''", "'"));
+    mac.or_else(windows).map(PathBuf::from)
+}
+
+fn hooks_of(group: &Value) -> impl Iterator<Item = &Value> {
+    group.get("hooks").and_then(Value::as_array).into_iter().flatten()
+}
+
+fn asks(all: &Map<String, Value>) -> Option<PathBuf> {
+    all.get("hooks")?.get(EVENT)?.as_array()?.iter().flat_map(hooks_of).find_map(asked)
+}
+
+fn stop_asking(all: &mut Map<String, Value>) {
+    if asks(all).is_none() {
+        return;
+    }
+    let Some(Value::Object(hooks)) = all.get_mut("hooks") else { return };
+    let Some(Value::Array(groups)) = hooks.get_mut(EVENT) else { return };
+    // Only what is ours goes, and what was there only for it.
+    groups.retain_mut(|group| {
+        let before = hooks_of(group).count();
+        if let Some(Value::Array(list)) = group.get_mut("hooks") {
+            list.retain(|h| asked(h).is_none());
+        }
+        let left = hooks_of(group).count();
+        left > 0 || left == before
+    });
+    if groups.is_empty() {
+        hooks.shift_remove(EVENT);
+    }
+    if hooks.is_empty() {
+        all.shift_remove("hooks");
+    }
+}
+
+fn start_asking(all: &mut Map<String, Value>, app: &str, windows: bool) -> Result<(), String> {
+    stop_asking(all);
+    let hooks = all.entry("hooks").or_insert_with(|| json!({}));
+    let groups = hooks.as_object_mut().ok_or("hooks")?.entry(EVENT).or_insert_with(|| json!([]));
+    groups.as_array_mut().ok_or(EVENT)?.push(json!({"hooks": [asking(app, windows)]}));
+    Ok(())
+}
+
+/// Whether Claude Code hands its permission questions to a DotCrew that is there.
+pub fn is_asking() -> bool {
+    read(&settings_file()).is_ok_and(|all| asks(&all).is_some_and(|app| app.exists()))
+}
+
+pub fn set_asking(on: bool) -> Result<(), String> {
+    let file = settings_file();
+    let mut all = read(&file)?;
+    if on {
+        if !file.parent().is_some_and(Path::is_dir) {
+            return Err("~/.claude".into());
+        }
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        start_asking(&mut all, &app.to_string_lossy(), cfg!(windows))?;
+    } else if asks(&all).is_none() {
+        return Ok(());
+    } else {
+        stop_asking(&mut all);
+    }
+    write(&file, &all).map_err(|e| e.to_string())
+}
+
+/// The program was moved, or another copy took its place: the questions go to this one.
+pub fn keep_asking() {
+    let Ok(all) = read(&settings_file()) else { return };
+    if asks(&all).is_some_and(|app| !app.exists()) {
+        if let Err(e) = set_asking(true) {
+            eprintln!("permission questions: {e}");
+        }
+    }
+}
+
 /// Before the program is removed.
 #[cfg(windows)]
 pub fn leave() {
+    let own = std::env::current_exe().ok();
+    if read(&settings_file()).ok().and_then(|all| asks(&all)).is_some_and(|app| Some(app) == own) {
+        if let Err(e) = set_asking(false) {
+            eprintln!("permission questions: {e}");
+        }
+    }
     if is_ours() == Some(true) {
         if let Err(e) = set(false) {
             eprintln!("status line: {e}");
@@ -248,6 +358,36 @@ mod tests {
             disconnect(&mut all);
             assert_eq!(serde_json::to_string(&all).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn only_our_question_comes_and_goes() {
+        for before in [
+            r#"{"z":1,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say"}]}],"PermissionRequest":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine"}]}]},"a":[2]}"#,
+            r#"{"hooks":{"Stop":[]},"b":1}"#,
+            r#"{"b":1}"#,
+            "{}",
+        ] {
+            for windows in [false, true] {
+                let mut all = settings(before);
+                start_asking(&mut all, "/Apps/It's/DotCrew", windows).unwrap();
+                start_asking(&mut all, "/moved/It's/DotCrew", windows).unwrap();
+                assert_eq!(serde_json::to_string(&all).unwrap().matches("--ask").count(), 1, "once");
+                assert_eq!(asks(&all), Some(PathBuf::from("/moved/It's/DotCrew")));
+                stop_asking(&mut all);
+                assert_eq!(serde_json::to_string(&all).unwrap(), before);
+                stop_asking(&mut all);
+                assert_eq!(serde_json::to_string(&all).unwrap(), before);
+            }
+        }
+        assert!(start_asking(&mut settings(r#"{"hooks":7}"#), "/a", false).is_err(), "what is not understood is left alone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_dotcrew_claude_code_asks_as_always() {
+        assert_eq!(run(asking("/gone/It's/DotCrew", false)["command"].as_str().unwrap()), "");
+        assert_eq!(run(&asking("/bin/It's/echo", false)["command"].as_str().unwrap().replace("/bin/It'\\''s/echo", "/bin/echo")), "--ask\n");
     }
 
     #[cfg(unix)]

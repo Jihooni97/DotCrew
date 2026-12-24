@@ -58,6 +58,10 @@ pub struct Settings {
     pub tell_turn: bool,
     pub tell_failed: bool,
     pub tell_done: bool,
+    /// Answer Claude Code's permission questions in DotCrew. Changes the settings of Claude Code.
+    pub answer_here: bool,
+    /// A click on a waiting session goes to its terminal and not to the project.
+    pub go_to_terminal: bool,
     /// Before a limit runs out, and when it starts anew.
     pub tell_limits: bool,
     /// Shorter turns end without a notice: the person is still looking.
@@ -96,6 +100,8 @@ impl Default for Settings {
             tell_turn: true,
             tell_failed: true,
             tell_done: true,
+            answer_here: false,
+            go_to_terminal: true,
             tell_limits: true,
             done_after_secs: 30,
             sound_turn: "knock".into(),
