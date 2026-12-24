@@ -7,6 +7,7 @@ mod accounts;
 mod app;
 #[cfg(any(windows, debug_assertions))]
 mod board;
+mod budget;
 mod card;
 mod claude_link;
 mod cowork;

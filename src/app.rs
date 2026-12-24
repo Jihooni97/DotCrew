@@ -1,6 +1,7 @@
 //! Application state, background workers and screen-independent logic.
 
 use crate::accounts::Accounts;
+use crate::budget;
 use crate::install::{self, Step};
 use crate::limits::{self, Asked};
 use crate::menubar::{self, MenuBar};
@@ -245,6 +246,21 @@ impl DeckApp {
         self.store.save();
     }
 
+    /// Warnings wait for the end of the quiet hours: then only what still matters is told.
+    fn announce_limits(&mut self, snap: &Snapshot) {
+        if !self.settings.tell_limits || self.settings.is_quiet(Local::now().hour()) {
+            return;
+        }
+        let before = self.store.limits_told.clone();
+        let all = [("Claude", snap.claude_limits.as_ref()), ("Codex", snap.codex_limits.as_ref())];
+        for (note, loud) in budget::collect(&mut self.store.limits_told, all, Utc::now().timestamp(), self.settings.language) {
+            notify::send(note, if loud { self.settings.sound_turn.clone() } else { "none".into() });
+        }
+        if self.store.limits_told != before {
+            self.store.save();
+        }
+    }
+
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
         let (snap, accounts) = {
@@ -263,12 +279,18 @@ impl DeckApp {
             return;
         }
         self.announce_update();
+        if snap.scanned_at.is_some() {
+            self.announce_limits(&snap);
+        }
         if !self.ticked {
             self.ticked = true;
             install::arrived(self.updated);
         }
 
         let update = self.update();
+        if budget::take_wanted() {
+            self.tab = Tab::Usage;
+        }
         if updates::take_wanted() {
             self.update_open = true;
         }

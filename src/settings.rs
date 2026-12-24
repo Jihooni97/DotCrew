@@ -58,6 +58,8 @@ pub struct Settings {
     pub tell_turn: bool,
     pub tell_failed: bool,
     pub tell_done: bool,
+    /// Before a limit runs out, and when it starts anew.
+    pub tell_limits: bool,
     /// Shorter turns end without a notice: the person is still looking.
     pub done_after_secs: u32,
     pub sound_turn: String,
@@ -94,6 +96,7 @@ impl Default for Settings {
             tell_turn: true,
             tell_failed: true,
             tell_done: true,
+            tell_limits: true,
             done_after_secs: 30,
             sound_turn: "knock".into(),
             sound_done: "star".into(),
@@ -219,6 +222,8 @@ pub struct Store {
     /// The new versions that were announced, and whose line in the window was closed.
     pub update_told: String,
     pub update_closed: String,
+    /// The limits that the person was warned about.
+    pub limits_told: Vec<crate::budget::Told>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

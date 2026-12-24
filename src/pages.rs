@@ -4,6 +4,7 @@ use crate::app::{ArtKey, DeckApp};
 use crate::accounts::{Accounts, Login};
 use crate::claude_link;
 use crate::crew;
+use crate::budget;
 use crate::limits::{Asked, Limits};
 use crate::monitor::{fmt_tokens, span, Agent, Snapshot};
 use crate::notify;
@@ -189,6 +190,13 @@ impl DeckApp {
                     }
                 }
             });
+            if let Some(guess) = budget::forecast(w, now, &chrono::Local, lang) {
+                ui.add_space(-8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(52.0 + ui.spacing().item_spacing.x);
+                    ui.label(RichText::new(guess).size(12.0).color(WARN));
+                });
+            }
         }
         ui.add_space(8.0);
     }
@@ -684,6 +692,7 @@ impl DeckApp {
                         c
                     });
                 }
+                changed |= switch(ui, &mut s.tell_limits, tr(lang, "한도가 얼마 안 남으면", "When a limit is nearly used up"), tr(lang, "80%와 95%를 썼을 때, 그리고 다시 풀렸을 때", "At 80% and 95%, and when you can go on"));
                 for (id, title, value) in [
                     ("sound_turn", tr(lang, "내 차례 소리", "Sound for my turn"), &mut s.sound_turn),
                     ("sound_done", tr(lang, "완료 소리", "Sound for done"), &mut s.sound_done),
