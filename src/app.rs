@@ -33,6 +33,7 @@ pub enum Tab {
 pub struct WorkerCfg {
     pub show_resting: bool,
     pub watch_codex: bool,
+    pub watch_wsl: bool,
     pub claude_limits: bool,
     pub answer_here: bool,
     pub ko: bool,
@@ -65,6 +66,8 @@ pub struct DeckApp {
     pub news: News,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
+    /// There is a Linux in this Windows.
+    pub has_wsl: bool,
     /// Whether Claude Code's status line passes on the limits, and what went wrong with the last change.
     pub linked: bool,
     pub link_error: Option<String>,
@@ -144,6 +147,7 @@ impl DeckApp {
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
+            watch_wsl: settings.watch_wsl,
             claude_limits: settings.claude_limits,
             answer_here: settings.answer_here,
             ko: settings.language == Lang::Ko,
@@ -179,6 +183,7 @@ impl DeckApp {
             room: None,
             news: News::default(),
             openers: services::openers(),
+            has_wsl: !crate::wsl::distros().is_empty(),
             linked: false,
             link_error: None,
             next_link_check: 0.0,
@@ -225,6 +230,7 @@ impl DeckApp {
         let mut c = self.cfg.lock().unwrap();
         c.show_resting = self.settings.show_resting;
         c.watch_codex = self.settings.watch_codex;
+        c.watch_wsl = self.settings.watch_wsl;
         c.claude_limits = self.settings.claude_limits;
         c.answer_here = self.settings.answer_here;
         c.ko = self.settings.language == Lang::Ko;
@@ -557,7 +563,7 @@ fn spawn_monitor(
         loop {
             let c = *cfg.lock().unwrap();
             // Only new lines are read, so looking every two seconds costs little.
-            let mut snap = mon.scan(c.show_resting, c.watch_codex, c.ko);
+            let mut snap = mon.scan(c.show_resting, c.watch_codex, c.watch_wsl, c.ko);
             if !c.claude_limits {
                 snap.claude_limits = None;
             }

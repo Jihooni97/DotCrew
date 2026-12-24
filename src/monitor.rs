@@ -8,6 +8,7 @@ use crate::limits::Limits;
 use crate::services::CLAUDE_APP;
 use crate::transcript::{day, title_text, Ball, Counted, Tally, Transcript, PULSE_STEPS};
 use crate::turn::{self, Now, Run, Status};
+use crate::wsl;
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -133,7 +134,7 @@ struct Processes {
 impl Processes {
     /// The process of a session. Two in the same folder can only be told apart if Claude Code says so.
     fn pid(&self, agent: Agent, folder: &str, id: &str, home: &Path) -> Option<u32> {
-        let all = self.pids.get(&(agent, folder_key(folder)))?;
+        let all = self.pids.get(&(agent, folder_key("", folder)))?;
         let named = |pid: &&u32| {
             let text = std::fs::read_to_string(home.join(format!(".claude/sessions/{pid}.json"))).ok()?;
             let v: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -149,8 +150,22 @@ impl Processes {
         if let [pid] = all[..] { Some(pid) } else { None }
     }
 
-    fn run(&self, agent: Agent, folder: &str, asked_at: DateTime<Utc>) -> Run {
-        let key = (agent, folder_key(folder));
+    /// Those inside of a Linux. They have no number that means something out here.
+    fn add_linux(&mut self, distro: &str, all: &[wsl::Process]) {
+        let asks_login = |p: &wsl::Process| p.args.iter().any(|a| a == "auth" || a == "login");
+        let agents: HashMap<u32, (Agent, String)> =
+            all.iter().filter(|p| !asks_login(p)).filter_map(|p| Some((p.pid, (p.agent()?, folder_key(distro, &p.folder))))).collect();
+        for p in all {
+            match (agents.get(&p.pid), agents.get(&p.parent)) {
+                (Some(key), above) if above != Some(key) => *self.count.entry(key.clone()).or_default() += 1,
+                (None, Some(key)) => self.children.entry(key.clone()).or_default().push(p.started),
+                _ => {}
+            }
+        }
+    }
+
+    fn run(&self, agent: Agent, distro: &str, folder: &str, asked_at: DateTime<Utc>) -> Run {
+        let key = (agent, folder_key(distro, folder));
         if !self.count.contains_key(&key) {
             return Run::Unknown;
         }
@@ -163,7 +178,10 @@ impl Processes {
 
 /// One spelling for a folder. Windows does not care about capitals and has two kinds of slashes, and the
 /// folder of a process ends with one.
-fn folder_key(folder: &str) -> String {
+fn folder_key(distro: &str, folder: &str) -> String {
+    if !distro.is_empty() {
+        return format!("{distro}:{folder}");
+    }
     if cfg!(windows) { folder.replace('/', "\\").trim_end_matches('\\').to_lowercase() } else { folder.into() }
 }
 
@@ -187,7 +205,7 @@ pub fn is_agent(pid: u32) -> bool {
     sys.process(pid).and_then(agent_of).is_some()
 }
 
-fn named_agent(names: &[String]) -> Option<Agent> {
+pub fn named_agent(names: &[String]) -> Option<Agent> {
     let named = |wanted: &str, script: &str| {
         names.iter().any(|n| {
             let last = last_part(n);
@@ -248,6 +266,8 @@ enum Place {
 struct Found {
     agent: Agent,
     place: Place,
+    /// The Linux in Windows that it is in, or empty.
+    distro: String,
     path: PathBuf,
     at: SystemTime,
 }
@@ -317,6 +337,12 @@ pub struct Monitor {
     counted: Counted,
     sys: sysinfo::System,
     hosts: HashMap<u32, Option<Host>>,
+    linux: wsl::Watch,
+    /// The transcripts in a Linux as they were read last, and the titles of Codex there.
+    linux_read: HashMap<PathBuf, wsl::File>,
+    linux_titles: HashMap<String, CodexTitles>,
+    /// The switches of the last scan.
+    watched: (bool, bool),
 }
 
 impl Monitor {
@@ -328,6 +354,10 @@ impl Monitor {
             counted: Counted::default(),
             sys: sysinfo::System::new(),
             hosts: HashMap::new(),
+            linux: wsl::Watch::default(),
+            linux_read: HashMap::new(),
+            linux_titles: HashMap::new(),
+            watched: (false, false),
         }
     }
 
@@ -344,7 +374,7 @@ impl Monitor {
             // Our own question about the login is no session.
             let asks_login = p.cmd().iter().any(|a| a == "auth" || a == "login");
             if let (Some(folder), false) = (p.cwd(), asks_login) {
-                agents.insert(*pid, (agent, folder_key(&folder.to_string_lossy())));
+                agents.insert(*pid, (agent, folder_key("", &folder.to_string_lossy())));
             }
         }
         for (pid, key) in &agents {
@@ -367,11 +397,33 @@ impl Monitor {
         found
     }
 
-    pub fn scan(&mut self, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
-        self.scan_in(&dirs::home_dir().unwrap_or_default(), show_resting, watch_codex, ko)
+    pub fn scan(&mut self, show_resting: bool, watch_codex: bool, watch_wsl: bool, ko: bool) -> Snapshot {
+        let linux = self.linux.known(watch_wsl);
+        if self.watched != (watch_codex, watch_wsl) {
+            // What was left out has to be counted anew.
+            self.watched = (watch_codex, watch_wsl);
+            self.files.clear();
+            self.linux_read.clear();
+            self.counted = Counted::default();
+        }
+        self.scan_in(&dirs::home_dir().unwrap_or_default(), &linux, show_resting, watch_codex, ko)
     }
 
-    fn scan_in(&mut self, home: &Path, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
+    /// Reads a transcript in a Linux only if it has just told of something new in it.
+    fn read_linux(&mut self, f: &Found, known: &wsl::Known) {
+        let Some(file) = known.look.files.iter().find(|x| x.path == f.path) else { return };
+        if !known.awake || self.linux_read.get(&f.path) == Some(file) {
+            return;
+        }
+        self.linux_read.insert(f.path.clone(), file.clone());
+        self.files.entry(f.path.clone()).or_default().catch_up(&f.path, f.agent == Agent::Codex, &mut self.counted);
+        if f.agent == Agent::Codex {
+            let list = wsl::path_in(&f.distro, &format!("{}/.codex/session_index.jsonl", known.look.home));
+            self.linux_titles.entry(f.distro.clone()).or_default().refresh(Path::new(&list));
+        }
+    }
+
+    fn scan_in(&mut self, home: &Path, linux: &HashMap<String, wsl::Known>, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
         let since = SystemTime::now() - Duration::from_secs(DAYS as u64 * 86400);
         const XCODE: &str = "Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/projects";
         let mut places = vec![
@@ -386,22 +438,39 @@ impl Monitor {
         for (agent, place, dir) in places {
             let mut files = Vec::new();
             transcripts(&dir, since, &mut files);
-            found.extend(files.into_iter().map(|(path, at)| Found { agent, place, path, at }));
+            found.extend(files.into_iter().map(|(path, at)| Found { agent, place, distro: String::new(), path, at }));
+        }
+        for (distro, known) in linux {
+            for file in &known.look.files {
+                let agent = if file.path.components().any(|c| c.as_os_str() == ".codex") { Agent::Codex } else { Agent::Claude };
+                if let Some(at) = file.at.filter(|at| *at >= since && (agent == Agent::Claude || watch_codex)) {
+                    found.push(Found { agent, place: Place::Usual, distro: distro.clone(), path: file.path.clone(), at });
+                }
+            }
         }
         // Oldest first: a copy must not take the tokens of the session it was copied from.
         found.sort_by_key(|f| f.at);
         for f in &found {
+            if let Some(known) = linux.get(&f.distro) {
+                self.files.entry(f.path.clone()).or_default();
+                self.read_linux(f, known);
+                continue;
+            }
             self.files.entry(f.path.clone()).or_default().catch_up(&f.path, f.agent == Agent::Codex, &mut self.counted);
         }
         let there: HashSet<&PathBuf> = found.iter().map(|f| &f.path).collect();
         self.files.retain(|path, _| there.contains(path));
+        self.linux_read.retain(|path, _| there.contains(path));
 
         if watch_codex {
             self.codex_titles.refresh(&home.join(".codex/session_index.jsonl"));
         }
 
         // Newest first: of the sessions in one folder, as many are open as agents run there.
-        let processes = self.processes();
+        let mut processes = self.processes();
+        for (distro, known) in linux.iter().filter(|(_, k)| k.awake) {
+            processes.add_linux(distro, &known.look.processes);
+        }
         let mut left = processes.count.clone();
         let mut sessions = Vec::new();
         let mut helpers: HashMap<String, Vec<Session>> = HashMap::new();
@@ -412,18 +481,18 @@ impl Monitor {
                 helpers_spent.entry((f.agent, boss)).or_default().add(&t.total());
             }
         }
-        for Found { agent, place, path, at: modified } in found.iter().rev() {
+        for Found { agent, place, distro, path, at: modified } in found.iter().rev() {
             let t = &self.files[path];
             let boss = boss_of(path, t);
             let helper = t.is_helper || boss.is_some();
             // The process stays in the folder it was started in, whatever folder the agent works in.
-            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, folder_key(f))).is_some_and(|n| *n > 0));
+            let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().find(|f| left.get(&(*agent, folder_key(distro, f))).is_some_and(|n| *n > 0));
             let open = home_folder.is_some();
             if let (Some(folder), false) = (home_folder, helper) {
-                *left.get_mut(&(*agent, folder_key(folder))).unwrap() -= 1;
+                *left.get_mut(&(*agent, folder_key(distro, folder))).unwrap() -= 1;
             }
             let run = match (home_folder, t.calls.first()) {
-                (Some(folder), Some(call)) => processes.run(*agent, folder, call.at),
+                (Some(folder), Some(call)) => processes.run(*agent, distro, folder, call.at),
                 _ => Run::Unknown,
             };
             let quiet = quiet_for(*modified);
@@ -433,19 +502,29 @@ impl Monitor {
                 continue;
             }
             let title = match (agent, place) {
+                (Agent::Codex, _) if !distro.is_empty() => self.linux_titles.get(distro).map(|t| t.of(path)).unwrap_or_default(),
                 (Agent::Codex, _) => self.codex_titles.of(path),
                 (_, Place::Cowork) => Some(self.cowork_titles.of(path)).filter(|t| !t.is_empty()).unwrap_or_else(|| t.title.clone()),
                 _ => t.title.clone(),
             };
-            let pid = home_folder.filter(|_| status.needs_you()).and_then(|f| processes.pid(*agent, f, &id_of(*agent, path), home));
+            let pid = home_folder.filter(|_| status.needs_you() && distro.is_empty()).and_then(|f| processes.pid(*agent, f, &id_of(*agent, path), home));
             let helpers_spent = helpers_spent.get(&(*agent, id_of(*agent, path))).filter(|_| !helper).copied().unwrap_or_default();
             let mut spent = t.total();
             spent.add(&helpers_spent);
+            let mut origin = origin(*agent, &t.started_from, *place, ko);
+            if !distro.is_empty() {
+                origin = format!("{origin} · {distro}");
+            }
+            let project_path = match place {
+                Place::Cowork => CLAUDE_APP.into(),
+                _ if !distro.is_empty() && !t.project_folder.is_empty() => wsl::path_in(distro, &t.project_folder),
+                _ => t.project_folder.clone(),
+            };
             let session = Session {
                 key: path.to_string_lossy().into(),
                 agent: *agent,
-                origin: origin(*agent, &t.started_from, *place, ko),
-                project_path: if *place == Place::Cowork { CLAUDE_APP.into() } else { t.project_folder.clone() },
+                origin,
+                project_path,
                 project_name: project_name(*place, t),
                 title,
                 open,
@@ -690,17 +769,17 @@ mod tests {
     #[test]
     fn a_command_has_run_if_the_agent_started_something_since() {
         let at = |s: i64| DateTime::from_timestamp(s, 0).unwrap();
-        let key = |f: &str| (Agent::Claude, folder_key(f));
+        let key = |f: &str| (Agent::Claude, folder_key("", f));
         let p = Processes {
             count: HashMap::from([(key("/a"), 1), (key("/b"), 1)]),
             pids: HashMap::new(),
             children: HashMap::from([(key("/a"), vec![100, 200])]),
         };
-        assert_eq!(p.run(Agent::Claude, "/a", at(202)), Run::Started);
-        assert_eq!(p.run(Agent::Claude, "/a", at(204)), Run::NotStarted);
-        assert_eq!(p.run(Agent::Claude, "/b", at(1)), Run::NotStarted);
-        assert_eq!(p.run(Agent::Codex, "/a", at(1)), Run::Unknown);
-        assert_eq!(p.run(Agent::Claude, "/c", at(1)), Run::Unknown);
+        assert_eq!(p.run(Agent::Claude, "", "/a", at(202)), Run::Started);
+        assert_eq!(p.run(Agent::Claude, "", "/a", at(204)), Run::NotStarted);
+        assert_eq!(p.run(Agent::Claude, "", "/b", at(1)), Run::NotStarted);
+        assert_eq!(p.run(Agent::Codex, "", "/a", at(1)), Run::Unknown);
+        assert_eq!(p.run(Agent::Claude, "", "/c", at(1)), Run::Unknown);
     }
 
     #[test]
@@ -710,7 +789,7 @@ mod tests {
         for (pid, id) in [(11, "one"), (12, "two"), (21, "other")] {
             std::fs::write(home.join(format!(".claude/sessions/{pid}.json")), format!("{{\"sessionId\":\"{id}\"}}")).unwrap();
         }
-        let key = |agent, f: &str| (agent, folder_key(f));
+        let key = |agent, f: &str| (agent, folder_key("", f));
         let pids = [(key(Agent::Claude, "/a"), vec![11, 12]), (key(Agent::Claude, "/b"), vec![21]), (key(Agent::Claude, "/c"), vec![31]), (key(Agent::Codex, "/a"), vec![41, 42])];
         let p = Processes { pids: HashMap::from(pids), ..Default::default() };
         let of = |agent, folder: &str, id: &str| p.pid(agent, folder, id, &home);
@@ -736,7 +815,7 @@ mod tests {
             assert_eq!(of(&["node.exe", "node", &format!(r"{npm}@anthropic-ai\claude-code\cli.js")]), Some(Agent::Claude));
             assert_eq!(of(&["node.exe", "node", &format!(r"{npm}@openai\codex\bin\codex.js")]), Some(Agent::Codex));
             assert_eq!(of(&["node.exe", "node", r"C:\work\claude\server.js"]), None);
-            assert_eq!(folder_key(r"C:\Users\Me\App\"), folder_key("c:/users/me/app"));
+            assert_eq!(folder_key("", r"C:\Users\Me\App\"), folder_key("", "c:/users/me/app"));
         }
     }
 
@@ -767,7 +846,7 @@ mod tests {
         std::fs::write(project.join("two.jsonl"), answer("b", "/u/App")).unwrap();
         std::fs::write(project.join("one/subagents/agent-1.jsonl"), answer("c", "/u/App")).unwrap();
         std::fs::write(below.join("agent-2.jsonl"), answer("d", "/u/App")).unwrap();
-        let snap = Monitor::new().scan_in(&home, true, true, true);
+        let snap = Monitor::new().scan_in(&home, &HashMap::new(), true, true, true);
         std::fs::remove_dir_all(&home).unwrap();
         let of = |name: &str| snap.sessions.iter().find(|s| s.key.ends_with(name)).map(|s| (s.spent.tokens(), s.helpers_spent.tokens()));
         assert_eq!((of("one.jsonl"), of("two.jsonl"), snap.sessions.len()), (Some((3000, 2000)), Some((1000, 0)), 2));
@@ -775,10 +854,36 @@ mod tests {
     }
 
     #[test]
+    fn a_linux_in_windows_has_sessions_too() {
+        let home = std::env::temp_dir().join(format!("dotcrew-linux-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("one.jsonl");
+        let look = |text: &str, awake: bool| {
+            std::fs::write(&path, text).unwrap();
+            let file = wsl::File { path: path.clone(), at: Some(SystemTime::now()), size: text.len() as u64 };
+            let claude = wsl::Process { pid: 7, parent: 1, name: "claude".into(), folder: "/home/me/App".into(), ..Default::default() };
+            let look = wsl::Look { home: "/home/me".into(), files: vec![file], processes: vec![claude] };
+            HashMap::from([("Ubuntu".to_string(), wsl::Known { look, awake })])
+        };
+        let mut mon = Monitor::new();
+        let one = answer("a", "/home/me/App");
+        let snap = mon.scan_in(&home, &look(&one, true), true, true, true);
+        let [s] = &snap.sessions[..] else { panic!("{:?}", snap.sessions) };
+        assert_eq!((s.origin.as_str(), s.project_name.as_str(), s.open, s.pid), ("Claude Code · Ubuntu", "App", true, None));
+        assert_eq!(s.project_path, r"\\wsl.localhost\Ubuntu\home\me\App");
+        // It sleeps: nothing in it is opened, but what it has used still counts.
+        let snap = mon.scan_in(&home, &look(&(one.clone() + &answer("b", "/home/me/App")), false), true, true, true);
+        assert_eq!((snap.stats.week().tokens(), snap.sessions[0].open), (1000, false));
+        let snap = mon.scan_in(&home, &look(&(one + &answer("b", "/home/me/App")), true), true, true, true);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(snap.stats.week().tokens(), 2000);
+    }
+
+    #[test]
     fn cowork_tasks_are_sessions() {
         let (home, short, _) = cowork::tests::sample_home("scan");
         std::fs::write(&short, answer("a", "/sessions/kind-old-fox")).unwrap();
-        let snap = Monitor::new().scan_in(&home, true, true, true);
+        let snap = Monitor::new().scan_in(&home, &HashMap::new(), true, true, true);
         std::fs::remove_dir_all(&home).unwrap();
         let [s] = &snap.sessions[..] else { panic!("{:?}", snap.sessions) };
         assert_eq!((s.project_name.as_str(), s.title.as_str(), s.origin.as_str()), ("Cowork", "짧은 이름", "Claude 앱"));

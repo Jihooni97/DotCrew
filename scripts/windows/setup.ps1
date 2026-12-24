@@ -85,11 +85,14 @@ Until 'an update that does not start stops' { (Get-Content -Raw "$work/run-crash
 Until 'and the installed version is back' { (Test-Path "$home1\DotCrew.exe") -and (Is "$home1\DotCrew.exe") -eq $own -and (Shown) -eq $own -and (Window $home1) }
 
 # 4
+Start-Process "$home1\DotCrew.exe" -ArgumentList '--connect-asks' -Wait
+if ((Get-Content -Raw $claude) -notmatch 'PermissionRequest') { throw 'the permission questions are not connected' }
 Start-Process "$home1\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$work\gone.log`""
 Until 'removing it ends it' { -not (Get-Process DotCrew -ErrorAction SilentlyContinue) }
 Until 'its folder, the start menu and the list of apps are clean' { -not (Test-Path $home1) -and -not (Test-Path $link) -and -not (Test-Path $listed) }
 Until 'it no longer starts at login' { -not (AtLogin) }
 Until 'Windows forgets its name' { -not (Test-Path 'HKCU:\Software\Classes\AppUserModelId\Jihooni97.DotCrew') }
 Until 'the status line of Claude Code is as before' { $c = Get-Content -Raw $claude | ConvertFrom-Json; $c.statusLine.command -eq 'echo mine' -and $c.model -eq 'opus' }
+Until 'and it keeps its permission questions' { (Get-Content -Raw $claude) -notmatch 'PermissionRequest|DotCrew' }
 Until 'the settings are still there' { Test-Path "$data\settings.json" }
 Remove-Item -Recurse -Force $data, $claude

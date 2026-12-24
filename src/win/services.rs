@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -65,6 +65,29 @@ pub fn write_registry(key: &str, name: &str, text: &str) {
     };
     if let Err(e) = done.ok() {
         eprintln!("registry: {e}");
+    }
+}
+
+/// The names of the keys below one of HKEY_CURRENT_USER.
+pub fn keys_below(key: &str) -> Vec<String> {
+    let mut open = HKEY::default();
+    // SAFETY: the key is closed below, and Windows does not write more letters than `size`.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(key), None, KEY_READ, &mut open).is_err() {
+            return vec![];
+        }
+        let mut out = vec![];
+        loop {
+            let mut name = [0u16; 256];
+            let mut size = name.len() as u32;
+            let done = RegEnumKeyExW(open, out.len() as u32, Some(PWSTR(name.as_mut_ptr())), &mut size, None, None, None, None);
+            if done.is_err() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&name[..size as usize]));
+        }
+        let _ = RegCloseKey(open);
+        out
     }
 }
 
@@ -172,7 +195,13 @@ pub fn open_project(path: &str, opener: &str) {
         None => (explorer, program(explorer).unwrap_or_else(|| "explorer.exe".into())),
     };
     let mut start = Command::new(app);
-    if id == "windows.terminal" {
+    let linux = crate::wsl::place_of(path);
+    if let (Some((distro, inside)), "com.microsoft.VSCode" | "com.todesktop.230313mzl4w4u92") = (&linux, id) {
+        // The editor then runs inside of the Linux too.
+        start.arg("--folder-uri").arg(format!("vscode-remote://wsl+{}{}", for_address(distro), for_address(inside)));
+    } else if let (Some((distro, inside)), "windows.terminal") = (&linux, id) {
+        start.args(["wsl.exe", "-d", distro, "--cd"]).arg(inside.replace(';', "\\;"));
+    } else if id == "windows.terminal" {
         // It starts the next command at a semicolon.
         start.arg("-d").arg(path.replace(';', "\\;"));
     } else {
@@ -182,6 +211,11 @@ pub fn open_project(path: &str, opener: &str) {
     if let Err(e) = start.spawn() {
         eprintln!("could not open the project: {e}");
     }
+}
+
+/// Everything but letters, digits and a few signs written as "%20".
+fn for_address(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// Show a file in Explorer.
@@ -208,6 +242,11 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_in_linux_has_an_address() {
+        assert_eq!(for_address("/home/me/my 앱"), "/home/me/my%20%EC%95%B1");
+    }
+
+    #[test]
     fn every_sound_is_a_wave_file() {
         for (name, _, _) in crate::settings::SOUNDS.iter().filter(|s| !["none", "default"].contains(&s.0)) {
             assert!(sound(name).is_some_and(|s| s.starts_with(b"RIFF")), "{name}");
@@ -220,7 +259,9 @@ mod tests {
         write_registry(&key, "Name", "한글 text");
         let read = read_text(&key, "Name");
         assert_eq!((read.as_deref(), read_number(&key, "Name")), (Some("한글 text"), None));
+        write_registry(&format!(r"{key}\one"), "Name", "x");
+        assert_eq!(keys_below(&key), ["one"]);
         remove_registry(&key);
-        assert_eq!(read_text(&key, "Name"), None);
+        assert_eq!((read_text(&key, "Name"), keys_below(&key)), (None, vec![]));
     }
 }

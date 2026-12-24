@@ -676,6 +676,9 @@ impl DeckApp {
                 changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
+                if self.has_wsl {
+                    changed |= switch(ui, &mut s.watch_wsl, tr(lang, "WSL 안의 세션도 보기", "Watch sessions in WSL too"), tr(lang, "잠든 Linux는 깨우지 않아요", "A Linux that sleeps is not woken up"));
+                }
                 changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
                 if let Some(e) = &trouble {
                     ui.label(RichText::new(e).size(11.0).color(ERR));

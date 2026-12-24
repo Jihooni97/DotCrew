@@ -131,16 +131,25 @@ pub fn run(path: &Path, args: &[&str], env: &[(&str, &str)], patience: Duration)
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command
-        .args(args)
-        .envs(env.iter().copied())
-        .env("PATH", std::env::join_paths(search).ok()?)
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+    command.envs(env.iter().copied()).env("PATH", std::env::join_paths(search).ok()?).current_dir("/");
+    let (out, err) = finish(command.args(args), None, patience)?;
+    // Codex answers on the error channel.
+    Some(String::from_utf8_lossy(if out.is_empty() { &err } else { &out }).into())
+}
+
+/// The answer of a program that needs nothing special.
+pub fn ask_program(program: &Path, args: &[&str], input: Option<&str>, patience: Duration) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    Some(finish(crate::os::install::quietly(&mut command).args(args), input, patience)?.0)
+}
+
+fn finish(command: &mut Command, input: Option<&str>, patience: Duration) -> Option<(Vec<u8>, Vec<u8>)> {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    if let (Some(mut to), Some(text)) = (child.stdin.take(), input) {
+        // Short enough for the pipe, and closed right after.
+        let _ = std::io::Write::write_all(&mut to, text.as_bytes());
+    }
     // Read while it runs: a long answer would not fit into the pipe, and the command would wait forever.
     fn all(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
@@ -159,9 +168,7 @@ pub fn run(path: &Path, args: &[&str], env: &[(&str, &str)], patience: Duration)
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let (out, err) = (out.join().ok()?, err.join().ok()?);
-    // Codex answers on the error channel.
-    Some(String::from_utf8_lossy(if out.is_empty() { &err } else { &out }).into())
+    Some((out.join().ok()?, err.join().ok()?))
 }
 
 #[cfg(test)]

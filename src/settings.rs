@@ -47,6 +47,8 @@ pub struct Settings {
     pub language: Lang,
     pub show_resting: bool,
     pub watch_codex: bool,
+    /// Agents inside of WSL. Only shown where it is there.
+    pub watch_wsl: bool,
     /// Ask Claude Code now and then how much of its limits is used.
     pub claude_limits: bool,
     pub list_style: ListStyle,
@@ -96,6 +98,7 @@ impl Default for Settings {
             language: Lang::En,
             show_resting: true,
             watch_codex: true,
+            watch_wsl: true,
             claude_limits: true,
             list_style: ListStyle::Grouped,
             show_room: true,

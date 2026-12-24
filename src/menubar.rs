@@ -171,7 +171,7 @@ pub fn current() -> Model {
     let settings = Settings::load();
     let ko = settings.language == Lang::Ko;
     #[allow(unused_mut)]
-    let mut snap = crate::monitor::Monitor::new().scan(settings.show_resting, settings.watch_codex, ko);
+    let mut snap = crate::monitor::Monitor::new().scan(settings.show_resting, settings.watch_codex, false, ko);
     #[allow(unused_mut)]
     let mut update: Option<Update> = None;
     #[cfg(debug_assertions)]

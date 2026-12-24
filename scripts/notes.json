@@ -1,7 +1,33 @@
 {
-  "version": "0.1.4",
+  "version": "0.1.5",
+  "mac": {
+    "ko": [
+      "한도를 80%, 95% 썼을 때와 다시 풀렸을 때 알려 줘요",
+      "나를 기다리는 세션을 누르면 바로 그 터미널이나 앱이 앞으로 와요",
+      "설정에서 \"여기서 허락, 거절하기\"를 켜면 카드에서 허락하거나 거절할 수 있어요. 명령은 전부 그대로 보여 줘요",
+      "통계 화면에서 오늘 하루를 난롯가 그림으로 돌아보고 저장할 수 있어요. 저녁에 한 번 알려 줘요"
+    ],
+    "en": [
+      "You hear when 80% and 95% of a limit are used, and when it is free again",
+      "A click on a session that waits brings its terminal or app to the front",
+      "Turn on \"Allow and deny here\" in the settings to allow or deny from the card. You see the whole command",
+      "The statistics show your day by the fire, as a picture you can save. One notice in the evening tells about it"
+    ]
+  },
   "windows": {
-    "ko": ["이제 설치 파일로도 받을 수 있어요. 시작 메뉴에서 열고, Windows 설정에서 지울 수 있어요", "설치 파일로 바꿔도 지금 설정은 그대로 이어져요"],
-    "en": ["There is a setup program now: open DotCrew from the start menu, and remove it in the Windows settings", "If you change to it, your settings stay"]
+    "ko": [
+      "한도를 80%, 95% 썼을 때와 다시 풀렸을 때 알려 줘요",
+      "나를 기다리는 세션을 누르면 바로 그 터미널이나 앱이 앞으로 와요",
+      "설정에서 \"여기서 허락, 거절하기\"를 켜면 카드에서 허락하거나 거절할 수 있어요. 명령은 전부 그대로 보여 줘요",
+      "통계 화면에서 오늘 하루를 난롯가 그림으로 돌아보고 저장할 수 있어요. 저녁에 한 번 알려 줘요",
+      "WSL 안에서 돌아가는 세션도 보여요"
+    ],
+    "en": [
+      "You hear when 80% and 95% of a limit are used, and when it is free again",
+      "A click on a session that waits brings its terminal or app to the front",
+      "Turn on \"Allow and deny here\" in the settings to allow or deny from the card. You see the whole command",
+      "The statistics show your day by the fire, as a picture you can save. One notice in the evening tells about it",
+      "Sessions inside of WSL show up too"
+    ]
   }
 }

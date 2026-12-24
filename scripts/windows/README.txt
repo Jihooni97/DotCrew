@@ -14,10 +14,16 @@ Max. If the limits are missing, the usage page says why. The settings can turn t
 Once a day DotCrew asks GitHub whether there is a new version, and tells you. It sends nothing about
 your work. The settings can turn this off.
 
-It sees Claude Code and Codex that run on Windows itself, not inside of WSL.
+It sees Claude Code and Codex on Windows itself and inside of WSL. A Linux that sleeps is not woken up, so it
+can take up to 40 seconds until the first session in it shows up. Claude's limits, answering permission
+questions and going to the terminal only work for sessions on Windows itself.
+
+"Allow and deny here" in the settings is off at first. If you turn it on, Claude Code asks
+DotCrew as well when it needs a permission, and "Allow" or "Deny" counts like an answer in the terminal.
+For this a hook goes into .claude\settings.json. Turning it off or uninstalling takes it out again.
+
 To remove it after using the setup program: Windows settings, Apps, Installed apps, DotCrew, Uninstall.
-If you unpacked the zip: turn off "Start at login" and "Show Claude's limits" in the settings, quit, and delete
-DotCrew.exe and the folder %APPDATA%\DotCrew.
+If you unpacked the zip: turn off "Start at login", "Show Claude's limits" and "Allow and deny here" in the settings, quit, and delete DotCrew.exe and the folder %APPDATA%\DotCrew.
 
 ------------------------------------------------------------------------------------------
 
@@ -37,7 +43,14 @@ Claude의 5시간, 주간 한도는 저절로 나와요. DotCrew가 5~30분마�
 하루에 한 번 GitHub에 새 버전이 있는지 물어보고 알려 줘요. 기록이나 사용량은 보내지 않아요.
 설정에서 끌 수 있어요.
 
-Windows에서 직접 실행한 Claude Code와 Codex만 보여요. WSL 안에서 실행한 것은 보이지 않아요.
+Windows에서 직접 실행한 Claude Code와 Codex, WSL 안에서 실행한 것 모두 보여요. 잠든 Linux는 깨우지 않아서
+WSL의 첫 세션은 나타나기까지 40초쯤 걸릴 수 있어요. Claude 한도, 여기서 허락하는 기능, 터미널로 가기는 Windows에서
+직접 실행한 세션에서만 돼요.
+
+설정의 "여기서 허락, 거절하기"는 처음에 꺼져 있어요. 켜면 Claude Code가 허락을 물을 때 DotCrew에도 물어보고,
+"허락"이나 "거절"을 누르면 터미널에서 답한 것과 같아요. 이를 위해 .claude\settings.json에 훅을 하나 넣어요.
+끄거나 제거하면 다시 빼요.
+
 설치 파일로 설치한 것을 지우려면: Windows 설정, 앱, 설치된 앱, DotCrew, 제거.
-zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작"과 "Claude 한도 보기"를 끄고, 종료한 뒤, DotCrew.exe와
-%APPDATA%\DotCrew 폴더를 지우세요.
+zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작", "Claude 한도 보기", "여기서 허락, 거절하기"를 끄고, 종료한 뒤,
+DotCrew.exe와 %APPDATA%\DotCrew 폴더를 지우세요.

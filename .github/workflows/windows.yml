@@ -43,6 +43,10 @@ jobs:
       - name: Setup installs, updates and removes the app
         shell: pwsh
         run: scripts/windows/setup.ps1
+      - name: Sessions in a Linux are seen, and it may still sleep
+        if: always()
+        shell: pwsh
+        run: scripts/windows/wsl.ps1
       - name: Use the app like a person
         if: always()
         shell: pwsh
@@ -79,6 +83,11 @@ jobs:
         run: node scripts/windows/statusline.js trial/DotCrew.exe
       - name: Claude Code is asked for its limits
         run: node scripts/windows/ask.js trial/DotCrew.exe
+      - name: A click answers the real Claude Code
+        run: node scripts/windows/permission.js trial/DotCrew.exe
+      - name: A click brings the waiting terminal to the front
+        shell: pwsh
+        run: scripts/windows/terminal.ps1 trial/DotCrew.exe
       - name: The finished program starts, hides and comes back
         shell: pwsh
         run: scripts/windows/try.ps1 trial/DotCrew.exe

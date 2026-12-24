@@ -33,6 +33,7 @@ mod theme;
 mod transcript;
 mod turn;
 mod updates;
+mod wsl;
 
 #[cfg(target_os = "macos")]
 #[path = "mac/mod.rs"]
@@ -125,6 +126,17 @@ fn main() -> eframe::Result {
                 Err(e) => eprintln!("nothing was changed: {e}"),
             }
             return Ok(());
+        } else if args[i] == "--connect-asks" || args[i] == "--disconnect-asks" {
+            // The switch in the settings does the same: Claude Code hands over its permission questions.
+            match claude_link::set_asking(args[i] == "--connect-asks") {
+                Ok(()) => println!("done"),
+                Err(e) => eprintln!("nothing was changed: {e}"),
+            }
+            return Ok(());
+        } else if args[i] == "--go-to" && i + 1 < args.len() {
+            // What a click on a waiting session does, for the process of an agent.
+            let there = args[i + 1].parse().is_ok_and(|pid| os::jump::go(pid, ""));
+            std::process::exit(if there { 0 } else { 1 });
         } else if args[i] == "--test-notification" {
             // Looks like a finished session. Run the binary inside the installed app, or it cannot
             // send under its own name. A folder after it is what a click opens.
