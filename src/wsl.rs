@@ -75,6 +75,7 @@ pub fn path_in(distro: &str, path: &str) -> String {
 const ROOT: &str = r"\\wsl.localhost\";
 
 /// The Linux and the path in it that "\\wsl.localhost\…" stands for.
+#[cfg(any(windows, test))]
 pub fn place_of(path: &str) -> Option<(String, String)> {
     let (distro, rest) = path.strip_prefix(ROOT)?.split_once('\\')?;
     Some((distro.into(), format!("/{}", rest.replace('\\', "/"))))
@@ -129,6 +130,7 @@ fn read(distro: &str, answer: &str) -> Option<Look> {
 }
 
 /// Those of other programs have nobody working in them.
+#[cfg(any(windows, test))]
 fn is_for_people(distro: &str) -> bool {
     !["docker-desktop", "rancher-desktop", "podman-"].iter().any(|p| distro.starts_with(p))
 }

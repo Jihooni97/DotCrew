@@ -87,6 +87,17 @@ fn main() -> eframe::Result {
                 std::fs::write(&args[i + 1], board::png(&menubar::current().entries, scale).expect("a picture")).expect("write the picture");
             }
             return Ok(());
+        } else if cfg!(debug_assertions) && args[i] == "--screenshot-day" && i + 1 < args.len() {
+            // The picture of a made-up day, for the web page.
+            #[cfg(debug_assertions)]
+            {
+                let (projects, waited) = day::demo();
+                let day = day::Day { date: chrono::Local::now().date_naive(), projects, waited: waited.secs, asked: waited.asked };
+                let lang = if std::env::var_os("DOTCREW_LANG").is_some_and(|l| l == "en") { settings::Lang::En } else { settings::Lang::Ko };
+                let img = day.picture(lang, true, crew::number);
+                std::fs::write(&args[i + 1], pixels::png(&img).expect("a picture")).expect("write the picture");
+            }
+            return Ok(());
         } else if args[i] == "--limits" {
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
             limits::take_status_line(&input, args.iter().any(|a| a == "--show"));
