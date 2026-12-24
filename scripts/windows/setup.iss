@@ -25,6 +25,7 @@ MinVersion=10.0.17763
 CloseApplications=no
 SetupMutex=Local\DotCrew-setup
 WizardStyle=modern dynamic
+WizardImageFile=..\..\assets\setup.png
 WizardSmallImageFile=..\..\docs\images\icon.png
 SetupIconFile=..\..\assets\DotCrew.ico
 Compression=lzma2
