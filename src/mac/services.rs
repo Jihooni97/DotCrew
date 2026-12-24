@@ -109,6 +109,11 @@ pub fn open_project(path: &str, opener: &str) {
     }
 }
 
+/// Show a file in the Finder.
+pub fn show_file(file: &std::path::Path) {
+    let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();
+}
+
 /// Open a web page in the browser.
 pub fn open_page(url: &str) {
     let _ = Command::new("/usr/bin/open").arg(url).spawn();

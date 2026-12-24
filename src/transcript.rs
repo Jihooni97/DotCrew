@@ -92,6 +92,16 @@ impl Counted {
     }
 }
 
+/// Between two entries of a turn. More than this was a question, or the computer slept.
+const WORK_GAP: f64 = 600.0;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Today {
+    pub day: i64,
+    pub done: u32,
+    pub secs: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {
     read_to: u64,
@@ -125,6 +135,8 @@ pub struct Transcript {
     recent: Vec<i64>,
     /// Entries per local day and hour.
     pub hours: HashMap<(i64, u32), u32>,
+    /// Turns that ended by themselves today, and the seconds of work.
+    pub today: Today,
     /// Tokens per local day and model.
     pub spent: HashMap<(i64, String), Tally>,
     /// Codex also reports how much of the limits is used.
@@ -200,8 +212,30 @@ impl Transcript {
                 _ => break,
             }
             if let Ok(v) = serde_json::from_slice(&line) {
+                let before = (self.ball, self.last_at);
                 if codex { self.codex(&v) } else { self.claude(&v, counted) }
+                self.log(before, counted);
             }
+        }
+    }
+
+    /// Counts for today what the last entry has changed. A copy of a session has the same moments.
+    fn log(&mut self, before: (Ball, Option<DateTime<Utc>>), counted: &mut Counted) {
+        let (Some(last), Some(now)) = (before.1, self.last_at) else { return };
+        let today = day(Utc::now());
+        if before.0 != Ball::Agent || day(now) != today {
+            return;
+        }
+        if self.today.day != today {
+            self.today = Today { day: today, ..Default::default() };
+        }
+        let name = |what: &str| format!("{what} {} {}", last.timestamp_millis(), now.timestamp_millis());
+        let secs = (now - last).num_milliseconds() as f64 / 1000.0;
+        if secs > 0.0 && secs <= WORK_GAP && self.turn_began != Some(now) && counted.first_time(&name("work")) {
+            self.today.secs += secs;
+        }
+        if self.ball == Ball::Person && !self.stopped && !self.failed && counted.first_time(&name("done")) {
+            self.today.done += 1;
         }
     }
 
@@ -638,5 +672,29 @@ mod tests {
         t.catch_up(&path, false, &mut counted);
         std::fs::remove_file(&path).unwrap();
         assert_eq!((t.answer.as_str(), t.total().output), ("둘째", 10));
+    }
+
+    #[test]
+    fn todays_work_is_counted_once() {
+        // Only today counts, so there has to be some of it.
+        let start = Utc::now() - chrono::Duration::seconds(900);
+        if day(start) != day(Utc::now()) {
+            return;
+        }
+        let at = |s: i64| (start + chrono::Duration::seconds(s)).to_rfc3339();
+        let person = |s: i64| format!(r#"{{"type":"user","timestamp":"{}","message":{{"content":"go"}}}}"#, at(s));
+        let agent = |s: i64, stop: &str| format!(r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"m{s}","stop_reason":"{stop}","content":[]}}}}"#, at(s));
+        let stopped = format!(r#"{{"type":"user","timestamp":"{}","message":{{"content":"[Request interrupted by user]"}}}}"#, at(640));
+        let lines = [person(0), agent(10, "tool_use"), agent(30, "end_turn"), person(300), agent(305, "end_turn"), person(600), agent(620, "tool_use"), stopped];
+        let file = std::env::temp_dir().join(format!("dotcrew-today-{}.jsonl", std::process::id()));
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        let mut counted = Counted::default();
+        let (mut t, mut copy) = (Transcript::default(), Transcript::default());
+        t.catch_up(&file, false, &mut counted);
+        copy.catch_up(&file, false, &mut counted);
+        std::fs::remove_file(&file).unwrap();
+        // The time between a result and the next request is the person's.
+        assert_eq!((t.today.done, t.today.secs.round()), (2, 75.0), "a stopped turn is work, but no result");
+        assert_eq!((copy.today.done, copy.today.secs), (0, 0.0), "a copy of the session counts nothing");
     }
 }

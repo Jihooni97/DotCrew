@@ -3,6 +3,7 @@
 use crate::accounts::Accounts;
 use crate::ask::{self, Asks};
 use crate::budget;
+use crate::day::{self, Day};
 use crate::install::{self, Step};
 use crate::limits::{self, Asked};
 use crate::menubar::{self, MenuBar};
@@ -68,6 +69,10 @@ pub struct DeckApp {
     pub linked: bool,
     pub link_error: Option<String>,
     pub next_link_check: f64,
+    pub waited_saved: Instant,
+    /// The picture of the day as it was drawn last, and what came of saving it.
+    pub day_shown: Option<((Day, Lang, bool), egui::TextureHandle)>,
+    pub day_saved: Option<Result<PathBuf, String>>,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
     pub keep_awake: KeepAwake,
@@ -121,7 +126,12 @@ impl DeckApp {
             }
             settings.show_room &= std::env::var_os("DOTCREW_NO_ROOM").is_none();
         }
-        let store = Store::load();
+        #[allow(unused_mut)]
+        let mut store = Store::load();
+        #[cfg(debug_assertions)]
+        if shot_path.is_some() && std::env::var_os("DOTCREW_DEMO").is_some() {
+            store.waited = day::demo().1;
+        }
         let offline = shot_path.is_some();
         if !offline && settings.answer_here {
             crate::claude_link::keep_asking();
@@ -172,6 +182,9 @@ impl DeckApp {
             linked: false,
             link_error: None,
             next_link_check: 0.0,
+            waited_saved: Instant::now(),
+            day_shown: None,
+            day_saved: None,
             ask_error: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
@@ -304,6 +317,27 @@ impl DeckApp {
         }
     }
 
+    pub fn day(&self, snap: &Snapshot) -> Day {
+        Day::new(snap, &self.store.waited)
+    }
+
+    /// Once in the evening. A start of the app late at night still tells about the day.
+    fn announce_day(&mut self, snap: &Snapshot) {
+        if self.store.waited.look(snap) && self.waited_saved.elapsed() > Duration::from_secs(60) {
+            self.waited_saved = Instant::now();
+            self.store.save();
+        }
+        let (hour, today) = (Local::now().hour(), crate::transcript::day(Utc::now()));
+        if !self.settings.tell_day || hour < self.settings.day_hour || self.store.day_told == today || self.settings.is_quiet(hour) {
+            return;
+        }
+        if let Some(note) = self.day(snap).note(self.settings.language) {
+            notify::send(note, "none".into());
+            self.store.day_told = today;
+            self.store.save();
+        }
+    }
+
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
         let (snap, accounts) = (self.snapshot(), self.shared.lock().unwrap().accounts);
@@ -321,6 +355,7 @@ impl DeckApp {
         self.announce_update();
         if snap.scanned_at.is_some() {
             self.announce_limits(&snap);
+            self.announce_day(&snap);
         }
         if !self.ticked {
             self.ticked = true;
@@ -330,6 +365,9 @@ impl DeckApp {
         let update = self.update();
         if budget::take_wanted() {
             self.tab = Tab::Usage;
+        }
+        if day::take_wanted() {
+            self.tab = Tab::Stats;
         }
         if updates::take_wanted() {
             self.update_open = true;
@@ -382,7 +420,7 @@ impl DeckApp {
     }
 
     fn quit(&mut self, ctx: &egui::Context) {
-        if self.note_dirty_at.take().is_some() {
+        if self.note_dirty_at.take().is_some() || self.store.waited.secs > 0.0 {
             self.store.save();
         }
         self.quitting = true;
@@ -545,6 +583,7 @@ fn spawn_monitor(
                     }
                     _ => {}
                 }
+                snap.stats.day = if demo == "empty" { vec![] } else { day::demo().0 };
                 let login = match demo.to_str() {
                     Some("missing") => Login::Missing,
                     Some("login") => Login::Out,

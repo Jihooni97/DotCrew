@@ -6,13 +6,13 @@
 mod accounts;
 mod app;
 mod ask;
-#[cfg(any(windows, debug_assertions))]
 mod board;
 mod budget;
 mod card;
 mod claude_link;
 mod cowork;
 mod crew;
+mod day;
 mod icons;
 mod install;
 mod jump;

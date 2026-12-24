@@ -4,6 +4,7 @@ use crate::app::{ArtKey, DeckApp};
 use crate::accounts::{Accounts, Login};
 use crate::claude_link;
 use crate::crew;
+use crate::day::{self, Day};
 use crate::budget;
 use crate::limits::{Asked, Limits};
 use crate::monitor::{fmt_tokens, span, Agent, Snapshot};
@@ -261,7 +262,55 @@ impl DeckApp {
         self.link_error.as_ref().map(|e| format!("{text} {e}"))
     }
 
+    /// The day as a picture, just as it is saved.
+    fn day_part(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let lang = self.settings.language;
+        let now = (self.day(snap), lang, self.settings.day_names);
+        // Whole minutes are enough: every new look at the sessions moves the seconds a little.
+        let same = |a: &Day, b: &Day| {
+            let short = |d: &Day| (d.date, d.done(), d.asked, (d.waited / 60.0) as u64, d.projects.iter().map(|p| (p.name.clone(), (p.secs / 60.0) as u64)).collect::<Vec<_>>());
+            short(a) == short(b)
+        };
+        if self.day_shown.as_ref().is_none_or(|((d, l, n), _)| !same(d, &now.0) || (*l, *n) != (now.1, now.2)) {
+            let img = now.0.picture(lang, now.2, |p| self.figure_of(p));
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
+            let tex = ui.ctx().load_texture("day", image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)));
+            self.day_shown = Some((now, tex));
+        }
+        let Some(((day, ..), tex)) = &self.day_shown else { return };
+        let day = day.clone();
+        let wide = ui.available_width().min(day::WIDE as f32);
+        let picture = egui::Image::new((tex.id(), Vec2::new(wide, wide * (day::HIGH / day::WIDE) as f32))).corner_radius(10);
+        ui.add_space(12.0);
+        ui.add(picture).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{}. {}", day.date_text(lang), day.headline(lang))));
+        ui.add_space(4.0);
+        let mut names = self.settings.day_names;
+        ui.horizontal(|ui| {
+            if ui.button(tr(lang, "그림으로 저장", "Save as a picture")).clicked() {
+                let saved = day::save(&day.picture(lang, names, |p| self.figure_of(p)), day.date);
+                if let Ok(file) = &saved {
+                    services::show_file(file);
+                }
+                self.day_saved = Some(saved);
+            }
+            ui.add_space(4.0);
+            ui.checkbox(&mut names, tr(lang, "프로젝트 이름 넣기", "With the project names"));
+            ui.add_space(4.0);
+            match &self.day_saved {
+                Some(Ok(file)) => drop(ui.label(RichText::new(file.to_string_lossy()).size(12.0).color(FAINT))),
+                Some(Err(e)) => drop(ui.label(RichText::new(format!("{} {e}", tr(lang, "저장하지 못했어요:", "Could not save it:"))).size(12.0).color(ERR))),
+                None => {}
+            }
+        });
+        if names != self.settings.day_names {
+            self.settings.day_names = names;
+            self.save_settings();
+        }
+        ui.add_space(14.0);
+    }
+
     pub fn stats_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        self.day_part(ui, snap);
         let lang = self.settings.language;
         let s = &snap.stats;
         let week = s.week();
@@ -728,6 +777,10 @@ impl DeckApp {
                     });
                 }
                 changed |= switch(ui, &mut s.tell_limits, tr(lang, "한도가 얼마 안 남으면", "When a limit is nearly used up"), tr(lang, "80%와 95%를 썼을 때, 그리고 다시 풀렸을 때", "At 80% and 95%, and when you can go on"));
+                changed |= switch(ui, &mut s.tell_day, tr(lang, "저녁에 하루 돌아보기", "Look back at the day in the evening"), tr(lang, "오늘 끝낸 일과 나를 기다린 시간을 한 번 알려 줘요", "Tells once what got done and how long they waited for you"));
+                if s.tell_day {
+                    changed |= row(ui, tr(lang, "알려 줄 시각", "At"), "", |ui| ui.add(egui::DragValue::new(&mut s.day_hour).range(15..=23).suffix(tr(lang, "시", ":00"))).changed());
+                }
                 for (id, title, value) in [
                     ("sound_turn", tr(lang, "내 차례 소리", "Sound for my turn"), &mut s.sound_turn),
                     ("sound_done", tr(lang, "완료 소리", "Sound for done"), &mut s.sound_done),

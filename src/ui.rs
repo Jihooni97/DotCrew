@@ -514,7 +514,7 @@ impl DeckApp {
             let title: String = match self.tab {
                 Tab::Sessions => self.headline(snap),
                 Tab::Usage => self.t("사용량", "Usage").into(),
-                Tab::Stats => self.t("최근 7일", "Last 7 days").into(),
+                Tab::Stats => self.t("오늘과 최근 7일", "Today and the last 7 days").into(),
                 Tab::Tools => self.t("도구", "Tools").into(),
                 Tab::Settings => self.t("설정", "Settings").into(),
             };

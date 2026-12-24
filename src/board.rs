@@ -195,10 +195,7 @@ impl Board {
     pub fn draw(&mut self, entries: &[Entry], hot: Option<&str>, scale: f32) -> Picture {
         let (places, high) = card::layout(entries);
         let (w, h) = size(entries);
-        let mut input = egui::RawInput { screen_rect: Some(rect(0.0, 0.0, w, h)), ..Default::default() };
-        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
-        let mut out = self.ctx.run_pass(input, |ctx| {
-            let p = &ctx.layer_painter(LayerId::background());
+        self.paint(w, h, scale, |p| {
             let card = rect(MARGIN, MARGIN, WIDTH, high);
             let shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(110) };
             p.add(shadow.as_shape(card, 14.0));
@@ -211,6 +208,15 @@ impl Board {
                 let pen = Pen { p, x: MARGIN + a.x, y: MARGIN + a.y };
                 draw(&pen, &e.part, a.w, a.h, !e.id.is_empty() && hot == Some(e.id.as_str()));
             }
+        })
+    }
+
+    /// Any picture of this size in points.
+    pub fn paint(&mut self, w: f64, h: f64, scale: f32, add: impl Fn(&Painter)) -> Picture {
+        let mut input = egui::RawInput { screen_rect: Some(rect(0.0, 0.0, w, h)), ..Default::default() };
+        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+        let mut out = self.ctx.run_pass(input, |ctx| {
+            add(&ctx.layer_painter(LayerId::background()));
         });
         for (id, deltas) in std::mem::take(&mut out.textures_delta.set) {
             for delta in deltas {

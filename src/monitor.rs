@@ -2,6 +2,7 @@
 
 use crate::cowork;
 use crate::crew;
+use crate::day::Worked;
 use crate::jump::Host;
 use crate::limits::Limits;
 use crate::services::CLAUDE_APP;
@@ -92,6 +93,8 @@ pub struct Stats {
     /// Label and tokens, oldest first.
     pub days: Vec<(String, u64)>,
     pub sessions: u32,
+    /// The work of today by project, the most first.
+    pub day: Vec<Worked>,
     pub claude: Usage,
     pub codex: Usage,
 }
@@ -503,6 +506,7 @@ impl Monitor {
         let mut out = Stats::default();
         let mut projects: HashMap<String, ProjectStat> = HashMap::new();
         let mut days: HashMap<i64, u64> = HashMap::new();
+        let mut work: HashMap<String, Worked> = HashMap::new();
         let mut models: HashMap<(Agent, &str), Tally> = HashMap::new();
         for Found { agent, place, path, .. } in found {
             let t = &self.files[path];
@@ -514,6 +518,12 @@ impl Monitor {
             if !t.is_helper && boss_of(path, t).is_none() && t.last_at.is_some_and(|at| in_range(day(at))) {
                 project.sessions += 1;
                 out.sessions += 1;
+                if t.today.day == today && (t.today.done > 0 || t.today.secs > 0.0) {
+                    let name = project.name.clone();
+                    let w = work.entry(name.clone()).or_insert_with(|| Worked { name, ..Default::default() });
+                    w.done += t.today.done;
+                    w.secs += t.today.secs;
+                }
             }
             let usage = if *agent == Agent::Codex { &mut out.codex } else { &mut out.claude };
             for ((d, model), tally) in t.spent.iter().filter(|((d, _), _)| in_range(*d)) {
@@ -533,6 +543,8 @@ impl Monitor {
         for usage in [&mut out.claude, &mut out.codex] {
             usage.models.sort_by(|a, b| b.1.tokens().cmp(&a.1.tokens()).then(a.0.cmp(&b.0)));
         }
+        out.day = work.into_values().collect();
+        out.day.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(a.name.cmp(&b.name)));
         out.projects = projects.into_values().filter(|p| p.spent.tokens() > 0).collect();
         out.projects.sort_by(|a, b| b.spent.tokens().cmp(&a.spent.tokens()).then(a.name.cmp(&b.name)));
         out.days = (today - DAYS + 1..=today)

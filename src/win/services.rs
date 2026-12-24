@@ -184,6 +184,13 @@ pub fn open_project(path: &str, opener: &str) {
     }
 }
 
+/// Show a file in Explorer.
+pub fn show_file(file: &Path) {
+    use std::os::windows::process::CommandExt;
+    // Explorer reads its command line in its own way: the quotes go around the file only.
+    let _ = Command::new(folder("SystemRoot").join("explorer.exe")).raw_arg(format!("/select,\"{}\"", file.display())).spawn();
+}
+
 /// Open a web page in the browser, or a page of the Windows settings.
 pub fn open_page(url: &str) {
     // SAFETY: only called with addresses that are part of this program.
