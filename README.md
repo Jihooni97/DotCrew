@@ -5,7 +5,8 @@
 A small macOS app that shows what your AI coding agents are doing and when it is your turn.
 It watches Claude Code and Codex, in terminals, desktop apps and editors.
 
-- **Your turn first.** Sessions that wait for a permission or an answer stand on top, large and in color.
+- **Your turn first.** Sessions that wait for a permission or an answer stand on top of the list, and wave at
+  the fire in the room above it.
 - **A pixel character in the menu bar.** It lights up or glitters while agents work. Twelve to choose from.
   A click opens a card with all sessions and your limits.
 - **Notifications** for questions, errors and finished work, each told once.
@@ -32,7 +33,8 @@ For Macs with an Apple chip (M1 or later) and macOS 11 or later.
    and click **Open Anyway** next to DotCrew. On macOS 14 and older you can also right-click the app and
    choose **Open**.
 
-To update, quit DotCrew and do the same with the new file. To check a download, compare
+From version 0.1.3 on, DotCrew installs new versions itself when you click "Update now". To update an older
+one, quit DotCrew and do the same with the new file. To check a download, compare
 `shasum -a 256 <file>` with the `.sha256` file next to it.
 
 ### Claude limits

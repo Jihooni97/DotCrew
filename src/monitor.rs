@@ -605,7 +605,7 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
         make("docs", Status::Failed, failed.into(), 40, 900_000, 0.41, "API Error: 529 overloaded", "", 6),
         app,
         make("payment-server", Status::Working, Kind::Command.doing(ko), 11, 3_100_000, 4.82, "", "", 7),
-        make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요.", "", 9),
+        make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, if ko { "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요." } else { "The **draft** is in `draft.md`. Please pick one of the three titles." }, "", 9),
         make("runcat-snowfall", Status::Resting, String::new(), 900, 2_800_000, 4.29, "", "", 0),
     ]
 }

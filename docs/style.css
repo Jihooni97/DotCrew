@@ -57,18 +57,16 @@ h3+ol{margin-top:20px}
 .item b:empty{display:none}
 .clock{font-weight:500;font-variant-numeric:tabular-nums}
 .card{width:min(340px,calc(100% - 28px));margin:8px 14px 0 auto;padding:10px;background:var(--room);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 34px #0007;font-size:13px;line-height:1.35}
-.row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;background:var(--card);margin-bottom:6px}
-.row canvas{width:30px;height:30px;border-radius:5px;flex:none}
+.row{display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:6px}
+.row canvas{width:30px;height:30px;flex:none}
 .row div{flex:1;min-width:0}
 .row b,.row i{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-style:normal}
 .row b{font-size:14px}
-.row i{color:var(--dim)}
-.row em{font-style:normal;font-weight:600;flex:none}
-.row.work em{color:#ffd35c}
-.row.rest em{color:#8fabff}
-.row.turn,.row.turn i{color:#2a1408}
-.row.turn{background:var(--turn)}
-.row.turn i:last-child{font-weight:600}
+.row i,.row em{color:var(--dim)}
+.row em{font-style:normal;font-weight:500;flex:none}
+.row.rest b{color:var(--dim)}
+.row.rest i,.row.rest em{color:#b0968a}
+.row.turn em{background:var(--turn);color:#2a1408;font-weight:700;padding:3px 8px;border-radius:5px}
 .limits{display:grid;grid-template-columns:auto auto 1fr auto;gap:7px 14px;align-items:center;padding:10px 10px 12px}
 .limits span{color:var(--dim)}
 .limits b:last-child,.limits .percent{text-align:right;font-variant-numeric:tabular-nums}

@@ -69,6 +69,18 @@ function drawFigure(ctx, f, x, y, cell, light = 0) {
   }));
 }
 
+// Who asks holds an arm up, and who rests has closed eyes, as `cells` in src/crew.rs.
+function drawPose(ctx, f, tone) {
+  const behind = [39, 26, 24], cell = 6, left = tone === 'turn' ? 0 : 6;
+  const paint = (x, y, color) => { ctx.fillStyle = `rgb(${color})`; ctx.fillRect(left + x * cell, 9 + y * cell, cell, cell); };
+  f.rows.forEach((row, y) => [...row].forEach((c, x) => {
+    if (c !== '.') paint(x, y, c === '#' ? rgb(f.color) : tone === 'rest' ? mix(rgb(f.color), behind, .5) : behind);
+  }));
+  if (tone !== 'turn') return;
+  const wide = f.rows[0].length, from = f.rows.findIndex((row, y) => y > 1 && row[wide - 1] === '#');
+  [[0, 0], [1, -1], [1, -2]].forEach(([x, y]) => paint(wide + x, from + y, rgb(f.color)));
+}
+
 /* ---- Title ---- */
 
 const LETTERS = {
@@ -178,31 +190,27 @@ function scene() {
 
 /* ---- Menu bar and card ---- */
 
+// On the card: tone, project, the lines and the state.
 const SESSIONS = {
-  turn: ['turn', 'payment-server', ['결제 테이블 마이그레이션', 'Migrate the payments table'], ['2분째', '2m'], ['이 명령, 돌려도 될까요?', 'May I run this command?']],
-  app: ['work', 'mobile-app', ['로그인 화면 새로 그리기', 'New login screen'], ['코드 고치는 중', 'Changing the code']],
-  api: ['work', 'payment-server', ['환불 API 테스트 추가', 'Refund API tests'], ['명령 돌리는 중', 'Running a command']],
-  blog: ['rest', 'blog', ['출시 소식 글 초안', 'Draft the launch post'], ['쉬는 중', 'Resting']],
-  docs: ['rest', 'docs', ['설치 문서 정리', 'Tidy up the install guide'], ['쉬는 중', 'Resting']],
+  turn: ['turn', 'payment-server', [['이 명령, 돌려도 될까요?', 'May I run this command?'], ['payment-server, 결제 테이블 마이그레이션', 'payment-server, Migrate the payments table']], ['2분째', '2m']],
+  app: ['work', 'mobile-app', [['로그인 화면 새로 그리기', 'New login screen'], ['mobile-app', 'mobile-app']], ['코드 고치는 중', 'Changing the code']],
+  api: ['work', 'payment-server', [['환불 API 테스트 추가', 'Refund API tests'], ['payment-server', 'payment-server']], ['명령 돌리는 중', 'Running a command']],
+  blog: ['rest', 'blog', [['출시 소식 글 초안', 'Draft the launch post'], ['blog', 'blog']], ['쉬는 중', 'Resting']],
+  docs: ['rest', 'docs', [['설치 문서 정리', 'Tidy up the install guide'], ['docs', 'docs']], ['쉬는 중', 'Resting']],
 };
 const SHOWN = { rest: ['blog', 'docs'], work: ['app', 'api', 'blog'], turn: ['turn', 'app', 'blog'] };
 const LIMITS = [['Claude', 62, 41], ['Codex', 78, 37]];
 
 function card() {
   const rows = SHOWN[state].map(key => {
-    const [tone, project, name, side, ask] = SESSIONS[key];
-    return `<div class="row ${tone}"><canvas width="40" height="40" data-project="${project}" aria-hidden="true"></canvas>
-      <div><b>${t(...name)}</b><i>${project}</i>${ask ? `<i>${t(...ask)}</i>` : ''}</div><em>${t(...side)}</em></div>`;
+    const [tone, project, [first, second], side] = SESSIONS[key];
+    return `<div class="row ${tone}"><canvas width="60" height="60" data-project="${project}" data-tone="${tone}" aria-hidden="true"></canvas>
+      <div><b>${t(...first)}</b><i>${t(...second)}</i></div><em>${t(...side)}</em></div>`;
   });
   const gauge = v => `<span class="gauge${v >= 70 ? ' warn' : ''}">${Array.from({ length: 10 }, (_, i) => `<u class="${i < Math.ceil(v / 10) ? 'on' : ''}"></u>`).join('')}</span><b class="percent">${v}%</b>`;
   const limits = LIMITS.map(([who, day, week]) => `<b>${who}</b><span>${t('5시간', '5 hours')}</span>${gauge(day)}<b></b><span>${t('주간', 'Week')}</span>${gauge(week)}`);
   $('#card').innerHTML = `${rows.join('')}<div class="limits">${limits.join('')}</div><div class="end">${t('DotCrew 열기', 'Open DotCrew')}<span>${t('종료', 'Quit')}</span></div>`;
-  all('[data-project]').forEach(c => {
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#1b2146';
-    ctx.fillRect(0, 0, 40, 40);
-    drawFigure(ctx, figure(c.dataset.project), 4, 6, 4);
-  });
+  all('[data-project]').forEach(c => drawPose(c.getContext('2d'), figure(c.dataset.project), c.dataset.tone));
   $('#count').textContent = state === 'turn' ? '1' : '';
 }
 
@@ -237,7 +245,7 @@ function speak() {
   $('#crew').innerHTML = PIXELS.map(p => `<button data-pixel="${p.id}"><canvas width="128" height="128" aria-hidden="true"></canvas>${p[lang]}</button>`).join('');
   all('#crew canvas').forEach((c, i) => tile(c, PIXELS[i]));
   $('#shot').src = `images/window-${lang}.png`;
-  $('#shot').alt = t('DotCrew 창: 허락을 기다리는 세션과 에러로 멈춘 세션이 위에, 작업 중인 세션이 아래에 있어요.', 'The DotCrew window: a session that asks for permission and one stopped by an error on top, working sessions below.');
+  $('#shot').alt = t('DotCrew 창: 위에는 난로가 있는 방에 픽셀 캐릭터 여섯이 있고, 아래 목록에는 허락을 기다리는 세션과 에러로 멈춘 세션이 먼저, 작업 중인 세션이 그다음에 있어요.', 'The DotCrew window: six pixel figures in a room with a fire, and below it the list. A session that asks for permission and one stopped by an error come first, then the working ones.');
   $('#clock').textContent = new Intl.DateTimeFormat(lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date());
   $('#motion').textContent = moving ? t('움직임 멈추기', 'Stop the motion') : t('움직이기', 'Start the motion');
   choose();
