@@ -21,8 +21,9 @@ nav{display:flex;justify-content:space-between;align-items:center;height:76px;fo
 .languages{display:flex;gap:4px}
 .languages button{padding:8px 10px;color:#b9b9d4;border-radius:8px}
 .languages button[aria-pressed=true]{color:var(--text);background:#ffffff1a}
-.languages button:hover,.github:hover,.links a:hover,.links button:hover,.plain:hover{color:var(--gold)}
-.github{padding:8px 0}
+.languages button:hover,.links a:hover,.links button:hover,.plain:hover{color:var(--gold)}
+.actions>a{padding:8px 0}
+.actions>a:hover,.actions>a[aria-current]{color:var(--gold)}
 .hero{min-height:clamp(470px,46vw,600px);padding-top:clamp(20px,4vw,56px)}
 h1{line-height:0;font-size:0}
 h1 svg{width:min(46vw,500px);height:auto;display:block}
@@ -106,6 +107,17 @@ li::before{content:counter(n);position:absolute;left:0;top:-2px;width:32px;heigh
 footer{display:flex;justify-content:space-between;gap:14px 30px;flex-wrap:wrap;margin-top:96px;padding:26px 0 40px;border-top:1px solid var(--line);color:var(--dim);font-size:14px}
 .links{gap:22px;flex-wrap:wrap}
 
+/* The list of versions. */
+.log{padding-top:clamp(40px,6vw,72px)}
+.log h1{font-size:clamp(30px,4.4vw,46px);line-height:1.2;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
+.log .lead b{color:var(--text)}
+.versions section{display:grid;grid-template-columns:200px minmax(0,1fr);gap:48px;padding:34px 0 38px;border-top:1px solid var(--line);scroll-margin-top:24px}
+.version h2{font-size:30px;font-variant-numeric:tabular-nums;margin-top:12px}
+.version canvas{width:60px;height:48px}
+.versions small{font-size:14px;font-weight:500;color:#b0968a}
+.versions dl{display:grid;gap:22px;max-width:40em}
+.versions dt small{margin-left:6px}
+
 @media(max-width:860px){
   .play{grid-template-columns:1fr;gap:28px}
   .facts{grid-template-columns:1fr;gap:20px}
@@ -121,6 +133,11 @@ footer{display:flex;justify-content:space-between;gap:14px 30px;flex-wrap:wrap;m
   section{padding-top:64px}
   nav{height:64px;font-size:14px}
   .actions{gap:12px}
+  /* It is at the bottom of the page, too. */
+  .github{display:none}
+  .versions section{grid-template-columns:1fr;gap:20px}
+  .version{display:flex;align-items:center;gap:14px}
+  .version h2{margin:0}
   .languages button{padding:8px 7px}
   .crew canvas{width:52px;height:52px}
   .crew button{font-size:13px}

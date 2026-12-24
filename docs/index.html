@@ -16,6 +16,7 @@
   <link rel="icon" href="images/icon.png">
   <link rel="stylesheet" href="style.css">
   <script src="art.js" defer></script>
+  <script src="common.js" defer></script>
   <script src="page.js" defer></script>
 </head>
 <body>
@@ -24,6 +25,7 @@
   <nav class="wrap">
     <a class="brand" href="./"><canvas class="tile" data-tile width="96" height="96" aria-hidden="true"></canvas><span>DotCrew</span></a>
     <div class="actions">
+      <a href="updates.html" data-en="Updates">업데이트</a>
       <div class="languages" role="group" aria-label="언어 / Language">
         <button data-lang="ko" lang="ko">한국어</button><button data-lang="en" lang="en">English</button>
       </div>
@@ -34,7 +36,7 @@
     <h1 id="title">DotCrew</h1>
     <p data-en="Your agents work through the night.<br>DotCrew calls you when it is your turn.">에이전트가 일하는 동안 쉬고 있어요.<br>내 차례가 되면 DotCrew가 부를게요.</p>
     <div class="get">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5/DotCrew-0.1.5-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.6/DotCrew-0.1.6-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
       <a class="plain" href="#windows" data-en="Windows trial">Windows 시험판</a>
     </div>
     <small data-en="Free. For Macs with an Apple chip, macOS 11 or later.<br>Watches Claude Code and Codex.">무료. Apple 칩 Mac, macOS 11 이상.<br>Claude Code와 Codex를 지켜봐요.</small>
@@ -63,11 +65,12 @@
 
   <section class="wrap" aria-labelledby="window">
     <h2 id="window" data-en="What waits for you comes first">기다리는 일이 맨 위에 와요</h2>
-    <p class="lead" data-en="Everyone is in one room: whoever needs you waves at the fire, whoever works sits at a desk. Questions and errors stand large on top of the list, everything else takes one quiet line.">모두가 한 방에 모여 있어요. 나를 기다리는 친구는 난로 앞에서 손을 들고, 일하는 친구는 책상에 앉아요. 질문과 에러는 목록 맨 위에 크게, 나머지는 한 줄로 조용히.</p>
+    <p class="lead" data-en="Everyone is in one room: whoever needs you waves at the fire, whoever works sits at a desk. Questions and errors stand large on top of the list, everything else takes one quiet line. Outside the window, the seasons go by.">모두가 한 방에 모여 있어요. 나를 기다리는 친구는 난로 앞에서 손을 들고, 일하는 친구는 책상에 앉아요. 질문과 에러는 목록 맨 위에 크게, 나머지는 한 줄로 조용히. 창밖에는 계절이 지나가요.</p>
     <img class="window" id="shot" src="images/window-ko.png" width="1960" height="1050" loading="lazy" alt="">
     <dl class="facts">
       <div><dt data-en="Told once">한 번만 알려요</dt><dd data-en="A notification for each question, error and finished job. A click on a question brings the waiting terminal to the front.">질문, 에러, 끝난 일마다 알림 하나. 질문을 누르면 기다리는 터미널이 앞으로 와요.</dd></div>
-      <div><dt data-en="Limits and usage">한도와 사용량</dt><dd data-en="How much of your subscription is used, with a notice before it runs out, and what your tokens would cost at API prices.">구독 한도를 얼마나 썼는지 보여주고 다 쓰기 전에 알려줘요. 쓴 토큰이 API 가격으로는 얼마인지도 나와요.</dd></div>
+      <div><dt data-en="What came of it">끝난 일이 한눈에</dt><dd data-en="When Claude Code is done, you see how many files and lines changed and how the answer starts, without opening the session.">Claude Code가 일을 마치면 바뀐 파일과 줄 수, 답의 첫 문장이 나와요. 세션을 열지 않아도 확인할 일인지 알 수 있어요.</dd></div>
+      <div><dt data-en="Limits and usage">한도와 사용량</dt><dd data-en="How much of your subscription is used and around when it runs out, with a notice before that, and what your tokens would cost at API prices.">구독 한도를 얼마나 썼는지, 이 속도면 언제쯤 다 쓰는지 보여주고 떨어지기 전에 알려줘요. 쓴 토큰이 API 가격으로는 얼마인지도 나와요.</dd></div>
       <div><dt data-en="Allow from the card">카드에서 허락해요</dt><dd data-en="If you turn it on, you read Claude Code’s command on the card and click Allow or Deny. Nothing is ever allowed by itself, and the terminal goes on asking.">원하면 켜세요. Claude Code가 물어본 명령을 카드에서 그대로 읽고 허락하거나 거절해요. 스스로 허락하는 일은 없고, 터미널에서도 그대로 답할 수 있어요.</dd></div>
       <div><dt data-en="Stays on your Mac">Mac 밖으로 안 나가요</dt><dd data-en="DotCrew sends your work nowhere and never reads your login data. It only asks GitHub once a day about new versions, which you can turn off, and gets one when you click <b>Update now</b>. The source is open.">작업 내용은 어디로도 보내지 않고, 로그인 정보도 읽지 않아요. 하루에 한 번 GitHub에 새 버전이 있는지만 물어보고(끌 수 있어요), <b>지금 업데이트</b>를 누르면 거기서 받아요. 소스도 공개돼 있어요.</dd></div>
     </dl>
@@ -103,7 +106,7 @@
     </div>
     <p class="why" data-en="The warning appears because DotCrew is not notarized by Apple yet: Apple has not checked it. It does not mean that something bad was found. Only do this with a file from this page or from DotCrew’s GitHub. On macOS 14 and older, right-click DotCrew and choose <b>Open</b> instead of steps 2 to 4.">아직 Apple의 공증을 받지 않은 앱이라 뜨는 경고예요. Apple이 확인한 적이 없다는 뜻이지, 악성 코드가 발견됐다는 뜻은 아니에요. 이 페이지나 DotCrew의 GitHub에서 받은 파일에만 이렇게 하세요. macOS 14 이하에서는 2~4번 대신 DotCrew를 오른쪽 클릭하고 <b>열기</b>를 고르세요.</p>
     <div class="last">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5/DotCrew-0.1.5-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.6/DotCrew-0.1.6-apple-silicon.dmg" data-en="Download for Mac">Mac용 내려받기</a>
       <a class="plain" href="https://github.com/Jihooni97/DotCrew#build-it-yourself" data-en="Build it yourself">직접 빌드하기</a>
     </div>
     <h3 id="windows" data-en="Windows trial">Windows 시험판</h3>
@@ -114,9 +117,9 @@
       <li data-en="DotCrew is in the start menu, and sits next to the clock while it runs, maybe among the hidden icons. Click it for the window, right-click it for a card with your sessions and limits.">DotCrew는 시작 메뉴에서 열고, 켜져 있는 동안 시계 옆에 있어요. 숨겨진 아이콘 사이에 있을 수도 있어요. 누르면 창이 열리고, 오른쪽 클릭하면 세션과 한도가 있는 카드가 떠요.</li>
     </ol>
     <div class="last">
-      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5-windows-trial/DotCrew-0.1.5-windows-setup.exe" data-en="Download for Windows">Windows용 설치 파일 받기</a>
-      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.5-windows-trial/DotCrew-0.1.5-windows-trial.zip" data-en="Zip, without installing">설치 없이 쓰는 zip 받기</a>
-      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/tag/v0.1.5-windows-trial" data-en="About this trial">시험판 안내</a>
+      <a class="primary" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.6-windows-trial/DotCrew-0.1.6-windows-setup.exe" data-en="Download for Windows">Windows용 설치 파일 받기</a>
+      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/download/v0.1.6-windows-trial/DotCrew-0.1.6-windows-trial.zip" data-en="Zip, without installing">설치 없이 쓰는 zip 받기</a>
+      <a class="plain" href="https://github.com/Jihooni97/DotCrew/releases/tag/v0.1.6-windows-trial" data-en="About this trial">시험판 안내</a>
     </div>
   </section>
 </main>
@@ -125,6 +128,7 @@
   <span data-en="Made by Jihooni97. Not affiliated with Anthropic or OpenAI.">Jihooni97이 만들었어요. Anthropic, OpenAI와 관계없는 앱이에요.</span>
   <span class="links">
     <button id="motion"></button>
+    <a href="https://github.com/Jihooni97/DotCrew">GitHub</a>
     <a href="https://github.com/Jihooni97/DotCrew/issues" data-en="Report a problem">오류 제보</a>
     <a href="https://jihooni97.github.io/Tiny-Loops/">Tiny Loops</a>
   </span>

@@ -1,73 +1,4 @@
 'use strict';
-const $ = s => document.querySelector(s);
-const all = s => [...document.querySelectorAll(s)];
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const save = (key, value) => { try { localStorage.setItem('dotcrew-' + key, value); } catch {} };
-const saved = key => { try { return localStorage.getItem('dotcrew-' + key); } catch { return null; } };
-
-let lang = saved('lang') || (navigator.language.startsWith('ko') ? 'ko' : 'en');
-let pixel = PIXELS.find(p => p.id === saved('pixel')) || PIXELS[0];
-let state = 'turn';
-let moving = !calm.matches;
-let frame = 0;
-const t = (ko, en) => lang === 'ko' ? ko : en;
-
-/* ---- Pixels ---- */
-
-const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
-
-// Which cells flash in a frame: the same rule as in the app (`flash` in src/pixels.rs).
-function flash(i, j, f) {
-  if (i < 0 || j < 0) return 0;
-  const seed = ((i * 31 + 7) * (j * 17 + 3) + i * i * 5 + j * 11) % 97;
-  return seed % 6 ? 0 : [1, .7, .2, 0, 0, .5][(f + seed / 6) % 6];
-}
-
-function character(ctx, p, x, y, cell, awake) {
-  p.rows.forEach((row, j) => [...row].forEach((letter, i) => {
-    if (!p.colors[letter]) return;
-    let color = rgb(p.colors[letter]);
-    if (awake && !p.cut.includes(letter)) {
-      const near = Math.max(flash(i + 1, j, frame), flash(i - 1, j, frame), flash(i, j + 1, frame), flash(i, j - 1, frame));
-      color = mix(mix(color, [0, 0, 0], .05), [255, 255, 255], Math.max(flash(i, j, frame), near * .45));
-    }
-    ctx.fillStyle = `rgb(${color})`;
-    ctx.fillRect(x + i * cell, y + j * cell, cell, cell);
-  }));
-}
-
-function tile(canvas, p) {
-  const ctx = canvas.getContext('2d'), size = canvas.width;
-  const fade = ctx.createLinearGradient(0, 0, 0, size);
-  p.tile.forEach((c, i) => fade.addColorStop(i, c));
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = fade;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, size, size, size * .23);
-  ctx.fill();
-  const cols = p.rows[0].length, cell = Math.floor(size * .76 / Math.max(cols, p.rows.length));
-  character(ctx, p, Math.round((size - cols * cell) / 2), Math.round((size - p.rows.length * cell) / 2), cell, false);
-}
-
-// The figure of a project comes from its name, as in src/crew.rs.
-function figure(name) {
-  let n = [...new TextEncoder().encode(name)].reduce((n, b) => (Math.imul(n, 33) ^ b) >>> 0, 5381);
-  n = Math.imul(n, 0x9E3779B1) >>> 0;
-  n = Math.imul((n ^ n >>> 15) >>> 0, 0x85EBCA6B) >>> 0;
-  n = (n ^ n >>> 13) >>> 0;
-  const pick = list => { const it = list[n % list.length]; n = Math.floor(n / list.length); return it; };
-  const color = pick(PARTS.colors), head = pick(PARTS.heads), face = pick(PARTS.faces), feet = pick(PARTS.feet);
-  return { color, rows: [...head, ...face, ...feet].map(r => r + [...r].reverse().join('')) };
-}
-
-function drawFigure(ctx, f, x, y, cell, light = 0) {
-  f.rows.forEach((row, j) => [...row].forEach((c, i) => {
-    if (c === '.') return;
-    ctx.fillStyle = c === 'o' ? '#1b1220' : `rgb(${mix(rgb(f.color), [255, 170, 90], light)})`;
-    ctx.fillRect(x + i * cell, y + j * cell, cell, cell);
-  }));
-}
 
 // Who asks holds an arm up, and who rests has closed eyes, as `cells` in src/crew.rs.
 function drawPose(ctx, f, tone) {
@@ -195,7 +126,7 @@ const SESSIONS = {
   turn: ['turn', 'payment-server', [['이 명령, 돌려도 될까요?', 'May I run this command?'], ['payment-server, 결제 테이블 마이그레이션', 'payment-server, Migrate the payments table']], ['2분째', '2m']],
   app: ['work', 'mobile-app', [['로그인 화면 새로 그리기', 'New login screen'], ['mobile-app', 'mobile-app']], ['코드 고치는 중', 'Changing the code']],
   api: ['work', 'payment-server', [['환불 API 테스트 추가', 'Refund API tests'], ['payment-server', 'payment-server']], ['명령 돌리는 중', 'Running a command']],
-  blog: ['rest', 'blog', [['출시 소식 글 초안', 'Draft the launch post'], ['blog', 'blog']], ['쉬는 중', 'Resting']],
+  blog: ['done', 'blog', [['출시 소식 글 초안', 'Draft the launch post'], ['blog, 파일 3개 +123 −12', 'blog, 3 files +123 −12']], ['다 했어요', 'Finished']],
   docs: ['rest', 'docs', [['설치 문서 정리', 'Tidy up the install guide'], ['docs', 'docs']], ['쉬는 중', 'Resting']],
 };
 const SHOWN = { rest: ['blog', 'docs'], work: ['app', 'api', 'blog'], turn: ['turn', 'app', 'blog'] };
@@ -235,13 +166,8 @@ function choose() {
 }
 
 function speak() {
-  document.documentElement.lang = lang;
+  words();
   document.title = t('DotCrew · AI 코딩 에이전트가 나를 기다릴 때 알려주는 Mac 앱', 'DotCrew · A Mac app that tells you when your coding agents wait for you');
-  all('[data-en]').forEach(el => {
-    el.dataset.ko ??= el.innerHTML;
-    el.innerHTML = el.dataset[lang];
-  });
-  all('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   $('#crew').innerHTML = PIXELS.map(p => `<button data-pixel="${p.id}"><canvas width="128" height="128" aria-hidden="true"></canvas>${p[lang]}</button>`).join('');
   all('#crew canvas').forEach((c, i) => tile(c, PIXELS[i]));
   $('#evening').src = `images/day-${lang}.png`;

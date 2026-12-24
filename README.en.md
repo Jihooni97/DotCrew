@@ -18,10 +18,12 @@
 - **Notifications** for questions, errors and finished work, each told once. A click on a question brings the
   waiting terminal or app to the front.
 - **Titles** tell the sessions of one project apart.
-- **Limits** of your subscription, in percent, for Codex and Claude Code, with a notice at 80% and 95% and
-  when they are free again.
+- **What came of it**: when Claude Code is done, how many files and lines changed, and how the answer starts.
+- **Limits** of your subscription, in percent, for Codex and Claude Code, and around when they run out at this
+  pace. A notice comes at 80% and 95% and when they are free again.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 - **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
+- **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
 - **Your day by the fire**: what got done, the busiest project and how long the agents waited for you, as one
   picture. One notice in the evening tells about it, and you can save it without the project names.
 

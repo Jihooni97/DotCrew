@@ -50,3 +50,4 @@ hdiutil verify -quiet "$DMG"
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256")
 echo "Wrote $DMG"
 grep -q "v$VERSION/$(basename "$DMG")" docs/index.html || echo "The download links in docs/index.html still point to another version."
+grep -q "id=\"v$VERSION\"" docs/updates.html || echo "docs/updates.html does not tell what is new in $VERSION."
