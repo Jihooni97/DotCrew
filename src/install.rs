@@ -223,6 +223,8 @@ pub fn arrived(updated: bool) {
     }
     let Some(place) = os::place() else { return };
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        os::settle();
         // The old program still runs for a moment, and Windows keeps its file until then.
         let gone = wait(Duration::from_secs(if updated { 60 } else { 0 }), || {
             discard(&place.old);

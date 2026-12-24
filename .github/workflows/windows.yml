@@ -40,6 +40,9 @@ jobs:
       - name: The app updates itself
         shell: pwsh
         run: scripts/windows/update.ps1
+      - name: Setup installs, updates and removes the app
+        shell: pwsh
+        run: scripts/windows/setup.ps1
       - name: Use the app like a person
         if: always()
         shell: pwsh
@@ -79,6 +82,24 @@ jobs:
       - name: The finished program starts, hides and comes back
         shell: pwsh
         run: scripts/windows/try.ps1 trial/DotCrew.exe
+      - name: Make the setup program
+        shell: pwsh
+        run: |
+          $version = (& trial/DotCrew.exe --version | Out-String).Trim()
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" "/DFrom=$PWD\trial" "/O$PWD\setup" "/FDotCrew-$version-windows-setup" scripts\windows\setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash setup/*.exe | Format-List
+      - name: Install it like a person
+        shell: pwsh
+        run: scripts/windows/wizard.ps1 (Get-Item setup/*.exe).FullName
+      - name: The installed program works too
+        shell: pwsh
+        run: scripts/windows/try.ps1 "$env:LOCALAPPDATA/Programs/DotCrew/DotCrew.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DotCrew-windows-setup
+          path: setup
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: DotCrew-windows-trial

@@ -21,6 +21,7 @@ static WINDOW: OnceLock<egui::Context> = OnceLock::new();
 
 /// Windows does not tell the app that its window is hidden, so it would go on drawing it.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static QUIT: AtomicBool = AtomicBool::new(false);
 
 struct Tray {
     item: TrayIcon,
@@ -168,7 +169,8 @@ impl MenuBar {
     pub fn update_quit_key(&mut self, _: Lang) {}
 
     pub fn take_actions(&self) -> Vec<Action> {
-        self.clicks.lock().unwrap().drain(..).filter_map(|id| action(&id)).collect()
+        let asked = QUIT.swap(false, Ordering::Relaxed).then_some(Action::Quit);
+        self.clicks.lock().unwrap().drain(..).filter_map(|id| action(&id)).chain(asked).collect()
     }
 }
 
@@ -189,6 +191,14 @@ pub fn hide_app() {
     if let Some(ctx) = WINDOW.get() {
         HIDDEN.store(true, Ordering::Relaxed);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+}
+
+/// Like "Quit" on the card. For the setup program, from another thread.
+pub fn quit_app() {
+    QUIT.store(true, Ordering::Relaxed);
+    if let Some(ctx) = WINDOW.get() {
+        ctx.request_repaint();
     }
 }
 

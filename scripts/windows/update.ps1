@@ -30,6 +30,8 @@ Copy-Item "$work/good.exe" "$work/changed.exe"
 rustc -o "$work/crash.exe" "$work/crash.rs"
 $sign = Resolve-Path target/debug/examples/sign_update.exe
 $key = (& $sign new-key "$work/key" | Out-String).Trim()
+# For setup.ps1.
+$key | Set-Content "$work/public"
 '{"version": "9.0.0", "windows": {"ko": ["a"], "en": ["a"]}}' | Set-Content "$work/notes.json"
 
 function Until($what, $check) {

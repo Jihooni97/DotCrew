@@ -1,11 +1,7 @@
 {
-  "version": "0.1.3",
-  "mac": {
-    "ko": ["난롯가 방에서 모두가 무엇을 하는지 한눈에 보여요", "이제 새 버전을 버튼 한 번으로 설치할 수 있어요"],
-    "en": ["A room by the fire shows what everyone is doing", "New versions now install with one click"]
-  },
+  "version": "0.1.4",
   "windows": {
-    "ko": ["난롯가 방에서 모두가 무엇을 하는지 한눈에 보여요", "아이콘을 오른쪽 클릭하면 세션과 한도가 있는 카드가 떠요", "이제 새 버전을 버튼 한 번으로 설치할 수 있어요"],
-    "en": ["A room by the fire shows what everyone is doing", "A right click on the icon opens a card with your sessions and limits", "New versions now install with one click"]
+    "ko": ["이제 설치 파일로도 받을 수 있어요. 시작 메뉴에서 열고, Windows 설정에서 지울 수 있어요", "설치 파일로 바꿔도 지금 설정은 그대로 이어져요"],
+    "en": ["There is a setup program now: open DotCrew from the start menu, and remove it in the Windows settings", "If you change to it, your settings stay"]
   }
 }

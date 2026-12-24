@@ -91,6 +91,11 @@ fn main() -> eframe::Result {
                 std::process::exit(claude_link::go_on(folder, old, &input));
             }
             return Ok(());
+        } else if args[i] == "--leave" {
+            // For the setup program, before it removes the app.
+            #[cfg(windows)]
+            os::install::leave();
+            return Ok(());
         } else if args[i] == "--newest" {
             match updates::report() {
                 Ok(text) => println!("{text}"),

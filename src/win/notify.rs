@@ -41,6 +41,17 @@ pub fn open_system_settings() {
     services::open_page("ms-settings:notifications");
 }
 
+/// Where Windows looks for the name and the picture of the app.
+fn name_key() -> String {
+    // SAFETY: a constant text.
+    let id = unsafe { super::APP_ID.to_hstring() }.to_string_lossy();
+    format!(r"Software\Classes\AppUserModelId\{id}")
+}
+
+pub fn forget_name() {
+    services::remove_registry(&name_key());
+}
+
 /// Tell Windows the name and the picture that stand on the notifications.
 pub fn start() {
     let picture = data_dir().join("icon.png");
@@ -49,9 +60,7 @@ pub fn start() {
         let _ = std::fs::create_dir_all(data_dir());
         let _ = std::fs::write(&picture, png);
     }
-    // SAFETY: a constant text.
-    let id = unsafe { super::APP_ID.to_hstring() }.to_string_lossy();
-    let key = format!(r"Software\Classes\AppUserModelId\{id}");
+    let key = name_key();
     services::write_registry(&key, "DisplayName", "DotCrew");
     services::write_registry(&key, "IconUri", &picture.to_string_lossy());
     refresh();

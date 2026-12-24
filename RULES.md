@@ -90,6 +90,12 @@ A session with working helpers is working. When a helper asks something, its ses
 - Nothing is installed without that click. The new program is tried first, then takes the place of the old one
   (`src/install.rs`). The old one ends only when the new one says that it runs; otherwise it gets its place back.
 - `scripts/try-update.sh` tries this on a Mac, `scripts/windows/update.ps1` on GitHub's Windows computer.
+- On Windows there is also a setup program (`scripts/windows/setup.iss`). It puts DotCrew into the person's own
+  folder, `%LOCALAPPDATA%\Programs\DotCrew`, so that "Update now" can change it without an administrator. The zip
+  and its note still have to be in every release: the app updates itself from them, not from the setup program.
+- A program that was installed this way keeps its version in the Windows list of apps up to date, and takes over
+  "Start at login" and Claude's status line from a copy of the zip (`settle` in `src/win/install.rs`). `--leave`
+  undoes this before the app is removed. `scripts/windows/setup.ps1` tries all of it on GitHub's computer.
 - For a release: write what is new into `scripts/notes.json`, then run `scripts/sign-update.sh` for the DMG
   or the zip, and publish the note with it. The key for it is not in this repository. If it is lost, people
   have to get the next version from the page by hand.

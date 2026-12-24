@@ -7,7 +7,7 @@ mod panel;
 pub mod services;
 
 use windows::core::w;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
@@ -29,11 +29,21 @@ pub fn start(updated: bool) -> bool {
             let _ = SetEvent(show);
             return false;
         }
-        let show = show.0 as usize;
-        std::thread::spawn(move || loop {
-            WaitForSingleObject(windows::Win32::Foundation::HANDLE(show as _), INFINITE);
-            menubar::show_app();
-        });
+        on_event(show, menubar::show_app);
+        // The setup program asks for this before it changes or removes the program.
+        if let Ok(quit) = CreateEventW(None, false, false, w!("Local\\DotCrew-quit")) {
+            on_event(quit, menubar::quit_app);
+        }
     }
     true
+}
+
+/// The event has to live as long as the program.
+fn on_event(event: HANDLE, act: fn()) {
+    let event = event.0 as usize;
+    std::thread::spawn(move || loop {
+        // SAFETY: nobody closes the event.
+        unsafe { WaitForSingleObject(HANDLE(event as _), INFINITE) };
+        act();
+    });
 }

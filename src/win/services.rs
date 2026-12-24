@@ -7,7 +7,7 @@ use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -68,6 +68,23 @@ pub fn write_registry(key: &str, name: &str, text: &str) {
     }
 }
 
+/// A text below HKEY_CURRENT_USER, such as a path.
+pub fn read_text(key: &str, name: &str) -> Option<String> {
+    let mut text = [0u16; 1024];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: only a text is accepted, and Windows does not write more than `size` bytes.
+    let done = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size))
+    };
+    done.ok().ok()?;
+    Some(String::from_utf16_lossy(&text).trim_end_matches('\0').into())
+}
+
+pub fn remove_registry(key: &str) {
+    // SAFETY: deletes this one key and what is below it.
+    let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) };
+}
+
 pub fn read_number(key: &str, name: &str) -> Option<u32> {
     let (mut value, mut size) = (0u32, 4u32);
     // SAFETY: only a number is accepted, and it fits.
@@ -87,6 +104,12 @@ pub fn set_launch_at_login(on: bool) {
         // SAFETY: deletes this one value and nothing else.
         let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("DotCrew")) };
     }
+}
+
+/// Whether it is this program that Windows starts at login, and not a copy of it elsewhere.
+pub fn starts_at_login() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    read_text(RUN, "DotCrew").is_some_and(|c| c.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy()))
 }
 
 /// Programs that can open a project folder. The names are those of the Mac version.
@@ -188,22 +211,9 @@ mod tests {
     fn the_registry_keeps_what_is_written() {
         let key = format!(r"Software\DotCrew-test-{}", std::process::id());
         write_registry(&key, "Name", "한글 text");
-        let mut text = [0u16; 32];
-        let mut size = 64u32;
-        let read = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(&key),
-                w!("Name"),
-                windows::Win32::System::Registry::RRF_RT_REG_SZ,
-                None,
-                Some(text.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-        };
-        let _ = unsafe { windows::Win32::System::Registry::RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&key)) };
-        read.ok().unwrap();
-        assert_eq!(String::from_utf16_lossy(&text[..size as usize / 2 - 1]), "한글 text");
-        assert_eq!(read_number(&key, "Name"), None);
+        let read = read_text(&key, "Name");
+        assert_eq!((read.as_deref(), read_number(&key, "Name")), (Some("한글 text"), None));
+        remove_registry(&key);
+        assert_eq!(read_text(&key, "Name"), None);
     }
 }

@@ -169,6 +169,34 @@ pub fn is_on() -> bool {
     read(&settings_file()).is_ok_and(|all| connected(&all) && command_of(&all).and_then(receiver).is_some_and(|app| app.exists()))
 }
 
+/// Whether the status line passes the limits on to this program, or to a copy of it elsewhere.
+#[cfg(windows)]
+fn is_ours() -> Option<bool> {
+    let all = read(&settings_file()).ok().filter(connected)?;
+    let app = command_of(&all).and_then(receiver)?;
+    Some(std::env::current_exe().is_ok_and(|own| own == app))
+}
+
+/// If a copy of the program was connected, connect this one in its place.
+#[cfg(windows)]
+pub fn follow() {
+    if is_ours() == Some(false) {
+        if let Err(e) = set(true) {
+            eprintln!("status line: {e}");
+        }
+    }
+}
+
+/// Before the program is removed.
+#[cfg(windows)]
+pub fn leave() {
+    if is_ours() == Some(true) {
+        if let Err(e) = set(false) {
+            eprintln!("status line: {e}");
+        }
+    }
+}
+
 pub fn set(on: bool) -> Result<(), String> {
     let file = settings_file();
     let mut all = read(&file)?;
