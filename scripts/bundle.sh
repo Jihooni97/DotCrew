@@ -35,7 +35,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
-# Ad-hoc signature: macOS asks other people to allow the app once (see README.md). Only a paid Apple
+# Ad-hoc signature: macOS asks other people to allow the app once (see README.en.md). Only a paid Apple
 # Developer ID and notarization would avoid that.
 # The fixed requirement keeps the app "the same app" for macOS after an update. Without it an ad-hoc
 # signature is known only by its hash, and permissions such as notifications can be lost each time.
