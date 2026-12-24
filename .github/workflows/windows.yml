@@ -1,0 +1,91 @@
+# Builds the Windows trial. The Mac app is built on a Mac with scripts/make-dmg.sh.
+name: Windows trial
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # Nobody has to install the C++ runtime first.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-debug-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --locked
+      - run: cargo build --locked
+        if: success() || failure()
+      - name: Take pictures of every page with made-up sessions
+        if: success() || failure()
+        shell: pwsh
+        run: scripts/windows/pictures.ps1
+      - name: The app updates itself
+        shell: pwsh
+        run: scripts/windows/update.ps1
+      - name: Use the app like a person
+        if: always()
+        shell: pwsh
+        run: scripts/windows/try.ps1 target/debug/dotcrew.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-release-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked
+      - name: Put everything into one folder
+        shell: bash
+        run: |
+          mkdir trial
+          cp target/release/dotcrew.exe trial/DotCrew.exe
+          cp LICENSE trial/LICENSE.txt
+          cp scripts/windows/README.txt trial/README.txt
+          cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | python -X utf8 -I scripts/licenses.py > trial/LICENSES.txt
+          ls -l trial
+          sha256sum trial/DotCrew.exe
+      - name: Claude's limits come in through its status line
+        run: node scripts/windows/statusline.js trial/DotCrew.exe
+      - name: Claude Code is asked for its limits
+        run: node scripts/windows/ask.js trial/DotCrew.exe
+      - name: The finished program starts, hides and comes back
+        shell: pwsh
+        run: scripts/windows/try.ps1 trial/DotCrew.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DotCrew-windows-trial
+          path: trial
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-of-the-finished-program
+          path: pictures

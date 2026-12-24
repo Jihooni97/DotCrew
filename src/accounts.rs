@@ -18,7 +18,7 @@ pub enum Login {
     Unknown,
     In,
     Out,
-    /// The command is not on this Mac.
+    /// The command is not on this computer.
     Missing,
 }
 
@@ -65,13 +65,24 @@ fn codex_answer(out: String) -> Login {
     }
 }
 
-/// Folders with commands. An app does not get the PATH of the terminal.
+/// Folders with commands. A Mac app does not get the PATH of the terminal.
+#[cfg(not(windows))]
 fn folders() -> Vec<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     let mut all: Vec<PathBuf> = [".local/bin", ".claude/local", ".npm-global/bin", ".volta/bin", ".bun/bin"].iter().map(|d| home.join(d)).collect();
     all.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     let nvm = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
     all.extend(nvm.map(|v| v.path().join("bin")));
+    all
+}
+
+/// Folders with commands: those everyone uses, and what the person added since DotCrew started.
+#[cfg(windows)]
+fn folders() -> Vec<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let mut all: Vec<PathBuf> = [".local/bin", ".volta/bin", ".bun/bin"].iter().map(|d| home.join(d)).collect();
+    all.extend(dirs::config_dir().map(|d| d.join("npm")));
+    all.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|d| d.is_absolute()));
     all
 }
 
@@ -84,24 +95,43 @@ fn below(dir: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
 }
 
-/// `Claude/claude-code/<version>/claude.app`, or one folder deeper.
+/// `Claude/claude-code/<version>/claude.exe`, or one folder deeper.
 fn of_the_app(home: &Path) -> Option<PathBuf> {
-    let versions = below(&home.join("Library/Application Support/Claude/claude-code"));
-    let folders = versions.flat_map(|v| below(&v).chain([v.clone()]).collect::<Vec<_>>());
-    let programs = folders.map(|d| d.join("claude.app/Contents/MacOS/claude")).filter(|p| p.is_file());
+    let (roots, program) = if cfg!(windows) {
+        // Installed as a package, the app sees its own copy of the usual folder.
+        let own = below(&home.join("AppData/Local/Packages")).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Claude_")));
+        let roots = own.map(|p| p.join("LocalCache/Roaming")).chain([home.join("AppData/Roaming")]).collect();
+        (roots, "claude.exe")
+    } else {
+        (vec![home.join("Library/Application Support")], "claude.app/Contents/MacOS/claude")
+    };
+    let versions = roots.iter().flat_map(|r| below(&r.join("Claude/claude-code")));
+    let programs = versions.flat_map(|v| below(&v).chain([v.clone()]).collect::<Vec<_>>()).map(|d| d.join(program)).filter(|p| p.is_file());
     programs.max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
 
 fn find(name: &str) -> Option<PathBuf> {
-    folders().into_iter().map(|d| d.join(name)).find(|p| p.exists())
+    // npm puts a script without an ending next to the one that Windows can run.
+    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    folders().into_iter().flat_map(|d| endings.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| p.exists())
 }
 
 /// What the command prints, or `None` if it does not start or takes too long.
 pub fn run(path: &Path, args: &[&str], env: &[(&str, &str)], patience: Duration) -> Option<String> {
     // A command that is a Node script needs to find Node.
     let mut search: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().chain(folders()).collect();
+    #[cfg(not(windows))]
     search.extend(["/usr/bin", "/bin"].map(PathBuf::from));
-    let mut child = Command::new(path)
+    search.retain(|d| std::env::join_paths([d]).is_ok());
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Or a black window would flash.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .args(args)
         .envs(env.iter().copied())
         .env("PATH", std::env::join_paths(search).ok()?)
@@ -150,12 +180,16 @@ mod tests {
 
     #[test]
     fn commands_are_run_with_a_limit() {
+        #[cfg(not(windows))]
         assert_eq!(run(Path::new("/bin/echo"), &["a", "b"], &[], PATIENCE).as_deref(), Some("a b\n"));
+        #[cfg(windows)]
+        assert_eq!(run(Path::new(r"C:\Windows\System32\cmd.exe"), &["/c", "echo a"], &[], PATIENCE).as_deref(), Some("a\r\n"));
         assert_eq!(run(Path::new("/no/such/command"), &["a", "b"], &[], PATIENCE), None);
         assert_eq!(Accounts { codex: Login::Out, ..Default::default() }.next_check().as_secs(), SOON);
         assert_eq!(Accounts { codex: Login::Missing, claude: Login::In }.next_check().as_secs(), RARELY);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn long_answers_and_slow_commands_are_no_trap() {
         let sh = |line: &str, wait| run(Path::new("/bin/sh"), &["-c", line], &[("WORD", "hello")], Duration::from_secs(wait));
@@ -176,9 +210,13 @@ mod tests {
             std::fs::File::options().write(true).open(&file).unwrap().set_modified(when).unwrap();
             file
         };
-        let [old, new] = ["2.1.9", "2.1.10/ab"].map(|v| format!("Library/Application Support/Claude/claude-code/{v}/claude.app/Contents/MacOS/claude"));
-        put(&old, 100);
-        let new = put(&new, 10);
+        let [old, new] = if cfg!(windows) {
+            ["AppData/Roaming/Claude/claude-code/2.1.9/claude.exe", "AppData/Local/Packages/Claude_x/LocalCache/Roaming/Claude/claude-code/2.1.10/ab/claude.exe"]
+        } else {
+            ["2.1.9", "2.1.10/ab"].map(|v| &*format!("Library/Application Support/Claude/claude-code/{v}/claude.app/Contents/MacOS/claude").leak())
+        };
+        put(old, 100);
+        let new = put(new, 10);
         let found = of_the_app(&home);
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(found, Some(new));

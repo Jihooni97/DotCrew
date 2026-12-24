@@ -10,7 +10,7 @@ use crate::notify;
 use crate::pixels::{self, Counts, Lights, Pixel};
 use crate::prices::CHECKED_ON;
 use crate::services::{self, Metrics};
-use crate::settings::{opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, SOUNDS};
+use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, SOUNDS};
 use crate::theme::*;
 use crate::ui::{amounts, bold, card, cost_text, load_color, model_name, pixel_bar, progress_bar, section_title};
 use egui::{Align, Align2, CornerRadius, FontId, Layout, RichText, Sense, Vec2};
@@ -92,7 +92,7 @@ impl DeckApp {
                     account_help(ui, lang, &title, hint, Help::Command(command));
                     ui.add_space(8.0);
                 } else if login == Login::Missing && !used {
-                    let title = if lang == Lang::Ko { format!("{name} 명령이 이 Mac에 없어요") } else { format!("The {name} command is not on this Mac") };
+                    let title = if lang == Lang::Ko { format!("{name} 명령이 {}에 없어요", here("이 Mac", "이 PC")) } else { format!("The {name} command is not on this {}", here("Mac", "PC")) };
                     let hint = tr(lang, "설치해서 쓰면 사용량이 여기에 쌓여요", "Install it, and what you use adds up here");
                     account_help(ui, lang, &title, hint, Help::Page(page));
                     return;
@@ -344,7 +344,7 @@ impl DeckApp {
                 let figure = crew::figure(self.figure_of(&p.name));
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    figure.paint(ui.painter(), rect);
+                    figure.paint(ui.painter(), rect, crate::crew::Pose::Sit, BG);
                     ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.set_min_width(190.0);
                         ui.add(egui::Label::new(RichText::new(&p.name).size(13.5)).truncate());
@@ -492,9 +492,13 @@ impl DeckApp {
             (Lights::Inside, tr(lang, "픽셀 안에 켜짐", "Lights inside")),
             (Lights::Beside, tr(lang, "픽셀 옆에 켜짐", "Lights beside")),
         ]
+        // The icon in the Windows taskbar is square, without room for lights next to the character.
+        .into_iter()
+        .filter(|(l, _)| !(cfg!(windows) && *l == Lights::Beside))
         .map(|(l, name)| {
             (l, name, samples.map(|(label, c)| (label, self.art(ui.ctx(), ArtKey::MenuBar(now, l, c)), c.waiting)))
-        });
+        })
+        .collect::<Vec<_>>();
         let now_time = ui.input(|i| i.time);
         let glitter = [
             (tr(lang, "쉬는 중", "Resting"), 0, 0),
@@ -510,7 +514,7 @@ impl DeckApp {
         let mut picked = None;
         card(ui, |ui| {
             section_title(ui, tr(lang, "픽셀", "Pixel"));
-            ui.label(RichText::new(tr(lang, "메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "Changes the menu bar, the Dock icon and the logo")).color(FAINT).size(11.0));
+            ui.label(RichText::new(tr(lang, here("메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "작업 표시줄 아이콘과 로고가 고른 픽셀로 바뀝니다"), here("Changes the menu bar, the Dock icon and the logo", "Changes the taskbar icons and the logo"))).color(FAINT).size(11.0));
             ui.add_space(6.0);
             // Two even rows of six at any window width.
             let width = ((ui.available_width() - 5.0 * 6.0) / 6.0).floor();
@@ -538,7 +542,7 @@ impl DeckApp {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(lang, "메뉴 막대 표시", "Menu bar style")).size(12.0).color(DIM));
+                ui.label(RichText::new(tr(lang, here("메뉴 막대 표시", "작업 표시줄 표시"), here("Menu bar style", "Taskbar style"))).size(12.0).color(DIM));
                 for (color, name) in [
                     (WORKING, tr(lang, "작업 중", "Working")),
                     (SLEEPING, tr(lang, "잠자는 중", "Sleeping")),
@@ -602,6 +606,7 @@ impl DeckApp {
         ui.columns(2, |cols| {
             card(&mut cols[0], |ui| {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
+                changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
                 changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
@@ -613,7 +618,7 @@ impl DeckApp {
                     let b = ui.selectable_value(&mut s.list_style, ListStyle::Grouped, tr(lang, "프로젝트끼리", "By project")).changed();
                     a || b
                 });
-                changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), tr(lang, "이 Mac에 있는 앱만 나와요", "Only apps on this Mac are listed"), |ui| {
+                changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), tr(lang, here("이 Mac에 있는 앱만 나와요", "이 PC에 있는 앱만 나와요"), here("Only apps on this Mac are listed", "Only apps on this PC are listed")), |ui| {
                     let mut c = false;
                     egui::ComboBox::from_id_salt("opener").selected_text(opener_name(&s.opener)).show_ui(ui, |ui| {
                         for (id, name) in &openers {
@@ -631,14 +636,18 @@ impl DeckApp {
                     let b = ui.selectable_value(&mut s.language, Lang::Ko, "한국어").changed();
                     a || b
                 });
-                changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, "메뉴 막대에 두기", "Keep in the menu bar"), tr(lang, "창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit"));
+                changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, here("메뉴 막대에 두기", "작업 표시줄에 두기"), here("Keep in the menu bar", "Keep in the taskbar")), tr(
+                    lang,
+                    here("창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 끌 때는 그 아이콘을 오른쪽 클릭하고 종료를 눌러요"),
+                    here("Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit", "Goes on watching next to the clock after you close the window. To quit, right-click that icon, then Quit"),
+                ));
                 changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
                 changed |= switch(ui, &mut s.look_for_updates, tr(lang, "새 버전 알려 주기", "Tell me about new versions"), tr(
                     lang,
                     "하루에 한 번 GitHub에 어떤 버전이 있는지 물어봐요. 기록이나 사용량은 보내지 않아요",
                     "Asks GitHub once a day which versions there are. Sends nothing about your work",
                 ));
-                changed |= row(ui, tr(lang, "Mac 재우지 않기", "Keep the Mac awake"), "", |ui| {
+                changed |= row(ui, tr(lang, here("Mac 재우지 않기", "PC 재우지 않기"), here("Keep the Mac awake", "Keep the PC awake")), "", |ui| {
                     let mut c = false;
                     let label = |m: KeepAwakeMode| match m {
                         KeepAwakeMode::Off => tr(lang, "안 함", "Never"),
@@ -657,8 +666,8 @@ impl DeckApp {
             card(&mut cols[1], |ui| {
                 section_title(ui, tr(lang, "알림", "Notifications"));
                 if notify::blocked() {
-                    ui.label(RichText::new(tr(lang, "macOS에서 DotCrew 알림이 꺼져 있어요", "DotCrew notifications are turned off in macOS")).color(WARN));
-                    if ui.button(tr(lang, "시스템 설정에서 켜기", "Turn on in System Settings")).clicked() {
+                    ui.label(RichText::new(tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"))).color(WARN));
+                    if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
                         notify::open_system_settings();
                     }
                     ui.add_space(6.0);
@@ -693,7 +702,7 @@ impl DeckApp {
                         c
                     });
                 }
-                changed |= switch(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), tr(lang, "정한 시간에는 알리지 않아요. macOS 집중 모드는 저절로 지켜져요", "No notifications in these hours. macOS Focus works by itself"));
+                changed |= switch(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), tr(lang, here("정한 시간에는 알리지 않아요. macOS 집중 모드는 저절로 지켜져요", "정한 시간에는 알리지 않아요"), here("No notifications in these hours. macOS Focus works by itself", "No notifications in these hours")));
                 if s.quiet_on {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
@@ -712,8 +721,8 @@ impl DeckApp {
                 ui.label(RichText::new(concat!("DotCrew ", env!("CARGO_PKG_VERSION"))).font(bold(14.0)));
                 let about = tr(
                     lang,
-                    "에이전트가 이 Mac에 남기는 기록만 읽고, 어디로도 보내지 않아요.",
-                    "Reads only what the agents write down on this Mac, and sends nothing anywhere.",
+                    here("에이전트가 이 Mac에 남기는 기록만 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록만 읽고, 어디로도 보내지 않아요."),
+                    here("Reads only what the agents write down on this Mac, and sends nothing anywhere.", "Reads only what the agents write down on this PC, and sends nothing anywhere."),
                 );
                 ui.label(RichText::new(about).color(DIM).size(12.0));
                 let thanks = tr(lang, "so-agentbar(MIT, © 2026 sotthang)에서 영감을 받았어요.", "Inspired by so-agentbar (MIT, © 2026 sotthang).");

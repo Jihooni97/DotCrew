@@ -1,25 +1,42 @@
+//! DotCrew shows what AI coding agents are doing and when it is your turn.
+
+// Without this, Windows opens a black window next to the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod accounts;
 mod app;
+#[cfg(any(windows, debug_assertions))]
+mod board;
+mod card;
 mod claude_link;
 mod cowork;
 mod crew;
 mod icons;
+mod install;
 mod limits;
 mod menubar;
 mod news;
 mod notify;
 mod pages;
-mod panel;
 mod pixels;
 mod prices;
+mod room;
 mod ui;
 mod monitor;
 mod services;
 mod settings;
+mod signed;
 mod theme;
 mod transcript;
 mod turn;
 mod updates;
+
+#[cfg(target_os = "macos")]
+#[path = "mac/mod.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "win/mod.rs"]
+mod os;
 
 use std::path::PathBuf;
 
@@ -32,23 +49,47 @@ fn app_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let mut screenshot: Option<PathBuf> = None;
+    let mut updated = false;
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--screenshot" && i + 1 < args.len() {
             screenshot = Some(PathBuf::from(&args[i + 1]));
             i += 1;
+        } else if args[i] == "--version" {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        } else if args[i] == install::UPDATED {
+            updated = true;
         } else if args[i] == "--export-icon" && i + 1 < args.len() {
+            #[cfg(not(windows))]
+            if args[i + 1].ends_with(".ico") {
+                // The icon of the Windows program, kept in assets.
+                std::fs::write(&args[i + 1], pixels::ico(pixels::Pixel::default()).expect("icon image")).expect("write the icon");
+                return Ok(());
+            }
             // Used by scripts/make-icon.sh to build the bundle's icon.
             let png = pixels::png(&pixels::tile(pixels::Pixel::default(), 1024, true)).expect("icon image");
             std::fs::write(&args[i + 1], png).expect("write the icon");
             return Ok(());
         } else if args[i] == "--screenshot-card" && i + 1 < args.len() {
-            // The card under the menu bar item, without opening it.
+            // The card under the menu bar item, or the Windows taskbar icon in all sizes, without opening it.
             std::fs::write(&args[i + 1], menubar::picture().expect("a picture")).expect("write the picture");
+            return Ok(());
+        } else if args[i] == "--screenshot-board" && i + 1 < args.len() {
+            // The card of the Windows icon at a scale such as 1.5, also on a Mac. Only for development.
+            #[cfg(debug_assertions)]
+            {
+                let scale = args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+                std::fs::write(&args[i + 1], board::png(&menubar::current().entries, scale).expect("a picture")).expect("write the picture");
+            }
             return Ok(());
         } else if args[i] == "--limits" {
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
             limits::take_status_line(&input, args.iter().any(|a| a == "--show"));
+            #[cfg(windows)]
+            if let Some([_, folder, old]) = args.iter().position(|a| a == "--then").and_then(|t| args.get(t..t + 3)) {
+                std::process::exit(claude_link::go_on(folder, old, &input));
+            }
             return Ok(());
         } else if args[i] == "--newest" {
             match updates::report() {
@@ -81,9 +122,9 @@ fn main() -> eframe::Result {
                 body: notify::summary("**테스트 알림** 잘 도착했어요. 이 문장은 보이지 않아야 해요."),
             };
             notify::send(note, sound);
-            // macOS answers on another thread.
+            // The system answers on another thread.
             std::thread::sleep(std::time::Duration::from_secs(2));
-            println!("{}", if notify::blocked() { "blocked by macOS" } else { "sent" });
+            println!("{}", if notify::blocked() { "blocked by the system" } else { "sent" });
             return Ok(());
         }
         i += 1;
@@ -96,6 +137,10 @@ fn main() -> eframe::Result {
         .with_min_inner_size([760.0, 520.0]);
 
     let shot_mode = screenshot.is_some();
+    #[cfg(windows)]
+    if !shot_mode && !os::start(updated) {
+        return Ok(());
+    }
     if shot_mode {
         viewport = viewport.with_active(false);
         #[cfg(target_os = "windows")]
@@ -104,6 +149,7 @@ fn main() -> eframe::Result {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
         persist_window: !shot_mode,
@@ -125,7 +171,17 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             // The design is dark only, so keep the title bar dark on a light Mac as well.
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
-            Ok(Box::new(app::DeckApp::new(cc, screenshot)))
+            // Pictures of another size, whatever size the window had last.
+            #[cfg(debug_assertions)]
+            if let Some((w, h)) = std::env::var("DOTCREW_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+            }
+            // As on a screen with fewer pixels.
+            #[cfg(debug_assertions)]
+            if let Some(scale) = std::env::var("DOTCREW_SCALE").ok().and_then(|s| s.parse().ok()) {
+                cc.egui_ctx.set_pixels_per_point(scale);
+            }
+            Ok(Box::new(app::DeckApp::new(cc, screenshot, updated)))
         }),
     )
 }

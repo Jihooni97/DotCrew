@@ -12,7 +12,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const PLACE: &str = "Library/Application Support/Claude/local-agent-mode-sessions";
+const PLACE: &str = if cfg!(windows) {
+    "AppData/Roaming/Claude/local-agent-mode-sessions"
+} else {
+    "Library/Application Support/Claude/local-agent-mode-sessions"
+};
 /// Shown as the project: a task has no folder of the person that we could name.
 pub const NAME: &str = "Cowork";
 
@@ -23,7 +27,14 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
 
 /// The places below `home` with transcripts of Cowork.
 pub fn places(home: &Path) -> Vec<PathBuf> {
-    let organizations = folders(&home.join(PLACE)).into_iter().flat_map(|account| folders(&account));
+    let mut roots = vec![home.join(PLACE)];
+    if cfg!(windows) {
+        // Installed from the Microsoft Store or as a package, the app sees its own copy of that folder.
+        let packages = folders(&home.join("AppData/Local/Packages")).into_iter();
+        let own = packages.filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Claude_")));
+        roots.extend(own.map(|p| p.join("LocalCache/Roaming/Claude/local-agent-mode-sessions")));
+    }
+    let organizations = roots.iter().flat_map(|r| folders(r)).flat_map(|account| folders(&account));
     let tasks = organizations.flat_map(|o| folders(&o));
     tasks.map(|t| t.join(".claude/projects")).filter(|p| p.is_dir()).collect()
 }

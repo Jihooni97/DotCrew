@@ -1,0 +1,190 @@
+//! What stands on the card of the menu bar item or of the Windows icon, and where.
+
+use crate::crew::Pose;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tone {
+    Turn,
+    Failed,
+    Working,
+    Sleeping,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Gauge {
+    pub agent: &'static str,
+    pub window: String,
+    pub percent: u8,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Part {
+    /// A session. The first line is the largest.
+    Card { figure: u32, tone: Tone, lines: Vec<String>, side: String },
+    /// A line that does something, such as "3 more".
+    Line { text: String },
+    /// Nothing to click.
+    Note { text: String },
+    Limits(Vec<Gauge>),
+    Open { text: String },
+    Quit { text: String },
+}
+
+/// A part and the name of what a click on it does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Entry {
+    pub id: String,
+    pub part: Part,
+}
+
+/// What a screen reader says.
+pub fn spoken(part: &Part) -> String {
+    match part {
+        Part::Card { lines, side, .. } => format!("{}, {side}", lines.join(", ")),
+        Part::Limits(g) => g.iter().map(|g| format!("{} {} {}%", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
+        Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
+    }
+}
+
+/// Measures and colors, the same on every system.
+pub const WIDTH: f64 = 340.0;
+pub const EDGE: f64 = 10.0;
+pub const INNER: f64 = 10.0;
+pub const GAP: f64 = 6.0;
+pub const FIGURE: f64 = 30.0;
+pub const LINE: f64 = 17.0;
+pub const RULE: f64 = 7.0;
+/// The height of the last line, with "open" and "quit".
+pub const LAST: f64 = 32.0;
+/// Pixels of a gauge.
+pub const CELLS: usize = 10;
+
+pub const BG: u32 = 0x271A18;
+pub const BORDER: u32 = 0x4F382F;
+pub const CARD: u32 = 0x33231F;
+pub const CARD_HOT: u32 = 0x48322B;
+pub const TEXT: u32 = 0xFFEFD8;
+pub const DIM: u32 = 0xD6BFAC;
+pub const FAINT: u32 = 0xB0968A;
+pub const TRACK: u32 = 0x48322B;
+
+/// Behind the time that an agent has been waiting, and the text on it. Nothing else has this color.
+pub const FIRE: u32 = 0xFF5A3C;
+pub const ON_FIRE: u32 = 0x2A1408;
+
+/// The colors of the title and of the state. What a session does shows in its figure and its words.
+pub fn inks(tone: Tone) -> (u32, u32) {
+    match tone {
+        Tone::Turn => (TEXT, ON_FIRE),
+        Tone::Failed | Tone::Working => (TEXT, DIM),
+        Tone::Sleeping => (DIM, FAINT),
+    }
+}
+
+pub fn pose(tone: Tone) -> Pose {
+    match tone {
+        Tone::Turn => Pose::Wave,
+        Tone::Failed => Pose::Down,
+        Tone::Working => Pose::Sit,
+        Tone::Sleeping => Pose::Sleep,
+    }
+}
+
+pub fn gauge_color(percent: u8) -> u32 {
+    match percent {
+        90.. => 0xFF9BA6,
+        70.. => 0xFFC27A,
+        _ => 0xFFD48A,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+fn height(part: &Part) -> f64 {
+    match part {
+        Part::Card { lines, .. } => 12.0 + LINE * lines.len().max(2) as f64,
+        Part::Line { .. } | Part::Note { .. } => 30.0,
+        Part::Limits(g) => 14.0 + gauge_top(g, g.len() - 1) + 20.0,
+        Part::Open { .. } | Part::Quit { .. } => LAST,
+    }
+}
+
+/// A little room between the agents.
+pub fn gauge_top(g: &[Gauge], i: usize) -> f64 {
+    let agents = (1..=i).filter(|k| g[*k].agent != g[k - 1].agent).count();
+    20.0 * i as f64 + 6.0 * agents as f64
+}
+
+/// Where everything goes, from the top, and how high the whole is.
+pub fn layout(entries: &[Entry]) -> (Vec<Area>, f64) {
+    let inner = WIDTH - 2.0 * EDGE;
+    let mut y = EDGE;
+    let mut last = 0.0;
+    let mut out = Vec::new();
+    for e in entries {
+        let h = height(&e.part);
+        let (x, w) = match e.part {
+            // The last two share a line, below a thin rule.
+            Part::Open { .. } => {
+                y += RULE;
+                (0.0, inner * 0.7)
+            }
+            Part::Quit { .. } => {
+                y = last;
+                (inner * 0.7, inner * 0.3)
+            }
+            _ => (0.0, inner),
+        };
+        out.push(Area { x: EDGE + x, y, w, h });
+        last = y;
+        y += h + GAP;
+    }
+    (out, y - GAP + EDGE)
+}
+
+/// The next or the last entry that can be chosen, for the arrow keys.
+pub fn step(entries: &[Entry], now: Option<&str>, by: isize) -> Option<String> {
+    let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).filter(|i| !i.is_empty()).collect();
+    let next = match now.and_then(|h| ids.iter().position(|i| *i == h)) {
+        Some(i) => (i as isize + by).rem_euclid(ids.len() as isize) as usize,
+        None if by > 0 => 0,
+        None => ids.len().checked_sub(1)?,
+    };
+    ids.get(next).map(|i| i.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, part: Part) -> Entry {
+        Entry { id: id.into(), part }
+    }
+
+    #[test]
+    fn parts_stand_below_each_other() {
+        let card = |n: usize| entry("x", Part::Card { figure: 1, tone: Tone::Working, lines: vec!["a".into(); n], side: String::new() });
+        let (r, high) = layout(&[card(1), card(3), entry("o", Part::Open { text: "o".into() }), entry("q", Part::Quit { text: "q".into() })]);
+        assert_eq!((r[0].h, r[1].h), (46.0, 63.0), "one line takes the room of two");
+        assert_eq!(r[1].y, EDGE + 46.0 + GAP);
+        assert_eq!(r[2].y, r[1].y + 63.0 + GAP + RULE);
+        assert_eq!(r[2].y, r[3].y, "open and quit share a line");
+        assert_eq!(r[2].x + r[2].w, r[3].x);
+        assert_eq!(high, r[3].y + LAST + EDGE);
+    }
+
+    #[test]
+    fn the_keys_go_around_and_skip_notes() {
+        let all = [entry("", Part::Note { text: "n".into() }), entry("o", Part::Open { text: "o".into() }), entry("q", Part::Quit { text: "q".into() })];
+        let go = |now, by| step(&all, now, by);
+        assert_eq!((go(None, 1).as_deref(), go(None, -1).as_deref()), (Some("o"), Some("q")));
+        assert_eq!((go(Some("q"), 1).as_deref(), go(Some("o"), -1).as_deref()), (Some("o"), Some("q")));
+        assert_eq!((step(&all[..1], None, 1), step(&[], None, -1)), (None, None));
+    }
+}

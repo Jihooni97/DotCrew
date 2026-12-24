@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -23,6 +23,11 @@ sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 arboard = { version = "3", default-features = false }
 memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Checks that a new version comes from the owner of DotCrew. "random" is only for making the key.
+ed25519-compact = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+ed25519-compact = { version = "2", features = ["random"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
@@ -37,6 +42,20 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 block2 = "0.6"
 objc2-user-notifications = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
+
+[target.'cfg(windows)'.dependencies]
+# Direct3D works on every PC, also in a virtual machine or over remote desktop, where OpenGL often does not.
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["std", "dx12"] }
+tray-icon = { version = "0.27", default-features = false }
+windows = { version = "0.62", features = [
+  "Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security",
+  "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [profile.release]
 opt-level = 2

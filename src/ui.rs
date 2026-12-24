@@ -2,15 +2,20 @@
 
 use crate::app::{ArtKey, DeckApp, Tab};
 use crate::icons::{self, icon_button, Icon};
+use crate::menubar;
 use crate::accounts::{Accounts, Login};
-use crate::crew;
+use crate::crew::{self, Pose};
+use crate::install::{Step, Trouble};
 use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
 use crate::notify;
+use crate::room::{self, Guest, Place};
 use crate::services;
-use crate::settings::{opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle};
+use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle};
+use crate::signed::Offer;
 use crate::theme::*;
 use crate::transcript::Tally;
 use crate::turn::Status;
+use crate::updates::Update;
 use egui::{Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use std::time::Duration;
 
@@ -19,16 +24,13 @@ pub fn bold(size: f32) -> FontId {
 }
 
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    Frame::NONE
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(14))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
+    let out = Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 16, bottom: 14 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    let r = out.response.rect;
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+    out.inner
 }
 
 pub fn section_title(ui: &mut egui::Ui, text: &str) {
@@ -37,31 +39,13 @@ pub fn section_title(ui: &mut egui::Ui, text: &str) {
 }
 
 pub fn progress_bar(ui: &mut egui::Ui, frac: f32, color: Color32, height: f32) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
-    let r = CornerRadius::same((height / 2.0) as u8);
-    ui.painter().rect_filled(rect, r, TRACK);
-    if frac > 0.0 {
-        let mut fill = rect;
-        fill.set_width((rect.width() * frac.clamp(0.0, 1.0)).max(height));
-        ui.painter().rect_filled(fill, r, color);
-    }
-}
-
-/// The text cursor: blinks while an agent is at work or waits for the person.
-pub fn cursor_block(ui: &mut egui::Ui, height: f32, t: f64, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(height * 0.5, height), Sense::hover());
-    let a = 0.35 + 0.65 * ((t * 3.6).sin() * 0.5 + 0.5) as f32;
-    ui.painter().rect_filled(rect, CornerRadius::same(1), color.linear_multiply(a));
-}
-
-/// The title of a session in the room that is left; the whole of it on hover. For right-to-left rows.
-fn title_label(ui: &mut egui::Ui, title: &str, size: f32, color: Color32) {
-    if !title.is_empty() {
-        ui.add_space(8.0);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(title).size(size).color(color)).truncate());
-        });
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let count = (rect.width() / (height + 2.0)).floor().max(1.0) as usize;
+    // Even a little shows as one pixel.
+    let lit = if frac > 0.0 { ((frac.min(1.0) * count as f32).round() as usize).max(1) } else { 0 };
+    for i in 0..count {
+        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * (height + 2.0), 0.0), Vec2::splat(height));
+        ui.painter().rect_filled(r, 1.0, if i < lit { color } else { TRACK });
     }
 }
 
@@ -74,6 +58,25 @@ pub fn pixel_bar(ui: &mut egui::Ui, percent: f64, color: Color32) {
         let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * STEP, 0.0), Vec2::splat(10.0));
         ui.painter().rect_filled(r, 2.0, if i < lit { color } else { TRACK });
     }
+}
+
+/// A button for what matters less, without a frame.
+fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(egui::Button::new(RichText::new(text).size(12.5).color(DIM)).frame(false)).clicked()
+}
+
+/// Whether there is something to open. The samples show the button as well.
+fn can_open(s: &Session) -> bool {
+    !s.project_path.is_empty() || cfg!(debug_assertions) && s.key.starts_with("demo-")
+}
+
+/// Two texts in one line, which is cut where it does not fit.
+fn two_tones(ui: &mut egui::Ui, first: &str, a: Color32, then: &str, b: Color32, size: f32) {
+    let format = |color| egui::text::TextFormat::simple(FontId::proportional(size), color);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(first, 0.0, format(a));
+    job.append(&then.replace('\n', " "), 7.0, format(b));
+    ui.add(egui::Label::new(job).truncate());
 }
 
 /// Activity of the last half hour as columns of pixels: the more happened in a step, the more light up.
@@ -148,6 +151,10 @@ impl eframe::App for DeckApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if crate::menubar::is_hidden() {
+            // `logic` goes on, woken by every new look at the sessions.
+            return ctx.request_repaint_after(Duration::from_millis(1000));
+        }
         let (snap, accounts, metrics) = {
             let s = self.shared.lock().unwrap();
             (s.snapshot.clone(), s.accounts, s.metrics.clone())
@@ -165,34 +172,46 @@ impl eframe::App for DeckApp {
             .exact_size(84.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::NONE.fill(RAIL).inner_margin(Margin::symmetric(10, 16)))
+            .frame(Frame::NONE.fill(BG).inner_margin(Margin::symmetric(10, 16)))
             .show(ui, |ui| self.rail(ui, &snap));
 
-        egui::Panel::top("top")
-            .exact_size(60.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 24, right: 20, top: 16, bottom: 4 }))
-            .show(ui, |ui| self.top_bar(ui, &snap, accounts));
-
-        egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 24, right: 20, top: 6, bottom: 16 }))
-            .show(ui, |ui| {
+        const SIDES: Margin = Margin { left: 24, right: 24, top: 10, bottom: 16 };
+        // Above the title when there is no room above it.
+        const ALONE: i8 = 18;
+        egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
+            if self.tab == Tab::Sessions {
+                // The room goes away with the list, so that a long one has all the space.
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if self.settings.show_room {
+                        self.room(ui, &snap);
+                    }
+                    let top = if self.settings.show_room { SIDES.top } else { ALONE };
+                    Frame::NONE.inner_margin(Margin { top, ..SIDES }).show(ui, |ui| {
+                        self.top_bar(ui, &snap, accounts);
+                        ui.add_space(4.0);
+                        self.update_line(ui);
+                        self.sessions_tab(ui, &snap);
+                    });
+                });
+                return;
+            }
+            Frame::NONE.inner_margin(Margin { top: ALONE, ..SIDES }).show(ui, |ui| {
+                self.top_bar(ui, &snap, accounts);
+                ui.add_space(4.0);
                 self.update_line(ui);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                    Tab::Sessions => self.sessions_tab(ui, &snap),
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
                     Tab::Stats => self.stats_tab(ui, &snap),
                     Tab::Tools => self.tools_tab(ui, &metrics),
                     Tab::Settings => self.settings_tab(ui),
+                    Tab::Sessions => {}
                 });
             });
+        });
 
-        if snap.sessions.iter().any(|s| s.status.is_active()) {
-            ctx.request_repaint_after(Duration::from_millis(50));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(1000));
-        }
+        // The room moves a few times a second, but only while somebody may look at it.
+        let moves = self.tab == Tab::Sessions && self.settings.show_room && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
+        ctx.request_repaint_after(Duration::from_secs_f64(if moves { 1.0 / room::PACE } else { 1.0 }));
         self.screenshot_step(&ctx);
     }
 }
@@ -204,28 +223,220 @@ impl DeckApp {
         egui::Image::new(tex).paint_at(ui, rect);
     }
 
-    /// One line about a new version, until the person closes it.
+    /// Everyone at the place of their session. A click opens the project.
+    fn room(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let place = |s: &Session| match s.status {
+            Status::YourTurn => Place::Asks,
+            Status::Failed => Place::Fell,
+            Status::Working => Place::Works,
+            Status::Done => Place::Done,
+            Status::Resting => Place::Rests,
+        };
+        let guests: Vec<Guest> = snap.sessions.iter().map(|s| Guest { figure: self.figure_of(&s.project_name), place: place(s) }).collect();
+        // Whole screen pixels, and less of them in a low window.
+        let scale = ui.ctx().pixels_per_point();
+        let cell = (if ui.ctx().content_rect().height() < 620.0 { 4.0 } else { 5.0 } * scale).round() / scale;
+        let wide = (ui.available_width() / cell).ceil().max(1.0) as usize;
+        let tick = if menubar::may_move() { (ui.input(|i| i.time) * room::PACE) as u64 } else { 0 };
+        let size = Vec2::new(wide as f32, room::HIGH as f32) * cell;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
+
+        let now = (guests, wide, tick);
+        if self.room.as_ref().is_none_or(|(was, _)| *was != now) {
+            let img = room::draw(&now.0, wide, tick);
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
+            match &mut self.room {
+                Some((was, tex)) => {
+                    tex.set(image, egui::TextureOptions::NEAREST);
+                    *was = now;
+                }
+                None => self.room = Some((now, ui.ctx().load_texture("room", image, egui::TextureOptions::NEAREST))),
+            }
+        }
+        let Some(((guests, ..), tex)) = &self.room else { return };
+        let shown = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        shown.image(tex.id(), egui::Rect::from_min_size(rect.min, size), all, Color32::WHITE);
+
+        for (s, at) in snap.sessions.iter().zip(room::places(guests, wide)) {
+            let Some((x, y)) = at else { continue };
+            let spot = egui::Rect::from_min_size(rect.min + Vec2::new(x as f32 - 1.0, y as f32 - 1.0) * cell, Vec2::new(11.0, 9.0) * cell);
+            let resp = ui.interact(spot, ui.scope_id().with(("guest", &s.key)), Sense::click());
+            let tip = format!("{}\n{}", s.project_name, self.state_text(s));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            let resp = resp.on_hover_text(tip);
+            if !s.project_path.is_empty() && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                services::open_project(&s.project_path, &self.settings.opener);
+            }
+        }
+    }
+
+    /// What a session does, in a few words.
+    fn state_text(&self, s: &Session) -> String {
+        match s.status {
+            Status::Failed => self.t("에러로 멈췄어요", "Stopped by an error").into(),
+            Status::Done => self.t("다 했어요", "Finished").into(),
+            Status::Resting => self.t("쉬는 중", "Resting").into(),
+            Status::YourTurn | Status::Working => s.activity.clone(),
+        }
+    }
+
+    /// The title of the sessions page.
+    fn headline(&self, snap: &Snapshot) -> String {
+        let count = |f: fn(Status) -> bool| snap.sessions.iter().filter(|s| f(s.status)).count();
+        match (count(Status::needs_you), self.ko()) {
+            (0, _) if count(|s| s == Status::Working) > 0 => self.t("다들 알아서 일하고 있어요", "Everyone works on their own").into(),
+            (0, _) => self.t("모두 쉬는 중이에요", "The crew is off duty").into(),
+            (n, true) => match n {
+                1 => "하나가 기다리고 있어요".into(),
+                2 => "둘이 기다리고 있어요".into(),
+                3 => "셋이 기다리고 있어요".into(),
+                4 => "넷이 기다리고 있어요".into(),
+                _ => format!("{n}개가 기다리고 있어요"),
+            },
+            (1, false) => "One is waiting for you".into(),
+            (n, false) => format!("{n} are waiting for you"),
+        }
+    }
+
+    /// A new version, until the person closes it: one line, or what is new and the button to install it.
     fn update_line(&mut self, ui: &mut egui::Ui) {
-        let Some(update) = self.update().filter(|u| u.name() != self.store.update_closed) else { return };
+        let step = *self.install.lock().unwrap();
+        let found = self.update().filter(|u| self.update_open || step != Step::Rest || u.name() != self.store.update_closed);
+        let Some(update) = found else { return self.updated_line(ui) };
+        if self.update_open || step != Step::Rest {
+            if let Some(offer) = update.offer.clone() {
+                return self.update_card(ui, &update, offer, step);
+            }
+        }
+        let text = if self.ko() { format!("DotCrew {} 버전이 나왔어요", update.name()) } else { format!("DotCrew {} is out", update.name()) };
+        let label = if update.offer.is_some() { self.t("업데이트", "Update") } else { self.t("받으러 가기", "Get it") };
+        let (go, close) = self.note_line(ui, &text, Some(label));
+        if go {
+            crate::updates::open(&update.opens());
+        }
+        if close {
+            self.close_update(&update);
+        }
+    }
+
+    fn close_update(&mut self, update: &Update) {
+        self.update_open = false;
+        *self.install.lock().unwrap() = Step::Rest;
+        self.store.update_closed = update.name();
+        if self.shot_path.is_none() {
+            self.store.save();
+        }
+    }
+
+    /// Right after an update.
+    fn updated_line(&mut self, ui: &mut egui::Ui) {
+        if self.updated {
+            let own = env!("CARGO_PKG_VERSION");
+            let text = if self.ko() { format!("DotCrew {own} 버전으로 업데이트했어요") } else { format!("DotCrew is now version {own}") };
+            self.updated = !self.note_line(ui, &text, None).1;
+        }
+    }
+
+    /// Says whether its button and "close" were clicked.
+    fn note_line(&self, ui: &mut egui::Ui, text: &str, button: Option<&str>) -> (bool, bool) {
+        let (mut go, mut close) = (false, false);
         Frame::NONE.fill(CARD_HI).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let text = if self.ko() { format!("DotCrew {} 버전이 나왔어요", update.name()) } else { format!("DotCrew {} is out", update.name()) };
                 ui.label(RichText::new(text).size(13.5).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new(self.t("닫기", "Close")).size(12.5).color(DIM)).frame(false)).clicked() {
-                        self.store.update_closed = update.name();
-                        if self.shot_path.is_none() {
-                            self.store.save();
-                        }
-                    }
+                    close = quiet_button(ui, self.t("닫기", "Close"));
                     ui.add_space(6.0);
-                    if ui.button(self.t("받으러 가기", "Get it")).clicked() {
-                        services::open_page(&update.page());
-                    }
+                    go = button.is_some_and(|b| ui.button(b).clicked());
                 });
             });
         });
         ui.add_space(10.0);
+        (go, close)
+    }
+
+    fn update_card(&mut self, ui: &mut egui::Ui, update: &Update, offer: Offer, step: Step) {
+        let (mut install, mut close) = (false, false);
+        Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let title = if self.ko() { format!("DotCrew {} 버전", update.name()) } else { format!("DotCrew {}", update.name()) };
+            ui.label(RichText::new(title).font(bold(16.0)).color(TEXT));
+            ui.add_space(4.0);
+            for line in if self.ko() { &offer.ko } else { &offer.en } {
+                ui.horizontal_top(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 18.0), Sense::hover());
+                    ui.painter().rect_filled(egui::Rect::from_center_size(dot.center(), Vec2::splat(5.0)), 1.0, ACCENT);
+                    ui.add(egui::Label::new(RichText::new(line).size(13.5).color(DIM)).wrap());
+                });
+            }
+            ui.add_space(10.0);
+            match step {
+                Step::Loading(part) => {
+                    ui.horizontal(|ui| {
+                        pixel_bar(ui, f64::from(part) * 100.0, ACCENT);
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(format!("{} {:.0}%", self.t("받는 중", "Downloading"), part * 100.0)).size(13.0).color(TEXT));
+                    });
+                }
+                Step::Placing | Step::Done => {
+                    ui.horizontal(|ui| {
+                        pixel_bar(ui, 100.0, ACCENT);
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(self.t("바꾸는 중이에요. 곧 새 버전이 켜져요", "Installing. The new version opens in a moment")).size(13.0).color(TEXT));
+                    });
+                }
+                Step::Rest | Step::Failed(_) => {
+                    if let Step::Failed(trouble) = step {
+                        ui.add(egui::Label::new(RichText::new(self.trouble_text(trouble)).size(13.0).color(ERR)).wrap());
+                        ui.add_space(8.0);
+                    }
+                    ui.horizontal(|ui| {
+                        // A folder that cannot be changed stays like that.
+                        if step != Step::Failed(Trouble::Place) {
+                            let label = if step == Step::Rest { self.t("지금 업데이트", "Update now") } else { self.t("다시 해 보기", "Try again") };
+                            let button = egui::Button::new(RichText::new(label).font(bold(13.5)).color(BG)).fill(ACCENT);
+                            install = ui.add(button).clicked();
+                            ui.add_space(6.0);
+                        }
+                        if ui.button(self.t("페이지 보기", "Open the page")).clicked() {
+                            services::open_page(&update.page());
+                        }
+                        ui.add_space(6.0);
+                        close = quiet_button(ui, self.t("나중에", "Later"));
+                    });
+                    if step == Step::Rest {
+                        ui.add_space(6.0);
+                        let text = self.t("DotCrew가 새 버전을 받아 바꾸고 다시 켜져요. 설정은 그대로예요", "DotCrew gets the new version and starts again. Your settings stay");
+                        ui.label(RichText::new(text).size(12.0).color(FAINT));
+                    }
+                }
+            }
+        });
+        ui.add_space(10.0);
+        if install {
+            crate::install::start(update.clone(), offer, self.install.clone(), ui.ctx().clone());
+        }
+        if close {
+            self.close_update(update);
+        }
+        if step.is_busy() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn trouble_text(&self, trouble: Trouble) -> &'static str {
+        match trouble {
+            Trouble::Network => self.t("파일을 받지 못했어요. 인터넷 연결을 확인해 주세요", "The download did not work. Check your internet connection"),
+            Trouble::Signature => self.t(
+                "받은 파일이 알려진 파일과 달라서 설치하지 않고 지웠어요",
+                "The file is not the one that was announced, so it was deleted and not installed",
+            ),
+            Trouble::Place => self.t(
+                here("지금 있는 위치에서는 바꿀 수 없어요. DotCrew를 응용 프로그램 폴더로 옮기거나 페이지에서 받아 주세요", "이 폴더에서는 바꿀 수 없어요. 페이지에서 받아 주세요"),
+                here("DotCrew cannot be changed where it is. Move it to the Applications folder, or get the new version from the page", "This folder cannot be changed. Get the new version from the page"),
+            ),
+            Trouble::Start => self.t("새 버전이 켜지지 않아서 지금 버전을 그대로 두었어요", "The new version did not start, so this one stays"),
+        }
     }
 
     fn rail(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
@@ -244,13 +455,14 @@ impl DeckApp {
             for (tab, icon, label, badge) in items {
                 let sel = self.tab == tab;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(64.0, 56.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, sel, label));
                 let p = ui.painter();
                 if sel {
-                    p.rect_filled(rect, CornerRadius::same(12), RAIL_SELECTED);
+                    p.rect_filled(rect, CornerRadius::same(12), CONTROL);
                 } else if resp.hovered() {
-                    p.rect_filled(rect, CornerRadius::same(12), RAIL_SELECTED.linear_multiply(0.5));
+                    p.rect_filled(rect, CornerRadius::same(12), CARD);
                 }
-                let col = if sel { RAIL_TEXT } else { RAIL_DIM };
+                let col = if sel { TEXT } else { FAINT };
                 icons::paint(p, icon, egui::Rect::from_center_size(rect.center() - Vec2::new(0.0, 9.0), Vec2::splat(20.0)), col);
                 p.text(
                     rect.center() + Vec2::new(0.0, 14.0),
@@ -261,7 +473,7 @@ impl DeckApp {
                 );
                 if badge > 0 {
                     let bc = rect.right_top() + Vec2::new(-14.0, 10.0);
-                    p.circle_filled(bc, 8.5, BRAND);
+                    p.rect_filled(egui::Rect::from_center_size(bc, Vec2::splat(16.0)), 4.0, BRAND);
                     p.text(bc, Align2::CENTER_CENTER, badge.to_string(), bold(11.0), ON_BRAND);
                 }
                 if resp.clicked() {
@@ -272,9 +484,9 @@ impl DeckApp {
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 let mode = self.settings.keep_awake;
                 let (icon, col, on) = match mode {
-                    KeepAwakeMode::Off => (Icon::CupEmpty, RAIL_DIM, false),
-                    KeepAwakeMode::DuringSessions => (Icon::CupHot, RAIL_TEXT, false),
-                    KeepAwakeMode::Always => (Icon::CupHot, RAIL_TEXT, true),
+                    KeepAwakeMode::Off => (Icon::CupEmpty, FAINT, false),
+                    KeepAwakeMode::DuringSessions => (Icon::CupHot, TEXT, false),
+                    KeepAwakeMode::Always => (Icon::CupHot, TEXT, true),
                 };
                 let hover = match (mode, self.ko()) {
                     (KeepAwakeMode::Off, true) => "잠자기 방지: 꺼짐",
@@ -298,16 +510,14 @@ impl DeckApp {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
         ui.horizontal(|ui| {
-            let mine = snap.sessions.iter().filter(|s| s.status.needs_you()).count();
             let title: String = match self.tab {
-                Tab::Sessions if mine > 0 => format!("{} {mine}", self.t("내 차례", "Your turn")),
-                Tab::Sessions => self.t("내 차례 없음", "Nothing needs you").into(),
+                Tab::Sessions => self.headline(snap),
                 Tab::Usage => self.t("사용량", "Usage").into(),
                 Tab::Stats => self.t("최근 7일", "Last 7 days").into(),
                 Tab::Tools => self.t("도구", "Tools").into(),
                 Tab::Settings => self.t("설정", "Settings").into(),
             };
-            ui.label(RichText::new(title).font(bold(22.0)).color(TEXT));
+            ui.label(RichText::new(title).font(bold(20.0)).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let pin = self.settings.on_top;
                 let tip = self.t("항상 위에 표시", "Keep window on top");
@@ -339,11 +549,22 @@ impl DeckApp {
                     let Some(l) = limits else { continue };
                     let Some(text) = l.text(now, lang) else { continue };
                     any = true;
-                    let most = l.windows.iter().filter(|w| w.left(now).is_some()).map(|w| w.used).fold(0.0, f64::max);
-                    let tip = self.t("쓴 한도. 자세한 것은 사용량에 있어요", "Limits used. Usage has the details");
-                    let color = if most >= 70.0 { load_color(most) } else { DIM };
-                    ui.label(RichText::new(format!("{name} {text}")).size(12.5).color(color)).on_hover_text(tip);
-                    ui.add_space(6.0);
+                    // Room for one: the fullest. All of them show under the pointer.
+                    let windows = l.windows.iter().filter(|w| w.left(now).is_some());
+                    let Some(most) = windows.max_by(|a, b| a.used.total_cmp(&b.used)) else { continue };
+                    let tip = format!("{name} {text}\n{}", self.t("쓴 한도. 자세한 것은 사용량에 있어요", "Limits used. Usage has the details"));
+                    ui.add_space(8.0);
+                    let shown = ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        ui.label(RichText::new(format!("{:.0}%", most.used)).size(12.5).color(if most.used >= 70.0 { load_color(most.used) } else { DIM }));
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(48.0, 4.0), Sense::hover());
+                        for i in 0..10 {
+                            let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 5.0, 0.0), Vec2::new(3.5, 4.0));
+                            ui.painter().rect_filled(r, 0, if (i as f64) < (most.used / 10.0).ceil() { load_color(most.used) } else { TRACK });
+                        }
+                        ui.label(RichText::new(format!("{name} {}", most.name(lang))).size(12.5).color(DIM));
+                    });
+                    shown.response.on_hover_text(tip);
                 }
                 let today = snap.stats.today();
                 if today.tokens() > 0 && !any {
@@ -369,34 +590,21 @@ impl DeckApp {
             self.empty_state(ui, snap);
             return;
         }
-        let t = ui.input(|i| i.time);
         for s in snap.sessions.iter().filter(|s| s.status.needs_you()) {
-            self.turn_card(ui, s, t);
-            ui.add_space(4.0);
+            self.waiting_row(ui, s);
         }
-        let groups = [
-            (self.t("알아서 진행 중", "Working on their own"), &[Status::Working][..]),
-            (self.t("응답 완료", "Finished, ready for more"), &[Status::Done][..]),
-            (self.t("쉬는 중", "Resting"), &[Status::Resting][..]),
-        ];
-        for (title, wanted) in groups {
-            let mut list: Vec<&Session> = snap.sessions.iter().filter(|s| wanted.contains(&s.status)).collect();
-            if list.is_empty() {
-                continue;
-            }
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        ui.add_space(8.0);
+        for wanted in [Status::Working, Status::Done, Status::Resting] {
+            let mut list: Vec<&Session> = snap.sessions.iter().filter(|s| s.status == wanted).collect();
             // "Grouped" keeps the sessions of one project next to each other, newest project first.
             if self.settings.list_style == ListStyle::Grouped {
                 let order: Vec<String> = list.iter().map(|s| s.project_name.clone()).collect();
                 list.sort_by_key(|s| order.iter().position(|n| *n == s.project_name));
             }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).font(bold(12.5)).color(DIM));
-                ui.label(RichText::new(list.len().to_string()).size(12.5).color(FAINT));
-            });
-            ui.add_space(2.0);
             for s in list {
-                self.session_row(ui, s, t);
+                self.session_row(ui, s);
             }
         }
         ui.add_space(16.0);
@@ -412,9 +620,9 @@ impl DeckApp {
     }
 
     /// The figure of a project; a click opens the picker under this session.
-    fn figure_button(&mut self, ui: &mut egui::Ui, s: &Session, size: f32) {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect);
+    fn figure_button(&mut self, ui: &mut egui::Ui, s: &Session, rect: egui::Rect, pose: Pose) {
+        let resp = ui.interact(rect, ui.scope_id().with(("figure", &s.key)), Sense::click());
+        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, BG);
         let tip = self.t("다른 모습으로 바꾸기", "Choose another figure");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
         if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -422,57 +630,55 @@ impl DeckApp {
         }
     }
 
-    fn turn_card(&mut self, ui: &mut egui::Ui, s: &Session, t: f64) {
-        let ko = self.ko();
+    /// A session that needs the person: what it says is the largest.
+    fn waiting_row(&mut self, ui: &mut egui::Ui, s: &Session) {
         let failed = s.status == Status::Failed;
-        let (fill, dim) = if failed { (ERR_BG, ERR) } else { (BRAND, ON_BRAND_DIM) };
-        let ink = if failed { TEXT } else { ON_BRAND };
-        Frame::NONE.fill(fill).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 13, bottom: 6 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 3.0;
-            // As high as the button from the start, so that everything has the same middle.
-            ui.spacing_mut().interact_size.y = 32.0;
             ui.horizontal(|ui| {
-                ui.spacing_mut().interact_size.y = 18.0;
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                icons::paint(ui.painter(), Icon::Dot, r, if failed { ERR } else { ON_BRAND });
-                self.figure_button(ui, s, 24.0);
-                ui.label(RichText::new(&s.project_name).font(bold(18.0)).color(ink));
+                ui.spacing_mut().item_spacing.x = 14.0;
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 42.0), Sense::hover());
+                self.figure_button(ui, s, rect, if failed { Pose::Down } else { Pose::Wave });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !s.project_path.is_empty() || cfg!(debug_assertions) && s.key.starts_with("demo-") {
+                    if can_open(s) {
                         let label = if s.project_path == services::CLAUDE_APP { self.t("Claude 열기", "Open Claude") } else { self.t("프로젝트 열기", "Open project") };
-                        let label = RichText::new(label).font(bold(13.0)).color(if failed { BG } else { BRAND });
-                        let b = egui::Button::new(label).fill(ink).stroke(Stroke::NONE).min_size(Vec2::new(0.0, 32.0));
+                        let label = RichText::new(label).font(bold(13.0)).color(if failed { TEXT } else { ON_BRAND });
+                        let b = egui::Button::new(label).min_size(Vec2::new(0.0, 32.0));
+                        let b = if failed { b.fill(BG).stroke(Stroke::new(1.0, CONTROL_BORDER)) } else { b.fill(BRAND).stroke(Stroke::NONE) };
                         if ui.add(b).on_hover_text(self.open_tip(s)).clicked() {
                             services::open_project(&s.project_path, &self.settings.opener);
                         }
                     }
-                    let when = match s.waiting_since {
-                        Some(at) if !failed => fmt_waited(at, ko),
-                        _ => fmt_ago(s.modified, ko),
-                    };
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(when).size(13.0).color(dim));
-                    title_label(ui, &s.title, 14.0, ink);
+                    let detail = if failed { &s.last_text } else { &s.ask_detail }.replace('\n', " ");
+                    let mono = |size| FontId::monospace(size);
+                    let long = ui.painter().layout_no_wrap(detail.clone(), mono(12.0), FAINT).size().x;
+                    // A short command stands next to the question, a long one gets a line of its own.
+                    let beside = !detail.is_empty() && long < (ui.available_width() - 260.0).min(300.0);
+                    if beside {
+                        ui.label(RichText::new(&detail).font(mono(12.0)).color(FAINT));
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        if beside || detail.is_empty() {
+                            // Both lines in the middle of the figure.
+                            ui.add_space(1.0);
+                        }
+                        ui.add(egui::Label::new(RichText::new(self.state_text(s)).font(bold(16.5)).color(TEXT)).truncate());
+                        let when = match s.waiting_since {
+                            Some(at) if !failed => fmt_waited(at, self.ko()),
+                            _ => fmt_ago(s.modified, self.ko()),
+                        };
+                        let rest = if s.title.is_empty() { when } else { format!("{}, {when}", s.title) };
+                        two_tones(ui, &s.project_name, DIM, &rest, FAINT, 13.0);
+                        if !beside && !detail.is_empty() {
+                            let line = ui.add(egui::Label::new(RichText::new(&detail).font(mono(12.0)).color(FAINT)).truncate());
+                            line.on_hover_text(&detail);
+                        }
+                    });
                 });
             });
-            ui.spacing_mut().interact_size.y = 18.0;
-            ui.horizontal(|ui| {
-                ui.add_space(28.0);
-                let line = if failed { self.t("에러로 멈췄어요", "Stopped by an error") } else { s.activity.as_str() };
-                ui.label(RichText::new(line).size(14.5).color(if failed { ERR } else { ON_BRAND }));
-                if !failed {
-                    cursor_block(ui, 15.0, t, ON_BRAND);
-                }
-            });
-            let detail = if failed { &s.last_text } else { &s.ask_detail };
-            if !detail.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(28.0);
-                    let text = RichText::new(detail.replace('\n', " ")).monospace().size(12.0).color(dim);
-                    ui.add(egui::Label::new(text).truncate());
-                });
-            }
         });
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
             self.figure_picker(ui, &s.project_name);
@@ -493,7 +699,7 @@ impl DeckApp {
                     if n == now || resp.hovered() {
                         ui.painter().rect_filled(rect, CornerRadius::same(8), if n == now { SELECTED } else { CARD_HI });
                     }
-                    crew::figure(n).paint(ui.painter(), rect.shrink(5.0));
+                    crew::figure(n).paint(ui.painter(), rect.shrink(5.0), Pose::Sit, BG);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         picked = Some(n);
                     }
@@ -512,101 +718,102 @@ impl DeckApp {
         ui.add_space(6.0);
     }
 
-    fn session_row(&mut self, ui: &mut egui::Ui, s: &Session, t: f64) {
-        let lang = self.settings.language;
+    /// A session that needs nothing: one line. A click shows more about it.
+    fn session_row(&mut self, ui: &mut egui::Ui, s: &Session) {
         let ko = self.ko();
-        let working = s.status == Status::Working;
         let quiet = s.status == Status::Resting;
-        let mark = if s.open || working { status_color(s.status) } else { IDLE };
-        let open_subs = !*self.collapsed.get(&s.key).unwrap_or(&false);
-        let out = Frame::NONE.inner_margin(Margin { left: 2, right: 0, top: 10, bottom: 11 }).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 5.0;
-            // As high as the activity picture from the start, so that everything has the same middle.
-            ui.spacing_mut().interact_size.y = 24.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().interact_size.y = 16.0;
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
-                icons::paint(ui.painter(), Icon::Dot, r, mark);
-                self.figure_button(ui, s, 20.0);
-                ui.label(RichText::new(&s.project_name).font(bold(14.0)).color(if quiet { DIM } else { TEXT }));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if s.project_path.is_empty() {
-                        ui.add_space(26.0);
-                    } else {
-                        let tip = self.open_tip(s);
-                        if icon_button(ui, Icon::Open, 14.0, DIM, false, &tip).clicked() {
-                            services::open_project(&s.project_path, &self.settings.opener);
-                        }
-                    }
-                    // fixed width, so the activity lines of all rows start at the same place
-                    ui.allocate_ui_with_layout(Vec2::new(62.0, 18.0), Layout::right_to_left(Align::Center), |ui| {
-                        ui.set_min_width(62.0);
-                        ui.label(RichText::new(fmt_ago(s.modified, ko)).size(12.0).color(FAINT));
-                    });
-                    let hint = tr(lang, "최근 30분 활동", "Activity in the last 30 minutes");
-                    activity_pixels(ui, &s.pulse, mark, hint);
-                    title_label(ui, &s.title, 13.5, if quiet { DIM } else { TEXT });
-                });
-            });
-            ui.spacing_mut().interact_size.y = 16.0;
-            if working {
-                ui.horizontal(|ui| {
-                    ui.add_space(23.0);
-                    ui.label(RichText::new(&s.activity).size(13.0).color(DIM));
-                    cursor_block(ui, 13.0, t, TEXT);
-                });
+        let open = self.details.contains(&s.key);
+        let answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
+        let high = if answer.is_empty() { 34.0 } else { 54.0 };
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::click());
+        if resp.hovered() || open {
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
+        }
+        let state = self.state_text(s);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}, {state}", s.project_name, s.title)));
+
+        // From both sides to the middle, where the title takes what is left.
+        let line = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 34.0));
+        let part = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.top()), egui::pos2(to, line.bottom()));
+        let (left, right) = (line.left(), line.right());
+        let figure = egui::Rect::from_center_size(part(left, left + 40.0).center(), Vec2::new(40.0, 20.0));
+        let put = |rect: egui::Rect, text: &str, font: FontId, color: Color32, align: Align2| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.0));
+            let galley = ui.painter().layout_job(job);
+            let at = align.align_size_within_rect(galley.size(), rect).min;
+            ui.painter().galley(at, galley, color);
+        };
+        let ink = if quiet { DIM } else { TEXT };
+        put(part(left + 54.0, left + 184.0), &s.project_name, bold(13.5), ink, Align2::LEFT_CENTER);
+        put(part(right - 122.0, right - 60.0), &fmt_ago(s.modified, ko), FontId::proportional(12.0), FAINT, Align2::RIGHT_CENTER);
+        put(part(right - 244.0, right - 124.0), &state, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        let title = if s.helpers.is_empty() {
+            s.title.clone()
+        } else {
+            format!("{}{} {}", if s.title.is_empty() { String::new() } else { format!("{} · ", s.title) }, self.t("도우미", "Helpers"), s.helpers.len())
+        };
+        put(part(left + 194.0, right - 256.0), &title, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        if !answer.is_empty() {
+            let below = egui::Rect::from_min_max(egui::pos2(left + 54.0, line.bottom() - 6.0), egui::pos2(right - 60.0, rect.bottom() - 4.0));
+            put(below, &answer, FontId::proportional(13.0), TEXT, Align2::LEFT_CENTER);
+        }
+        self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
+
+        let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, line.center().y), Vec2::splat(24.0));
+        if can_open(s) {
+            let tip = self.open_tip(s);
+            // A child of its own, so that the next row does not move up to it.
+            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, DIM, false, &tip);
+            if hit.clicked() {
+                services::open_project(&s.project_path, &self.settings.opener);
             }
-            let answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
-            if !answer.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(23.0);
-                    ui.add(egui::Label::new(RichText::new(answer).size(13.5).color(TEXT)).truncate());
-                });
-            }
-            ui.horizontal(|ui| {
-                ui.add_space(23.0);
-                let mut parts = vec![s.origin.clone()];
-                if !s.model.is_empty() {
-                    parts.push(model_name(&s.model));
-                }
-                if s.spent.tokens() > 0 {
-                    parts.push(amounts(&s.spent, lang));
-                }
-                let line = ui.label(RichText::new(parts.join(" · ")).size(12.0).color(FAINT));
-                if s.helpers_spent.tokens() > 0 {
-                    let part = amounts(&s.helpers_spent, lang);
-                    line.on_hover_text(if ko { format!("도우미가 쓴 {part} 포함") } else { format!("Includes {part} of its helpers") });
-                }
-            });
-            if !s.helpers.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(23.0);
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                    icons::paint(ui.painter(), if open_subs { Icon::ChevronDown } else { Icon::ChevronRight }, r, TEXT);
-                    let label = format!("{} {}", tr(lang, "도우미", "Helpers"), s.helpers.len());
-                    let b = egui::Button::new(RichText::new(label).size(12.0).color(TEXT)).frame(false);
-                    let tip = tr(lang, "도우미 보기, 숨기기", "Show or hide the helpers");
-                    if ui.add(b).on_hover_text(tip).clicked() {
-                        self.collapsed.insert(s.key.clone(), open_subs);
-                    }
-                });
-                for sub in s.helpers.iter().filter(|_| open_subs) {
-                    ui.horizontal(|ui| {
-                        ui.add_space(38.0);
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(11.0), Sense::hover());
-                        icons::paint(ui.painter(), Icon::Dot, r, status_color(sub.status));
-                        ui.label(RichText::new(&sub.activity).size(12.5).color(DIM));
-                        ui.label(RichText::new(fmt_ago(sub.modified, ko)).size(11.5).color(FAINT));
-                    });
-                }
-            }
-        });
-        let r = out.response.rect;
-        ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, BORDER));
+        }
+        let tip = self.t("자세히 보기", "Show more");
+        let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
+        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, FAINT, false, tip);
+        if (resp.clicked() || more.clicked()) && !self.details.remove(&s.key) {
+            self.details.insert(s.key.clone());
+        }
+        if open {
+            self.session_details(ui, s);
+        }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
             self.figure_picker(ui, &s.project_name);
         }
+    }
+
+    fn session_details(&self, ui: &mut egui::Ui, s: &Session) {
+        let lang = self.settings.language;
+        let ko = self.ko();
+        Frame::NONE.inner_margin(Margin { left: 54, right: 60, top: 4, bottom: 12 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if !s.title.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&s.title).size(13.5).color(TEXT)).wrap());
+            }
+            let mut parts = vec![s.origin.clone()];
+            if !s.model.is_empty() {
+                parts.push(model_name(&s.model));
+            }
+            if s.spent.tokens() > 0 {
+                parts.push(amounts(&s.spent, lang));
+            }
+            let line = ui.label(RichText::new(parts.join(" · ")).size(12.5).color(DIM));
+            if s.helpers_spent.tokens() > 0 {
+                let part = amounts(&s.helpers_spent, lang);
+                line.on_hover_text(if ko { format!("도우미가 쓴 {part} 포함") } else { format!("Includes {part} of its helpers") });
+            }
+            ui.horizontal(|ui| {
+                let hint = tr(lang, "최근 30분 활동", "Activity in the last 30 minutes");
+                activity_pixels(ui, &s.pulse, ACCENT, hint);
+                ui.add_space(4.0);
+                ui.label(RichText::new(hint).size(12.0).color(FAINT));
+            });
+            for sub in &s.helpers {
+                two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), DIM, &fmt_ago(sub.modified, ko), FAINT, 12.5);
+            }
+        });
     }
 
     /// One line with the weekly totals; the Stats page has the details.
@@ -618,25 +825,13 @@ impl DeckApp {
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
-        ui.add_space(24.0);
-        let (title, hint, mon) = (
-            self.t("모두 쉬는 중이에요", "The crew is off duty"),
+        let (hint, mon) = (
             self.t("Claude Code나 Codex에 일을 맡기면 몇 초 안에 여기로 와요", "Give Claude Code or Codex something to do, and it joins here within seconds"),
             self.t("터미널, 데스크톱 앱, 편집기 안의 세션을 모두 봐요", "Sessions in terminals, desktop apps and editors all count"),
         );
         card(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(20.0);
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(72.0), Sense::hover());
-                self.logo(ui, rect);
-                ui.add_space(10.0);
-                ui.label(RichText::new(title).font(bold(17.0)));
-                ui.add_space(4.0);
-                ui.label(RichText::new(hint).color(DIM));
-                ui.add_space(6.0);
-                ui.label(RichText::new(mon).color(FAINT).size(11.5));
-                ui.add_space(16.0);
-            });
+            ui.label(RichText::new(hint).size(14.0).color(TEXT));
+            ui.label(RichText::new(mon).size(13.0).color(DIM));
         });
         ui.add_space(12.0);
         self.week_line(ui, snap);

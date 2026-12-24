@@ -17,8 +17,9 @@ DotCrew reads only the transcripts that the agents write on your Mac. It sends n
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
 agents' own commands (`claude auth status`, `codex login status`).
 
-Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. That is
-the only thing it does over the network itself, and a switch in the settings turns it off.
+Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
+"Update now", it gets that version from there, checks its signature, and starts again as the new one. That
+is all it does over the network itself, and a switch in the settings turns it off.
 
 ## Install
 
