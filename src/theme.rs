@@ -1,24 +1,17 @@
-//! Visual theme: sitting by a warm fire and looking out at the stars. The rail is the night sky, the
-//! rest is the room. Fire red is reserved for things that wait on the person, so it always means
-//! "your turn"; starlight gold marks amounts.
+//! Visual theme: sitting by a warm fire. Everything stands on the same brown; what a session does shows in
+//! its figure, its words and its size. Fire red is only for the button that answers a waiting agent and the
+//! number of them; starlight gold marks amounts.
 
-use crate::turn::Status;
 use egui::{Color32, FontData, FontDefinitions, FontFamily};
 use std::sync::Arc;
 
-/// Fire: "your turn", as in the menu bar. A fill only, never for text.
+/// Fire: "your turn". A fill only, never for text.
 pub const BRAND: Color32 = Color32::from_rgb(0xFF, 0x5A, 0x3C);
-/// The lights of the menu bar have the same colors: a working agent and a sleeping one.
-pub const WORKING: Color32 = Color32::from_rgb(0xFF, 0xD3, 0x5C);
-pub const SLEEPING: Color32 = Color32::from_rgb(0x6E, 0x93, 0xFF);
-/// Secondary text on top of `BRAND`.
-pub const ON_BRAND_DIM: Color32 = Color32::from_rgb(0x3A, 0x14, 0x08);
 /// Text on top of `BRAND`.
 pub const ON_BRAND: Color32 = Color32::from_rgb(0x2A, 0x14, 0x08);
-/// The rail has its own text and selection colors, since it is night blue.
-pub const RAIL_TEXT: Color32 = Color32::from_rgb(0xFF, 0xEF, 0xD8);
-pub const RAIL_DIM: Color32 = Color32::from_rgb(0xA9, 0xA9, 0xC6);
-pub const RAIL_SELECTED: Color32 = Color32::from_rgb(0x2B, 0x33, 0x64);
+/// The lights in the menu bar character: a working agent and a sleeping one.
+pub const WORKING: Color32 = Color32::from_rgb(0xFF, 0xD3, 0x5C);
+pub const SLEEPING: Color32 = Color32::from_rgb(0x6E, 0x93, 0xFF);
 /// Fields, sliders and buttons.
 pub const CONTROL: Color32 = Color32::from_rgb(0x3B, 0x29, 0x23);
 pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x8A, 0x6A, 0x5A);
@@ -26,7 +19,6 @@ pub const HOVER: Color32 = Color32::from_rgb(0x56, 0x3C, 0x32);
 /// Starlight: bars and charts.
 pub const ACCENT: Color32 = Color32::from_rgb(0xFF, 0xD4, 0x8A);
 pub const BG: Color32 = Color32::from_rgb(0x27, 0x1A, 0x18);
-pub const RAIL: Color32 = Color32::from_rgb(0x15, 0x1B, 0x3A);
 pub const CARD: Color32 = Color32::from_rgb(0x33, 0x23, 0x1F);
 pub const CARD_HI: Color32 = Color32::from_rgb(0x48, 0x32, 0x2B);
 /// The chosen option or a switched-on button.
@@ -39,17 +31,6 @@ pub const DIM: Color32 = Color32::from_rgb(0xD6, 0xBF, 0xAC);
 pub const FAINT: Color32 = Color32::from_rgb(0xB0, 0x96, 0x8A);
 pub const WARN: Color32 = Color32::from_rgb(0xFF, 0xC2, 0x7A);
 pub const ERR: Color32 = Color32::from_rgb(0xFF, 0x9B, 0xA6);
-pub const ERR_BG: Color32 = Color32::from_rgb(0x54, 0x21, 0x2B);
-pub const IDLE: Color32 = Color32::from_rgb(0x97, 0x80, 0x7A);
-
-pub fn status_color(s: Status) -> Color32 {
-    match s {
-        Status::Working => WORKING,
-        Status::YourTurn => WARN,
-        Status::Failed => ERR,
-        Status::Done | Status::Resting => SLEEPING,
-    }
-}
 
 /// Hangul needs a system font: these ship with every Mac, or with Windows. The color emoji are for project
 /// icons. Names, files and the place inside of the file.

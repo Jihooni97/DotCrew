@@ -3,8 +3,8 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
-use crate::card::{Entry, Gauge, Part, Tone};
-use crate::crew;
+use crate::card::{self, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::crew::{self, Pose};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
@@ -21,64 +21,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-const WIDTH: f64 = 340.0;
-const EDGE: f64 = 10.0;
-const INNER: f64 = 10.0;
-const GAP: f64 = 6.0;
-const FIGURE: f64 = 30.0;
-const LINE: f64 = 17.0;
-const RULE: f64 = 7.0;
-/// Pixels of a gauge.
-const CELLS: usize = 10;
-
-const BG: u32 = 0x271A18;
-const BORDER: u32 = 0x4F382F;
-const CARD: u32 = 0x33231F;
-const CARD_HOT: u32 = 0x48322B;
-const TEXT: u32 = 0xFFEFD8;
-const DIM: u32 = 0xD6BFAC;
-const TRACK: u32 = 0x48322B;
-
-fn height(part: &Part) -> f64 {
-    match part {
-        Part::Card { lines, .. } => 12.0 + LINE * lines.len().max(2) as f64,
-        Part::Line { .. } | Part::Note { .. } => 30.0,
-        Part::Limits(g) => 14.0 + gauge_top(g, g.len() - 1) + 20.0,
-        Part::Open { .. } | Part::Quit { .. } => 32.0,
-    }
-}
-
-/// A little room between the agents.
-fn gauge_top(g: &[Gauge], i: usize) -> f64 {
-    let agents = (1..=i).filter(|k| g[*k].agent != g[k - 1].agent).count();
-    20.0 * i as f64 + 6.0 * agents as f64
-}
-
 /// Where everything goes, from the top, and how high the whole is.
 fn layout(entries: &[Entry]) -> (Vec<NSRect>, f64) {
-    let inner = WIDTH - 2.0 * EDGE;
-    let mut y = EDGE;
-    let mut last = 0.0;
-    let mut out = Vec::new();
-    for e in entries {
-        let h = height(&e.part);
-        let (x, w) = match e.part {
-            // The last two share a line, below a thin rule.
-            Part::Open { .. } => {
-                y += RULE;
-                (0.0, inner * 0.7)
-            }
-            Part::Quit { .. } => {
-                y = last;
-                (inner * 0.7, inner * 0.3)
-            }
-            _ => (0.0, inner),
-        };
-        out.push(NSRect::new(NSPoint::new(EDGE + x, y), NSSize::new(w, h)));
-        last = y;
-        y += h + GAP;
-    }
-    (out, y - GAP + EDGE)
+    let (areas, high) = card::layout(entries);
+    (areas.into_iter().map(|a| rect(a.x, a.y, a.w, a.h)).collect(), high)
 }
 
 fn color(c: u32) -> Retained<NSColor> {
@@ -136,14 +82,13 @@ fn width_of(s: &str, size: f64, weight: Weight) -> f64 {
     text(s, rect(0.0, 0.0, 0.0, 0.0), size, weight, 0, false)
 }
 
-fn draw_figure(number: u32, x: f64, y: f64) {
-    let f = crew::figure(number);
-    fill(rect(x, y, FIGURE, FIGURE), 5.0, crew::TILE);
-    color(f.color()).setFill();
+fn draw_figure(number: u32, pose: Pose, x: f64, y: f64, behind: u32) {
     const CELL: f64 = 3.0;
-    let (left, top) = (x + (FIGURE - crew::COLS as f64 * CELL) / 2.0, y + ((FIGURE - crew::ROWS as f64 * CELL) / 2.0).floor());
-    for (cx, cy) in f.body() {
-        NSBezierPath::fillRect(rect(left + cx as f64 * CELL, top + cy as f64 * CELL, CELL, CELL));
+    let (w, h) = pose.size();
+    let (left, top) = (x + ((FIGURE - w as f64 * CELL) / 2.0).floor(), y + ((FIGURE - h as f64 * CELL) / 2.0).floor());
+    for (cx, cy, c) in crew::figure(number).cells(pose, behind) {
+        color(c).setFill();
+        NSBezierPath::fillRect(rect(left + f64::from(cx) * CELL, top + f64::from(cy) * CELL, CELL, CELL));
     }
 }
 
@@ -157,25 +102,25 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
     };
     match part {
         Part::Card { figure, tone, lines, side } => {
-            let (back, back_hot, ink, dim, state) = match tone {
-                Tone::Turn => (0xFF5A3C, 0xFF7459, 0x2A1408, 0x3A1408, 0x2A1408),
-                Tone::Failed => (0x54212B, 0x6B2C38, TEXT, 0xFF9BA6, 0xFF9BA6),
-                Tone::Working => (CARD, CARD_HOT, TEXT, DIM, 0xFFD35C),
-                Tone::Sleeping => (CARD, CARD_HOT, TEXT, DIM, 0x8FABFF),
-            };
-            fill(all, 8.0, if hot { back_hot } else { back });
-            draw_figure(*figure, INNER, ((h - FIGURE) / 2.0).floor());
+            let (ink, state) = inks(*tone);
+            marked(CARD_HOT);
+            draw_figure(*figure, pose(*tone), INNER, ((h - FIGURE) / 2.0).floor(), if hot { CARD_HOT } else { BG });
             let left = INNER + FIGURE + 10.0;
-            let side_width = width_of(side, 12.0, Weight::Medium).min(w * 0.42);
-            text(side, rect(w - INNER - side_width, 0.0, side_width, h), 12.0, Weight::Medium, state, true);
+            let weight = if *tone == Tone::Turn { Weight::Bold } else { Weight::Medium };
+            let mut side_width = width_of(side, 12.0, weight).min(w * 0.42);
+            let mut edge = w - INNER;
+            if *tone == Tone::Turn {
+                fill(rect(edge - side_width - 16.0, ((h - 22.0) / 2.0).floor(), side_width + 16.0, 22.0), 5.0, FIRE);
+                edge -= 8.0;
+            }
+            text(side, rect(edge - side_width, 0.0, side_width, h), 12.0, weight, state, true);
+            side_width += 2.0 * (w - INNER - edge);
             let room = w - INNER - side_width - 10.0 - left;
             let mut y = (h - LINE * lines.len() as f64) / 2.0;
             for (i, line) in lines.iter().enumerate() {
                 let (size, weight, c) = match i {
                     0 => (13.5, Weight::Bold, ink),
-                    // The question is what the person has to know.
-                    _ if *tone == Tone::Turn && i + 1 == lines.len() => (12.5, Weight::Medium, ink),
-                    _ => (12.0, Weight::Regular, dim),
+                    _ => (12.0, Weight::Regular, if *tone == Tone::Sleeping { FAINT } else { DIM }),
                 };
                 text(line, rect(left, y, room, LINE), size, weight, c, false);
                 y += LINE;
@@ -196,11 +141,7 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
                     text(g.agent, rect(INNER, y, 56.0, 20.0), 12.5, Weight::Bold, TEXT, false);
                 }
                 text(&g.window, rect(INNER + 58.0, y, 48.0, 20.0), 12.0, Weight::Regular, DIM, false);
-                let c = match g.percent {
-                    90.. => 0xFF9BA6,
-                    70.. => 0xFFC27A,
-                    _ => 0xFFD48A,
-                };
+                let c = gauge_color(g.percent);
                 let from = INNER + 108.0;
                 let step = ((w - INNER - 44.0 - from) / CELLS as f64).floor();
                 let lit = (g.percent as usize * CELLS).div_ceil(100);
@@ -218,15 +159,6 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
             marked(CARD_HOT);
             text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Regular, DIM, true);
         }
-    }
-}
-
-/// For VoiceOver.
-fn spoken(part: &Part) -> String {
-    match part {
-        Part::Card { lines, side, .. } => format!("{}, {side}", lines.join(", ")),
-        Part::Limits(g) => g.iter().map(|g| format!("{} {} {}%", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
-        Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
     }
 }
 
@@ -338,7 +270,7 @@ define_class!(
             fill(rect(0.0, 0.0, s.width, s.height), 14.0, BORDER);
             fill(rect(1.0, 1.0, s.width - 2.0, s.height - 2.0), 13.0, BG);
             // The rule above "open" and "quit", which are always the last line.
-            fill(rect(EDGE + INNER, s.height - EDGE - 32.0 - RULE, s.width - 2.0 * (EDGE + INNER), 1.0), 0.0, BORDER);
+            fill(rect(EDGE + INNER, s.height - EDGE - LAST - RULE, s.width - 2.0 * (EDGE + INNER), 1.0), 0.0, BORDER);
         }
     }
 );
@@ -621,34 +553,9 @@ impl Panel {
 
     /// Go to the next or the last part that can be chosen.
     fn step(&self, by: isize) {
-        let ids: Vec<String> = self.parts.borrow().iter().map(|p| p.ivars().entry.id.clone()).filter(|i| !i.is_empty()).collect();
-        if ids.is_empty() {
-            return;
+        let next = card::step(&self.entries.borrow(), self.hot.borrow().as_deref(), by);
+        if next.is_some() {
+            self.mark(next.as_deref());
         }
-        let now = self.hot.borrow().as_ref().and_then(|h| ids.iter().position(|i| i == h));
-        let next = match now {
-            Some(i) => (i as isize + by).rem_euclid(ids.len() as isize) as usize,
-            None if by > 0 => 0,
-            None => ids.len() - 1,
-        };
-        self.mark(Some(&ids[next]));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parts_stand_below_each_other() {
-        let entry = |part| Entry { id: "x".into(), part };
-        let card = |n: usize| entry(Part::Card { figure: 1, tone: Tone::Working, lines: vec!["a".into(); n], side: String::new() });
-        let (r, high) = layout(&[card(1), card(3), entry(Part::Open { text: "o".into() }), entry(Part::Quit { text: "q".into() })]);
-        assert_eq!((r[0].size.height, r[1].size.height), (46.0, 63.0), "one line takes the room of two");
-        assert_eq!(r[1].origin.y, EDGE + 46.0 + GAP);
-        assert_eq!(r[2].origin.y, r[1].origin.y + 63.0 + GAP + RULE);
-        assert_eq!(r[2].origin.y, r[3].origin.y, "open and quit share a line");
-        assert_eq!(r[2].origin.x + r[2].size.width, r[3].origin.x);
-        assert_eq!(high, r[3].origin.y + 32.0 + EDGE);
     }
 }

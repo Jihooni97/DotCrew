@@ -1,0 +1,299 @@
+//! The room at the top of the sessions page: everyone in it does what their session does. Who needs the
+//! person stands by the fire, who works sits at a desk, and who is done or rests is on a rug by the window.
+//!
+//! It is drawn cell by cell into a small picture, which the window shows with large, sharp pixels.
+
+use crate::crew::{self, Pose};
+use crate::pixels::Image;
+
+/// Height in cells. The width follows the window.
+pub const HIGH: usize = 39;
+/// Pictures per second while something moves.
+pub const PACE: f64 = 4.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// Asks something.
+    Asks,
+    /// Stopped by an error.
+    Fell,
+    Works,
+    Done,
+    Rests,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Guest {
+    pub figure: u32,
+    pub place: Place,
+}
+
+const FLOOR: i32 = 30;
+/// Cells from the right edge to the fireplace.
+const HEARTH: i32 = 33;
+const FRONT_STEP: i32 = 15;
+const DESK_STEP: i32 = 24;
+const RUG_STEP: i32 = 20;
+
+const LIGHT: u32 = 0xFFEFD8;
+const STAR: u32 = 0xFFD48A;
+const GOLD: u32 = 0xFFD35C;
+const FIRE: u32 = 0xFF5A3C;
+const EMBER: u32 = 0xFF8E4A;
+const DARK: u32 = 0x1B1220;
+const INK: u32 = 0xB0968A;
+const WOOD: u32 = 0x6B4A3B;
+const WOOD_LIGHT: u32 = 0x8A614C;
+
+struct Canvas {
+    img: Image,
+}
+
+impl Canvas {
+    fn dot(&mut self, x: i32, y: i32, c: u32, part: f32) {
+        let (w, h) = (self.img.w as i32, self.img.h as i32);
+        if (0..w).contains(&x) && (0..h).contains(&y) {
+            let at = ((y * w + x) * 4) as usize;
+            let [_, r, g, b] = c.to_be_bytes();
+            for (k, v) in [r, g, b].into_iter().enumerate() {
+                let old = f32::from(self.img.rgba[at + k]);
+                self.img.rgba[at + k] = (old + (f32::from(v) - old) * part).round() as u8;
+            }
+            self.img.rgba[at + 3] = 255;
+        }
+    }
+
+    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+        for y in y..y + h {
+            for x in x..x + w {
+                self.dot(x, y, c, 1.0);
+            }
+        }
+    }
+
+    /// Letters stand for colors, a dot for nothing.
+    fn map(&mut self, x: i32, y: i32, rows: &[&str], ink: impl Fn(u8) -> u32) {
+        for (j, row) in rows.iter().enumerate() {
+            for (i, k) in row.bytes().enumerate().filter(|(_, k)| *k != b'.') {
+                self.dot(x + i as i32, y + j as i32, ink(k), 1.0);
+            }
+        }
+    }
+
+    fn figure(&mut self, number: u32, pose: Pose, x: i32, y: i32) {
+        for (cx, cy, c) in crew::figure(number).cells(pose, DARK) {
+            self.dot(x + cx, y + cy, c, 1.0);
+        }
+    }
+}
+
+/// Where the guests are, by their left upper cell. Those without room are only in the list below.
+pub fn places(guests: &[Guest], w: usize) -> Vec<Option<(i32, i32)>> {
+    let w = w as i32;
+    let of = |places: &[Place]| -> Vec<usize> { (0..guests.len()).filter(|i| places.contains(&guests[*i].place)).collect() };
+    let (front, desks, rugs) = (of(&[Place::Asks, Place::Fell]), of(&[Place::Works]), of(&[Place::Done, Place::Rests]));
+    let fits = |all: usize, room: i32, step: i32| (all as i32).min((room / step).max(0));
+    let mut out = vec![None; guests.len()];
+
+    // Who needs the person comes first, then who works.
+    let edge = w - HEARTH - 2;
+    let f = fits(front.len(), edge - 6, FRONT_STEP);
+    // The first in the list is the closest to the fire.
+    for (n, i) in front.iter().take(f as usize).enumerate() {
+        let y = if guests[*i].place == Place::Fell { 28 } else { 26 };
+        out[*i] = Some((edge - 9 - n as i32 * FRONT_STEP, y));
+    }
+    let edge = edge - f * FRONT_STEP;
+    let left = 11;
+    let d = fits(desks.len(), edge - left, DESK_STEP);
+    let r = fits(rugs.len(), edge - left - d * DESK_STEP, RUG_STEP);
+    for (n, i) in rugs.iter().take(r as usize).enumerate() {
+        out[*i] = Some((left + 4 + n as i32 * RUG_STEP, 25));
+    }
+    let left = left + r * RUG_STEP;
+    let start = left + (edge - left - d * DESK_STEP) / 2;
+    for (n, i) in desks.iter().take(d as usize).enumerate() {
+        out[*i] = Some((start + 4 + n as i32 * DESK_STEP, 20));
+    }
+    out
+}
+
+/// `tick` counts the pictures; the same one gives the same picture.
+pub fn draw(guests: &[Guest], w: usize, tick: u64) -> Image {
+    let mut c = Canvas { img: Image { rgba: vec![0; w * HIGH * 4], w, h: HIGH } };
+    let (wide, high) = (w as i32, HIGH as i32);
+    let busy = guests.iter().any(|g| matches!(g.place, Place::Asks | Place::Fell));
+
+    c.fill(0, 0, wide, FLOOR, 0x30201C);
+    for x in (0..wide).step_by(22) {
+        c.fill(x, 0, 1, FLOOR, 0x2B1C19);
+    }
+    c.fill(0, FLOOR, wide, high - FLOOR, 0x4A3128);
+    c.fill(0, FLOOR, wide, 1, 0x5E4034);
+    for x in (9..wide).step_by(27) {
+        c.fill(x, FLOOR + 1, 1, 3, 0x3F2922);
+        c.fill(x + 13, FLOOR + 5, 1, 4, 0x3F2922);
+    }
+    window(&mut c, tick);
+    hearth(&mut c, wide - HEARTH, busy, tick);
+
+    let spots = places(guests, w);
+    for (n, (g, at)) in guests.iter().zip(&spots).enumerate() {
+        let Some((x, y)) = *at else { continue };
+        // Everyone at another moment.
+        let own = tick + n as u64 * 7;
+        let awake = if own % 23 == 0 { Pose::Sleep } else { Pose::Sit };
+        match g.place {
+            Place::Asks => {
+                c.figure(g.figure, if own / 3 % 2 == 0 { Pose::Wave } else { Pose::WaveLow }, x, y);
+                c.fill(x - 1, 13, 11, 10, LIGHT);
+                c.fill(x - 2, 14, 13, 8, LIGHT);
+                c.fill(x + 3, 23, 3, 1, LIGHT);
+                c.fill(x + 4, 24, 1, 1, LIGHT);
+                c.map(x + 2, 15, &[".###.", "#...#", "...#.", "..#..", ".....", "..#.."], |_| FIRE);
+            }
+            Place::Fell => {
+                c.figure(g.figure, Pose::Down, x, y);
+                // Seeing stars.
+                let turn = (own / 2 % 2) as i32;
+                c.map(x + turn, y - 4, &[".o.....", "ooo...o", ".o....."], |_| STAR);
+            }
+            Place::Works => {
+                c.figure(g.figure, awake, x, y);
+                c.fill(x - 4, 27, 19, 1, WOOD_LIGHT);
+                c.fill(x - 3, 28, 1, 6, WOOD);
+                c.fill(x + 13, 28, 1, 6, WOOD);
+                c.fill(x + 8, 22, 6, 4, DARK);
+                c.fill(x + 7, 26, 8, 1, INK);
+                for (line, step) in [(23, 2), (24, 3)] {
+                    let long = 1 + (own / 2 * step % 4) as i32;
+                    c.fill(x + 9, line, long, 1, GOLD);
+                }
+            }
+            Place::Done | Place::Rests => {
+                c.fill(x - 4, 33, 17, 2, 0x59406B);
+                c.fill(x - 3, 32, 15, 1, 0x6D5182);
+                if g.place == Place::Done {
+                    c.figure(g.figure, awake, x, y);
+                    c.fill(x + 9, 26, 4, 5, LIGHT);
+                    c.fill(x + 10, 27, 2, 1, INK);
+                    c.fill(x + 10, 29, 1, 1, INK);
+                } else {
+                    c.figure(g.figure, Pose::Sleep, x, y);
+                    let up = (own / 4 % 2) as i32;
+                    c.map(x + 9, 25 - up, &["zzz", "..z", ".z.", "zzz"].map(|r| r), |_| 0xD6BFAC);
+                }
+            }
+        }
+    }
+    c.img
+}
+
+fn window(c: &mut Canvas, tick: u64) {
+    c.fill(9, 3, 48, 21, WOOD);
+    c.fill(10, 4, 46, 19, 0x151B3A);
+    c.fill(10, 17, 46, 6, 0x1E2750);
+    for (n, (x, y, light)) in [(14, 7, 1.0), (21, 12, 0.6), (26, 6, 0.8), (36, 14, 0.7), (38, 8, 1.0), (52, 15, 0.8), (17, 18, 0.5), (44, 19, 0.5), (29, 10, 0.4)].into_iter().enumerate() {
+        // Now and then one of them twinkles.
+        let dim = (tick / 2 + n as u64 * 5) % 19 == 0;
+        c.dot(x, y, LIGHT, if dim { light * 0.4 } else { light });
+    }
+    c.map(46, 6, &["..##", "##..", "##..", "####", ".##."], |_| LIGHT);
+    c.fill(32, 4, 1, 19, WOOD);
+    c.fill(8, 24, 50, 1, 0x80594A);
+}
+
+const FLAMES: [[&str; 8]; 3] = [
+    ["....F.....", "...FF..F..", ".F.FFF.FF.", ".FFFOFFFF.", "FFFOOFOFFF", "FFOOYOOOFF", "FOOYYYYOOF", ".OYYWYYYO."],
+    [".....F....", "..F.FF....", "..FFFF..F.", ".FFOFFFFF.", ".FFOOFOOFF", "FFOOOYOOFF", "FOYYYYYOOF", ".OYYYWYYO."],
+    ["...F......", "...FF...F.", "F..FFF.FF.", "FFFFOFFFF.", "FFOOOFOOF.", "FFOOYYOOFF", "FOOYYYYOOF", ".OYWYYYYO."],
+];
+
+const EMBERS: [[&str; 5]; 3] = [
+    ["....F.....", "...FF.F...", "..FFOFFF..", ".FOOYOOFF.", ".OYYWYYOO."],
+    ["......F...", "...F.FF...", "..FFFOFF..", ".FFOYYOOF.", ".OOYYWYYO."],
+    ["..........", "...F..F...", "..FFFFFF..", ".FOOYYOFF.", ".OYWYYYOO."],
+];
+
+/// The fire is high when somebody waits for the person, and low otherwise.
+fn hearth(c: &mut Canvas, x: i32, high: bool, tick: u64) {
+    c.fill(x + 2, 6, 26, 25, WOOD);
+    c.fill(x, 5, 30, 2, WOOD_LIGHT);
+    c.fill(x + 6, 12, 18, 19, 0x1B1110);
+    for y in (8..30).step_by(3) {
+        for at in (2 + (y % 2) * 2..28).step_by(5).filter(|at| !(6..24).contains(at)) {
+            c.dot(x + at, y, 0x59392D, 1.0);
+        }
+    }
+    c.fill(x + 8, 29, 14, 1, 0x8A4A2C);
+    let now = (tick % 3) as usize;
+    let flames: &[&str] = if high { &FLAMES[now] } else { &EMBERS[now] };
+    c.map(x + 10, 29 - flames.len() as i32, flames, |k| match k {
+        b'F' if high => FIRE,
+        b'F' | b'O' => EMBER,
+        b'Y' => GOLD,
+        _ => LIGHT,
+    });
+    // Its light on the room, in rings of whole cells.
+    let flicker = (tick % 3) as f32 * 0.6;
+    for y in 0..HIGH as i32 {
+        for at in x - 22..c.img.w as i32 {
+            let far = (((at - x - 15) as f32).powi(2) + ((y - 29) as f32 / 0.55).powi(2)).sqrt();
+            let rings = [34.0, 25.0, 16.0].iter().filter(|r| far < **r * if high { 1.0 } else { 0.75 } + flicker).count();
+            c.dot(at, y, EMBER, rings as f32 * 0.055);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guests(asks: usize, works: usize, rests: usize) -> Vec<Guest> {
+        let of = |place, n| (0..n).map(move |i| Guest { figure: i as u32, place });
+        of(Place::Rests, rests).chain(of(Place::Works, works)).chain(of(Place::Asks, asks)).collect()
+    }
+
+    #[test]
+    fn nobody_stands_on_anybody() {
+        for w in [100, 135, 179, 300] {
+            for (a, b, c) in [(0, 0, 0), (1, 0, 0), (2, 2, 2), (0, 9, 9), (9, 9, 9), (30, 1, 1)] {
+                let all = guests(a, b, c);
+                let mut taken: Vec<(i32, i32)> = places(&all, w)
+                    .iter()
+                    .zip(&all)
+                    .filter_map(|(at, g)| {
+                        let x = (*at)?.0;
+                        Some(match g.place {
+                            Place::Works => (x - 4, x + 15),
+                            Place::Asks | Place::Fell => (x - 2, x + 11),
+                            _ => (x - 4, x + 13),
+                        })
+                    })
+                    .collect();
+                taken.sort();
+                assert!(taken.windows(2).all(|t| t[0].1 <= t[1].0), "{w}: {taken:?}");
+                assert!(taken.iter().all(|(l, r)| *l >= 0 && *r <= w as i32 - HEARTH + 1), "{w}: {taken:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_needs_the_person_is_always_there() {
+        let all = guests(3, 9, 9);
+        let at = places(&all, 135);
+        assert!(at[18..].iter().all(Option::is_some));
+        assert!(at[18] > at[19], "the first one is the closest to the fire");
+        // Everyone fits into a usual window.
+        assert!(places(&guests(2, 2, 2), 179).iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn the_picture_is_full_and_moves() {
+        let all = guests(1, 1, 1);
+        let (a, b) = (draw(&all, 179, 0), draw(&all, 179, 1));
+        assert_eq!(a.rgba.len(), 179 * HIGH * 4);
+        assert!(a.rgba.chunks(4).all(|p| p[3] == 255));
+        assert!(a.rgba != b.rgba && a.rgba == draw(&all, 179, 0).rgba);
+    }
+}

@@ -84,7 +84,15 @@ A session with working helpers is working. When a helper asks something, its ses
 - A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
 - Each new version is announced once, not in the quiet hours. The line in the window can be closed; the
   one in the menu stays.
-- Nothing is downloaded or installed. A click opens the page of the release.
+- A release can hold a signed note, `DotCrew-<version>-<mac|windows>.update` (`src/signed.rs`): what is new,
+  and a signature of the file. DotCrew then shows what is new and "Update now". Without the note, or if its
+  signature does not fit, a click opens the page of the release.
+- Nothing is installed without that click. The new program is tried first, then takes the place of the old one
+  (`src/install.rs`). The old one ends only when the new one says that it runs; otherwise it gets its place back.
+- `scripts/try-update.sh` tries this on a Mac, `scripts/windows/update.ps1` on GitHub's Windows computer.
+- For a release: write what is new into `scripts/notes.json`, then run `scripts/sign-update.sh` for the DMG
+  or the zip, and publish the note with it. The key for it is not in this repository. If it is lost, people
+  have to get the next version from the page by hand.
 
 ## Limits (`src/limits.rs`, `src/claude_link.rs`)
 
@@ -129,18 +137,42 @@ more agents. It stands still when macOS is set to reduce motion.
 ## The card in the menu bar (`src/menubar.rs`, `src/panel.rs`)
 
 - Waiting sessions come first, then working and sleeping ones, eight in all. The window shows the rest.
-- Large: the title, or the project if there is none. A waiting session also shows its question.
+- Large: the title, or the project if there is none. For a waiting session it is the question, or that it
+  stopped by an error, with the project and title below.
+- Only the time that an agent has been waiting stands on fire red. Everything else shows in the figure's
+  pose and in words.
 - A click on a session opens its project, on the limits the usage page. A click elsewhere or Esc closes the
   card; the arrow keys and Return work as in a menu.
 - It opens without bringing the window to the front, also while the window is hidden.
 - While the item is in the menu bar, closing the window and Command-Q only hide the app. "Quit" on the card,
   in the app's menu or in the Dock ends it. Without the item, Command-Q quits.
 - `DotCrew --screenshot-card card.png` draws it into a file.
+- On Windows a right click on the icon opens the same card, and a left click the window (`src/board.rs`,
+  `src/win/panel.rs`). It stands next to the icon, inside of the screen, and gets smaller if many sessions
+  would not fit.
 
 ## Figures (`src/crew.rs`)
 
 Each project gets a small mirrored figure, put together from seven heads, six faces, seven pairs of
 feet and eight colors. The project's name picks them.
+
+What a session does shows in the pose: an arm up asks something, tipped over stopped by an error, sitting
+works or is done, closed eyes rest.
+
+## The room and the list (`src/room.rs`, `src/ui.rs`)
+
+- Everyone in the room is one session. Who asks something or stopped by an error is at the fire, the first
+  in the list closest to it. Who works sits at a desk, and who is done or rests is on a rug by the window.
+- If not everyone fits, those who need the person come first, then those who work. The list has them all.
+- The fire burns high while somebody waits for the person, and low otherwise.
+- The room is drawn cell by cell, 39 cells high. A cell is 5 points, or 4 in a window less than 620 high.
+- Four pictures a second while the window has the focus, else one. It stands still when the system is set to
+  reduce motion. "Show the room" in the settings turns it off.
+- A click on a figure in the room opens its project; a click on one in the list changes how it looks.
+- The state never shows as a filled background. Fire red is for "your turn" only: the button, the question
+  mark, the number on the left and the time on the card.
+- Sessions that need nothing take one line. A click on the line shows the model, tokens, activity and helpers.
+- Next to the title, each agent shows the one limit that is used the most. All of them show under the pointer.
 
 ## Sounds
 

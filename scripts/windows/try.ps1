@@ -29,6 +29,20 @@ public static class Win {
         }, IntPtr.Zero);
         return found;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, [Out] int[] r);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr extra);
+    // Left, top, right and bottom of the open card, or nothing.
+    public static int[] Card() {
+        IntPtr w = FindWindow("DotCrewCard", null);
+        if (w == IntPtr.Zero || !IsWindowVisible(w)) return null;
+        var r = new int[4]; GetWindowRect(w, r); return r;
+    }
+    // A real click of the mouse.
+    public static void Press(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+    }
     public static IntPtr Main(int wanted) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((w, x) => {
@@ -105,9 +119,32 @@ try {
     if ($app1.HasExited) { throw 'closing the window ended the program' }
     if ((Cost 'hidden') -gt 3) { throw 'too much work while the window is hidden' }
     Click right
+    Until 'a right click opens the card' { [Win]::Card() }
+    $c = [Win]::Card()
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    Write-Host "card at $c, screen without the taskbar $screen"
+    if ($c[0] -lt $screen.Left -or $c[1] -lt $screen.Top - 16 -or $c[2] -gt $screen.Right + 16 -or $c[3] -gt $screen.Bottom + 16) { throw 'the card is not on the screen' }
+    # On the session, so that it lights up.
+    [Win]::SetCursorPos($c[0] + 150, $c[1] + 50) | Out-Null
     Start-Sleep 2
     Screen "screen-menu"
+    if ((Cost 'card open') -gt 3) { throw 'too much work while the card is open' }
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Until 'Esc closes the card' { -not [Win]::Card() }
+    Start-Sleep 1
+    Click right
+    Until 'the card opens again' { [Win]::Card() }
+    [Win]::Press($screen.Left + 300, $screen.Top + 300)
+    Until 'a click elsewhere closes the card' { -not [Win]::Card() }
+    Start-Sleep 1
+    Click right
+    Until 'the card opens a third time' { [Win]::Card() }
+    $c = [Win]::Card()
+    [Win]::Press($c[0] + 70, $c[3] - 42)
+    Until '"Open DotCrew" on the card shows the window' { [Win]::IsWindowVisible($window) }
+    Until 'and closes the card' { -not [Win]::Card() }
+    [Win]::PostMessage($window, 0x10, 0, 0) | Out-Null
+    Until 'the window is hidden again' { -not [Win]::IsWindowVisible($window) }
     Click left
     Until 'a click on the icon shows the window' { [Win]::IsWindowVisible($window) }
     Cost 'visible' | Out-Null
@@ -131,9 +168,9 @@ try {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep 1
     Click right
-    Start-Sleep 1
+    Until 'the card opens for the last time' { [Win]::Card() }
     [System.Windows.Forms.SendKeys]::SendWait('{UP}{ENTER}')
-    Until 'Quit in the menu ends the program' { $app1.HasExited }
+    Until 'Quit on the card ends the program' { $app1.HasExited }
 }
 finally {
     $app1, $agent | Where-Object { -not $_.HasExited } | Stop-Process -Force

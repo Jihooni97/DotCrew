@@ -4,7 +4,7 @@ DotCrew for Windows - trial
 2. Windows may say "Windows protected your PC", because this trial is not signed.
    Check that you downloaded it from github.com/Jihooni97/DotCrew. Then: More info, Run anyway.
 3. Closing the window leaves DotCrew running next to the clock (maybe behind the ^).
-   Left click: the window. Right click: sessions and Quit.
+   Left click: the window. Right click: a card with the sessions, limits and Quit.
 
 Claude's 5-hour and weekly limits show up by themselves: DotCrew asks Claude Code with its command
 /usage every 5 to 30 minutes. This uses no tokens. You need a login with a subscription such as Pro or
@@ -25,7 +25,7 @@ DotCrew Windows 시험판
 2. 이 시험판은 서명이 없어서 "Windows의 PC 보호" 창이 뜰 수 있어요.
    github.com/Jihooni97/DotCrew 에서 받은 파일이 맞는지 확인한 뒤 "추가 정보", "실행"을 누르세요.
 3. 창을 닫아도 시계 옆에서 계속 돌아요(^ 안에 숨어 있을 수 있어요).
-   왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션 목록과 종료.
+   왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션, 한도, 종료가 있는 카드.
 
 Claude의 5시간, 주간 한도는 저절로 나와요. DotCrew가 5~30분마다 Claude Code의 /usage 명령으로 물어봐요.
 토큰은 쓰지 않아요. Pro나 Max 같은 구독으로 로그인되어 있어야 해요. 한도가 안 나오면 사용량 화면에

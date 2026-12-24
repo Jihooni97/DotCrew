@@ -16,6 +16,8 @@ $env:DOTCREW_TAB = 'sessions'
 $env:DOTCREW_DEMO = 'update'
 Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -NoNewWindow
 & $app --screenshot-card "$out/taskbar-icon.png"
+& $app --screenshot-board "$out/card.png" 1
+& $app --screenshot-board "$out/card-150.png" 1.5
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 12) { throw "only $made of 12 pictures" }
+if ($made -ne 14) { throw "only $made of 14 pictures" }

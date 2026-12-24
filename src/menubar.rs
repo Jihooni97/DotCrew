@@ -118,14 +118,17 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
     };
     let mut lines = vec![s.title.clone(), s.project_name.clone()];
     lines.retain(|l| !l.is_empty());
+    if s.status.needs_you() {
+        // What it says comes first, then who says it.
+        lines.reverse();
+        lines = vec![s.activity.clone(), lines.join(", ")];
+    }
+    // Whole minutes only, so that the card does not change every second.
+    let since = s.waiting_since.filter(|t| (chrono::Utc::now() - *t).num_seconds() >= 60).map(|at| fmt_waited(at, lang == Lang::Ko));
     let side = match tone {
-        Tone::Turn => {
-            lines.push(s.activity.clone());
-            // Whole minutes only, so that the card does not change every second.
-            let since = s.waiting_since.filter(|t| (chrono::Utc::now() - *t).num_seconds() >= 60);
-            since.map_or_else(|| tr(lang, "내 차례", "Your turn").into(), |at| fmt_waited(at, lang == Lang::Ko))
-        }
-        Tone::Failed | Tone::Working => s.activity.clone(),
+        Tone::Turn => since.unwrap_or_else(|| tr(lang, "내 차례", "Your turn").into()),
+        Tone::Failed => since.unwrap_or_default(),
+        Tone::Working => s.activity.clone(),
         Tone::Sleeping => tr(lang, "쉬는 중", "Resting").into(),
     };
     Entry { id: format!("{ID_PROJECT}{}\n{}", s.key, s.project_path), part: Part::Card { figure, tone, lines, side } }
@@ -182,8 +185,8 @@ mod tests {
         let m = show(&snap, Accounts::default(), Lang::Ko);
         assert_eq!((m.face, m.title.as_str()), (Face { pixel: Pixel::Cat, lights: Lights::Inside, counts: Counts { waiting: 2, working: 2, sleeping: 2 } }, "2"));
         let t = texts(&m);
-        assert_eq!(t[0], "결제 테이블 마이그레이션 / payment-server / 이 명령, 돌려도 될까요? [2분째]");
-        assert_eq!(t[1], "설치 문서 정리 / docs [에러로 멈췄어요]");
+        assert_eq!(t[0], "이 명령, 돌려도 될까요? / payment-server, 결제 테이블 마이그레이션 [2분째]");
+        assert_eq!(t[1], "에러로 멈췄어요 / docs, 설치 문서 정리 []");
         assert_eq!(t[4..], ["출시 소식 글 초안 / blog [쉬는 중]", "runcat-snowfall [쉬는 중]", "DotCrew 열기", "종료"]);
         let mut closed = snap.clone();
         closed.sessions.iter_mut().for_each(|s| s.open = false);

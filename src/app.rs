@@ -1,6 +1,7 @@
 //! Application state, background workers and screen-independent logic.
 
 use crate::accounts::Accounts;
+use crate::install::{self, Step};
 use crate::limits::{self, Asked};
 use crate::menubar::{self, MenuBar};
 use crate::monitor::{self, Snapshot};
@@ -11,7 +12,7 @@ use crate::services::{self, KeepAwake, Metrics, MetricsProbe};
 use crate::settings::{tr, ClipEntry, KeepAwake as KeepAwakeMode, Lang, Settings, Store};
 use crate::updates::{self, Update};
 use chrono::{Local, Timelike, Utc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -51,7 +52,10 @@ pub struct DeckApp {
     pub cfg: Arc<Mutex<WorkerCfg>>,
     pub refresh_now: Arc<Mutex<bool>>,
     pub tab: Tab,
-    pub collapsed: HashMap<String, bool>,
+    /// Sessions that show more than one line.
+    pub details: HashSet<String>,
+    /// The room as it was drawn last: its guests, width and moment.
+    pub room: Option<((Vec<crate::room::Guest>, usize, u64), egui::TextureHandle)>,
     pub news: News,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
@@ -74,6 +78,13 @@ pub struct DeckApp {
     /// Drawn characters, kept as textures.
     pub art: HashMap<ArtKey, egui::TextureHandle>,
     pub quitting: bool,
+    /// Started in the place of an older version, until the person closes the line about it.
+    pub updated: bool,
+    /// The person wants to read about the new version.
+    pub update_open: bool,
+    pub install: Arc<Mutex<Step>>,
+    /// The app runs, and an older version was told so.
+    pub ticked: bool,
     // screenshot mode
     pub shot_path: Option<PathBuf>,
     pub frames: u32,
@@ -91,8 +102,19 @@ pub enum ArtKey {
 }
 
 impl DeckApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, shot_path: Option<PathBuf>) -> Self {
-        let settings = Settings::load();
+    pub fn new(cc: &eframe::CreationContext<'_>, shot_path: Option<PathBuf>, updated: bool) -> Self {
+        #[allow(unused_mut)]
+        let mut settings = Settings::load();
+        // For pictures only: these are never saved.
+        #[cfg(debug_assertions)]
+        if shot_path.is_some() {
+            match std::env::var("DOTCREW_LANG").as_deref() {
+                Ok("en") => settings.language = Lang::En,
+                Ok("ko") => settings.language = Lang::Ko,
+                _ => {}
+            }
+            settings.show_room &= std::env::var_os("DOTCREW_NO_ROOM").is_none();
+        }
         let store = Store::load();
         let offline = shot_path.is_some();
         let cfg = Arc::new(Mutex::new(WorkerCfg {
@@ -105,7 +127,9 @@ impl DeckApp {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let refresh_now = Arc::new(Mutex::new(false));
         if !offline {
-            notify::start();
+            if !updates::is_trial() {
+                notify::start();
+            }
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
             spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
             spawn_limits(shared.clone(), cfg.clone(), refresh_now.clone());
@@ -124,7 +148,9 @@ impl DeckApp {
                 "settings" => Tab::Settings,
                 _ => Tab::Sessions,
             },
-            collapsed: HashMap::new(),
+            // Pictures of the sample sessions can show one of them open.
+            details: std::env::var("DOTCREW_DETAILS").ok().filter(|_| cfg!(debug_assertions)).into_iter().collect(),
+            room: None,
             news: News::default(),
             openers: services::openers(),
             linked: false,
@@ -142,6 +168,10 @@ impl DeckApp {
             menu_bar: MenuBar::new(&cc.egui_ctx),
             art: HashMap::new(),
             quitting: false,
+            updated,
+            update_open: cfg!(debug_assertions) && std::env::var("DOTCREW_STEP").is_ok_and(|s| s == "open"),
+            install: Arc::new(Mutex::new(demo_step())),
+            ticked: false,
             shot_path,
             frames: 0,
             shot_requested: false,
@@ -203,8 +233,12 @@ impl DeckApp {
             id: "update".into(),
             title: format!("DotCrew {}", update.name()),
             subtitle: self.t("새 버전이 나왔어요", "A new version is out").into(),
-            body: self.t("누르면 받을 수 있는 페이지가 열려요", "Click to open the page where you can get it").into(),
-            opens: update.page(),
+            body: match update.offer {
+                Some(_) => self.t("누르면 바뀐 점을 보고 바로 업데이트할 수 있어요", "Click to see what is new and update"),
+                None => self.t("누르면 받을 수 있는 페이지가 열려요", "Click to open the page where you can get it"),
+            }
+            .into(),
+            opens: update.opens(),
         };
         notify::send(note, "none".into());
         self.store.update_told = update.name();
@@ -229,8 +263,24 @@ impl DeckApp {
             return;
         }
         self.announce_update();
+        if !self.ticked {
+            self.ticked = true;
+            install::arrived(self.updated);
+        }
 
         let update = self.update();
+        if updates::take_wanted() {
+            self.update_open = true;
+        }
+        // The scripts that try an update cannot click.
+        if updates::is_trial() && !self.quitting && *self.install.lock().unwrap() == Step::Rest {
+            if let Some((update, offer)) = update.clone().and_then(|u| u.offer.clone().map(|o| (u, o))) {
+                install::start(update, offer, self.install.clone(), ctx.clone());
+            }
+        }
+        if *self.install.lock().unwrap() == Step::Done && !self.quitting {
+            self.quit(ctx);
+        }
         let model = self.settings.show_in_menu_bar.then(|| {
             menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, update.as_ref(), |p| self.figure_of(p))
         });
@@ -245,17 +295,11 @@ impl DeckApp {
                 }
                 menubar::Action::GetUpdate => {
                     if let Some(update) = &update {
-                        services::open_page(&update.page());
+                        updates::open(&update.opens());
                     }
                 }
                 menubar::Action::OpenProject(path) => services::open_project(&path, &self.settings.opener),
-                menubar::Action::Quit => {
-                    if self.note_dirty_at.take().is_some() {
-                        self.store.save();
-                    }
-                    self.quitting = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                menubar::Action::Quit => self.quit(ctx),
             }
         }
         // With the menu bar item in place, closing the window only hides it, and so does Command-Q.
@@ -263,6 +307,14 @@ impl DeckApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             menubar::hide_app();
         }
+    }
+
+    fn quit(&mut self, ctx: &egui::Context) {
+        if self.note_dirty_at.take().is_some() {
+            self.store.save();
+        }
+        self.quitting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// Notifications, keep-awake and window title after each new snapshot.
@@ -362,6 +414,24 @@ impl DeckApp {
     }
 }
 
+/// A step of an update to look at in a debug build: open, loading, placing, network, signature, place or start.
+fn demo_step() -> Step {
+    #[cfg(debug_assertions)]
+    {
+        use crate::install::Trouble;
+        match std::env::var("DOTCREW_STEP").unwrap_or_default().as_str() {
+            "loading" => return Step::Loading(0.45),
+            "placing" => return Step::Placing,
+            "network" => return Step::Failed(Trouble::Network),
+            "signature" => return Step::Failed(Trouble::Signature),
+            "place" => return Step::Failed(Trouble::Place),
+            "start" => return Step::Failed(Trouble::Start),
+            _ => {}
+        }
+    }
+    Step::Rest
+}
+
 fn spawn_monitor(
     ctx: egui::Context,
     shared: Arc<Mutex<Shared>>,
@@ -379,10 +449,24 @@ fn spawn_monitor(
                 snap.claude_limits = None;
             }
             #[cfg(debug_assertions)]
-            // 1, a login state to look at (missing, login), or update
+            // 1, calm, empty, many, a login state to look at (missing, login), or update
             if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
                 use crate::accounts::Login;
                 snap.sessions = monitor::demo_sessions(c.ko);
+                match demo.to_str() {
+                    Some("calm") => snap.sessions.retain(|s| !s.status.needs_you()),
+                    Some("empty") => snap.sessions.clear(),
+                    Some("many") => {
+                        for n in 0..3 {
+                            snap.sessions.extend(monitor::demo_sessions(c.ko).into_iter().map(|mut s| {
+                                s.key += &format!("-{n}");
+                                s.project_name += &format!("-{n}");
+                                s
+                            }));
+                        }
+                    }
+                    _ => {}
+                }
                 let login = match demo.to_str() {
                     Some("missing") => Login::Missing,
                     Some("login") => Login::Out,

@@ -50,6 +50,8 @@ pub struct Settings {
     /// Ask Claude Code now and then how much of its limits is used.
     pub claude_limits: bool,
     pub list_style: ListStyle,
+    /// Show the crew in its room above the list.
+    pub show_room: bool,
     /// Identifier of the program that opens a project.
     pub opener: String,
     pub on_top: bool,
@@ -85,6 +87,7 @@ impl Default for Settings {
             watch_codex: true,
             claude_limits: true,
             list_style: ListStyle::Grouped,
+            show_room: true,
             // The last one is there on every computer.
             opener: services::OPENERS.last().map(|o| o.0).unwrap_or_default().into(),
             on_top: false,

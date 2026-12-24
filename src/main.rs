@@ -5,11 +5,14 @@
 
 mod accounts;
 mod app;
+#[cfg(any(windows, debug_assertions))]
+mod board;
 mod card;
 mod claude_link;
 mod cowork;
 mod crew;
 mod icons;
+mod install;
 mod limits;
 mod menubar;
 mod news;
@@ -17,10 +20,12 @@ mod notify;
 mod pages;
 mod pixels;
 mod prices;
+mod room;
 mod ui;
 mod monitor;
 mod services;
 mod settings;
+mod signed;
 mod theme;
 mod transcript;
 mod turn;
@@ -44,11 +49,17 @@ fn app_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let mut screenshot: Option<PathBuf> = None;
+    let mut updated = false;
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--screenshot" && i + 1 < args.len() {
             screenshot = Some(PathBuf::from(&args[i + 1]));
             i += 1;
+        } else if args[i] == "--version" {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        } else if args[i] == install::UPDATED {
+            updated = true;
         } else if args[i] == "--export-icon" && i + 1 < args.len() {
             #[cfg(not(windows))]
             if args[i + 1].ends_with(".ico") {
@@ -63,6 +74,14 @@ fn main() -> eframe::Result {
         } else if args[i] == "--screenshot-card" && i + 1 < args.len() {
             // The card under the menu bar item, or the Windows taskbar icon in all sizes, without opening it.
             std::fs::write(&args[i + 1], menubar::picture().expect("a picture")).expect("write the picture");
+            return Ok(());
+        } else if args[i] == "--screenshot-board" && i + 1 < args.len() {
+            // The card of the Windows icon at a scale such as 1.5, also on a Mac. Only for development.
+            #[cfg(debug_assertions)]
+            {
+                let scale = args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+                std::fs::write(&args[i + 1], board::png(&menubar::current().entries, scale).expect("a picture")).expect("write the picture");
+            }
             return Ok(());
         } else if args[i] == "--limits" {
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
@@ -119,7 +138,7 @@ fn main() -> eframe::Result {
 
     let shot_mode = screenshot.is_some();
     #[cfg(windows)]
-    if !shot_mode && !os::start() {
+    if !shot_mode && !os::start(updated) {
         return Ok(());
     }
     if shot_mode {
@@ -152,7 +171,12 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             // The design is dark only, so keep the title bar dark on a light Mac as well.
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
-            Ok(Box::new(app::DeckApp::new(cc, screenshot)))
+            // Pictures of another size, whatever size the window had last.
+            #[cfg(debug_assertions)]
+            if let Some((w, h)) = std::env::var("DOTCREW_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+            }
+            Ok(Box::new(app::DeckApp::new(cc, screenshot, updated)))
         }),
     )
 }

@@ -1,7 +1,7 @@
 //! The icon in the Windows taskbar. There is no text next to such an icon, so the number of waiting
-//! sessions is drawn into it. A right click opens a menu with the sessions.
+//! sessions is drawn into it. A left click shows the window, a right click the card.
 
-use crate::card::{Entry, Part, Tone};
+use super::panel;
 use crate::menubar::{action, inks, Action, Face, Model, ID_SHOW};
 use crate::pixels::{self, Lights, Pixel};
 use crate::services::read_number;
@@ -9,13 +9,11 @@ use crate::settings::Lang;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tray_icon::menu::{IconMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::core::BOOL;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetGUIThreadInfo, GetSystemMetrics, KillTimer, SetTimer, SystemParametersInfoW, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE,
-    SM_CXSMICON, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    GetSystemMetrics, KillTimer, SetTimer, SystemParametersInfoW, SM_CXSMICON, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 /// To show and hide the window from anywhere in the program.
@@ -52,19 +50,12 @@ fn size() -> usize {
     unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as usize
 }
 
-fn may_move() -> bool {
+/// Whether the person wants to see things move.
+pub fn may_move() -> bool {
     let mut on = BOOL(1);
     // SAFETY: Windows writes one BOOL.
     let asked = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
     asked.is_err() || on.as_bool()
-}
-
-/// Whether a menu is open. It must not be replaced then.
-fn in_menu() -> bool {
-    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-    // SAFETY: the size is set. Zero would be the thread in front.
-    let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-    unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok() && info.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0) != 0
 }
 
 /// The next picture of the glittering icon. Windows calls this on the main thread, also while the window is hidden.
@@ -107,49 +98,6 @@ impl Drop for Tray {
     }
 }
 
-/// One line per entry. "&" would underline the next letter.
-fn line(entry: &Entry) -> String {
-    let text = match &entry.part {
-        // The activity is the same as the text on the side unless the session waits.
-        Part::Card { lines, side, .. } => format!("{}  ({side})", lines.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")),
-        Part::Limits(gauges) => {
-            let one = |g: &crate::card::Gauge| format!("{} {} {}%", g.agent, g.window, g.percent);
-            gauges.iter().map(one).collect::<Vec<_>>().join("  ")
-        }
-        Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
-    };
-    text.replace('&', "&&")
-}
-
-/// A pixel in the color of the state. Windows draws emoji in menus without their colors.
-fn mark(tone: Tone) -> Option<tray_icon::menu::Icon> {
-    let inks = inks(false);
-    let [r, g, b] = match tone {
-        Tone::Turn => inks.waiting,
-        Tone::Failed => [0xB0, 0x2A, 0x5B],
-        Tone::Working => inks.working,
-        Tone::Sleeping => inks.sleeping,
-    };
-    let inside = |i: usize| (4..12).contains(&(i % 16)) && (4..12).contains(&(i / 16));
-    let rgba = (0..16 * 16).flat_map(|i| if inside(i) { [r, g, b, 255] } else { [0; 4] }).collect();
-    tray_icon::menu::Icon::from_rgba(rgba, 16, 16).ok()
-}
-
-fn menu(entries: &[Entry]) -> tray_icon::menu::Result<Menu> {
-    let menu = Menu::new();
-    for e in entries {
-        if matches!(e.part, Part::Open { .. } | Part::Limits(_)) {
-            menu.append(&PredefinedMenuItem::separator())?;
-        }
-        if let Part::Card { tone, .. } = &e.part {
-            menu.append(&IconMenuItem::with_id(e.id.as_str(), line(e), true, mark(*tone), None))?;
-            continue;
-        }
-        menu.append(&MenuItem::with_id(e.id.as_str(), line(e), !matches!(e.part, Part::Note { .. }), None))?;
-    }
-    Ok(menu)
-}
-
 pub struct MenuBar {
     shown: Option<Model>,
     /// The icon on screen, and the taskbar it was drawn for.
@@ -162,16 +110,19 @@ impl MenuBar {
         let _ = WINDOW.set(ctx.clone());
         let clicks: Arc<Mutex<Vec<String>>> = Default::default();
         let (sink, wake) = (clicks.clone(), ctx.clone());
-        let pick = Arc::new(move |id: &str| {
+        let pick = move |id: &str| {
             sink.lock().unwrap().push(id.to_string());
             wake.request_repaint();
-        });
-        let pick_too = pick.clone();
-        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| pick(e.id.as_ref()))));
-        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                pick_too(ID_SHOW);
+        };
+        panel::on_pick(pick.clone());
+        // Called on the main thread, where the icon lives.
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| match e {
+            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => pick(ID_SHOW),
+            TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, rect, .. } => {
+                let (left, top) = (rect.position.x as i32, rect.position.y as i32);
+                panel::toggle(RECT { left, top, right: left + rect.size.width as i32, bottom: top + rect.size.height as i32 });
             }
+            _ => {}
         }));
         MenuBar { shown: None, look: None, clicks }
     }
@@ -183,6 +134,7 @@ impl MenuBar {
     /// Show this model, or remove the icon with `None`. Call on the main thread.
     pub fn update(&mut self, model: Option<Model>) {
         let Some(m) = &model else {
+            panel::close();
             TRAY.set(None);
             (self.shown, self.look) = (None, None);
             return;
@@ -193,7 +145,7 @@ impl MenuBar {
         }
         TRAY.with_borrow_mut(|t| {
             if t.is_none() {
-                match TrayIconBuilder::new().with_id("dotcrew").with_menu_on_left_click(false).build() {
+                match TrayIconBuilder::new().with_id("dotcrew").build() {
                     Ok(item) => *t = Some(Tray { item, frames: vec![], next: 0, timer: 0 }),
                     Err(e) => eprintln!("could not create the taskbar icon: {e}"),
                 }
@@ -203,13 +155,10 @@ impl MenuBar {
                 tray.draw(look.0, look.1, look.2);
                 self.look = Some(look);
             }
-            if self.shown == model || in_menu() {
+            if self.shown == model {
                 return;
             }
-            match menu(&m.entries) {
-                Ok(menu) => tray.item.set_menu(Some(Box::new(menu))),
-                Err(e) => eprintln!("could not create the menu: {e}"),
-            }
+            panel::set(&m.entries);
             let _ = tray.item.set_tooltip(Some(if m.title.is_empty() { "DotCrew".into() } else { format!("DotCrew ({})", m.title) }));
             self.shown = model.clone();
         });
@@ -272,12 +221,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_menu_line_says_who_and_what() {
-        let lines = vec!["Fix R&D".into(), "shop".into(), "May I?".into()];
-        let card = Entry { id: "x".into(), part: Part::Card { figure: 1, tone: Tone::Turn, lines, side: "2 min".into() } };
-        assert_eq!(line(&card), "Fix R&&D · shop  (2 min)");
     }
 }

@@ -344,7 +344,7 @@ impl DeckApp {
                 let figure = crew::figure(self.figure_of(&p.name));
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    figure.paint(ui.painter(), rect);
+                    figure.paint(ui.painter(), rect, crate::crew::Pose::Sit, BG);
                     ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.set_min_width(190.0);
                         ui.add(egui::Label::new(RichText::new(&p.name).size(13.5)).truncate());
@@ -606,6 +606,7 @@ impl DeckApp {
         ui.columns(2, |cols| {
             card(&mut cols[0], |ui| {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
+                changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
                 changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));

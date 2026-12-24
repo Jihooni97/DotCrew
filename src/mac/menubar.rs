@@ -49,13 +49,18 @@ fn describe(tray: &TrayIcon, face: Face) -> Option<String> {
     ))
 }
 
+/// Whether the person wants to see things move.
+pub fn may_move() -> bool {
+    !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
 /// Swaps the icon while agents work. A timer of its own, so that the window need not be drawn for it.
 struct Glitter(Retained<NSTimer>);
 
 impl Glitter {
     fn start(tray: &TrayIcon, face: Face, dark: bool) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
+        if !may_move() {
             return None;
         }
         let button = tray.ns_status_item()?.button(mtm)?;
