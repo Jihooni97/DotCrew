@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "dotcrew"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -471,6 +471,7 @@ dependencies = [
  "epaint",
  "global-hotkey",
  "image",
+ "libc",
  "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

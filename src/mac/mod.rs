@@ -5,4 +5,5 @@ pub mod jump;
 pub mod menubar;
 pub mod notify;
 mod panel;
+pub mod processes;
 pub mod services;

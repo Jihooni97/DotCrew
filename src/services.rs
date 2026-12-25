@@ -32,17 +32,16 @@ impl MetricsProbe {
     pub fn new() -> Self {
         MetricsProbe { sys: sysinfo::System::new() }
     }
-    pub fn sample(&mut self) -> Metrics {
-        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
-        let what = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    /// `agents` are the numbers of their processes.
+    pub fn sample(&mut self, agents: &[u32]) -> Metrics {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            // On Windows the command tells the agents from other programs.
-            if cfg!(windows) { what.with_cmd(UpdateKind::OnlyIfNotSet).with_exe(UpdateKind::OnlyIfNotSet) } else { what },
-        );
+        // Those from the last time as well, so that it forgets the ones that have ended.
+        let mut some: Vec<Pid> = agents.iter().map(|p| Pid::from_u32(*p)).chain(self.sys.processes().keys().copied()).collect();
+        some.sort_unstable();
+        some.dedup();
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::Some(&some), true, ProcessRefreshKind::nothing().with_cpu().with_memory());
         let mut m = Metrics {
             cpu: self.sys.global_cpu_usage(),
             mem_used: self.sys.used_memory(),
@@ -50,14 +49,10 @@ impl MetricsProbe {
             cores: self.sys.cpus().len(),
             ..Default::default()
         };
-        for p in self.sys.processes().values() {
-            let n = p.name().to_string_lossy().to_lowercase();
-            let is_agent = if cfg!(windows) { crate::monitor::agent_of(p).is_some() } else { n == "claude" || n == "codex" };
-            if is_agent || n.starts_with("codex-") {
-                m.agent_cpu += p.cpu_usage();
-                m.agent_mem += p.memory();
-                m.agent_procs += 1;
-            }
+        for p in agents.iter().filter_map(|p| self.sys.process(Pid::from_u32(*p))) {
+            m.agent_cpu += p.cpu_usage();
+            m.agent_mem += p.memory();
+            m.agent_procs += 1;
         }
         m
     }

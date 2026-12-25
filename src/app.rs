@@ -670,7 +670,7 @@ fn spawn_monitor(
                 (snap.claude_limits, snap.codex_limits) = (limits(62.0, 41.0, 200), limits(93.0, 37.0, 5000));
                 shared.lock().unwrap().accounts = Accounts { claude: login, codex: login };
             }
-            let metrics = probe.sample();
+            let metrics = probe.sample(mon.agents());
             {
                 let mut s = shared.lock().unwrap();
                 s.snapshot = snap;

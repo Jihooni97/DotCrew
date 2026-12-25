@@ -43,8 +43,10 @@ When the terminal of a session is closed, it stops working and asking at once. C
 process works on which session (`~/.claude/sessions`), so that is certain. Notes from another system, such as a
 container, are left alone.
 
-- A shell can turn into Claude Code (`exec claude`) and keeps its process number. So the command of a process is
-  read again each time, not only when it is new.
+- A shell can turn into Claude Code (`exec claude`) and keeps its process number. On a Mac its name changes then, so
+  each scan reads the names of all processes, and the command and folder of those that are new, less than 10 s old,
+  agents, or different from the last time. About once a minute it reads all of them. Reading every command every two
+  seconds took most of the work of the whole app.
 - A session whose terminal was closed before DotCrew started has no note any more. It counts as ended if every
   agent process in its folder has a note and none of them names it.
 

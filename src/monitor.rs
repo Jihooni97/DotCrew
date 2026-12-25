@@ -428,6 +428,13 @@ pub struct Monitor {
     cowork_titles: cowork::Titles,
     counted: Counted,
     sys: sysinfo::System,
+    #[cfg(target_os = "macos")]
+    marks: HashMap<u32, crate::os::processes::Mark>,
+    /// How often it has looked at the processes.
+    #[cfg(target_os = "macos")]
+    looks: u32,
+    /// The numbers of the agents and their helpers.
+    agents: Vec<u32>,
     hosts: HashMap<u32, Option<Host>>,
     linux: wsl::Watch,
     /// The transcripts in a Linux as they were read last, and the titles of Codex there.
@@ -447,6 +454,11 @@ impl Monitor {
             cowork_titles: cowork::Titles::default(),
             counted: Counted::default(),
             sys: sysinfo::System::new(),
+            #[cfg(target_os = "macos")]
+            marks: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            looks: 0,
+            agents: Vec::new(),
             hosts: HashMap::new(),
             linux: wsl::Watch::default(),
             linux_read: HashMap::new(),
@@ -455,14 +467,47 @@ impl Monitor {
         }
     }
 
-    fn processes(&mut self) -> Processes {
+    #[cfg(not(target_os = "macos"))]
+    fn look_at_processes(&mut self) {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
-        // A script that ends with "exec claude" becomes the agent and keeps its number. Windows has no such thing.
+        // Nothing changes the command of a process on Windows.
         let how = if cfg!(windows) { UpdateKind::OnlyIfNotSet } else { UpdateKind::Always };
-        let what = ProcessRefreshKind::nothing().with_cwd(how).with_cmd(how);
-        #[cfg(windows)]
-        let what = what.with_exe(how);
-        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(how).with_cmd(how).with_exe(how));
+    }
+
+    /// Reading the commands of all processes takes most of the time of a scan, so it reads those that are new or
+    /// different. A script that ends with "exec claude" becomes the agent and keeps its number, but not its mark.
+    #[cfg(target_os = "macos")]
+    fn look_at_processes(&mut self) {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        /// About once a minute it reads all of them, in case something has changed without a mark.
+        const ALL: u32 = 30;
+        /// Node gives itself another name a moment after the start.
+        const YOUNG: u64 = 10;
+        let marks = crate::os::processes::marks();
+        let now = Utc::now().timestamp() as u64;
+        let all = self.looks.is_multiple_of(ALL) || marks.is_empty();
+        self.looks = self.looks.wrapping_add(1);
+        let is_new = |pid: &u32, m: &crate::os::processes::Mark| self.marks.get(pid) != Some(m) || m.started + YOUNG > now || self.agents.contains(pid);
+        let new = marks.iter().filter(|(pid, m)| is_new(pid, m)).map(|(pid, _)| *pid);
+        // Those that are gone have to be named as well to be forgotten.
+        let gone = self.marks.keys().filter(|pid| !marks.contains_key(pid)).copied();
+        let some: Vec<_> = new.chain(gone).map(sysinfo::Pid::from_u32).collect();
+        let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_cmd(UpdateKind::Always);
+        self.sys.refresh_processes_specifics(if all { ProcessesToUpdate::All } else { ProcessesToUpdate::Some(&some) }, true, what);
+        self.marks = marks;
+    }
+
+    /// The numbers of the agents and their helpers, as the last scan has found them.
+    pub fn agents(&self) -> &[u32] {
+        &self.agents
+    }
+
+    fn processes(&mut self) -> Processes {
+        self.look_at_processes();
+        // Codex starts helpers with names like "codex-linux-sandbox".
+        let helps = |p: &sysinfo::Process| p.name().to_string_lossy().to_lowercase().starts_with("codex-");
+        self.agents = self.sys.processes().iter().filter(|(_, p)| agent_of(p).is_some() || helps(p)).map(|(pid, _)| pid.as_u32()).collect();
         let mut found = Processes::default();
         let mut agents = HashMap::new();
         for (pid, p) in self.sys.processes() {
@@ -1089,6 +1134,38 @@ mod tests {
         let _ = child.wait();
         std::fs::remove_dir_all(&home).unwrap();
         assert!(seen);
+    }
+
+    /// Only new processes are read, so one that has ended must not stay, and what an agent starts must show up.
+    #[cfg(unix)]
+    #[test]
+    fn processes_come_and_go() {
+        let home = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("dotcrew-come-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // A shell with the name of the agent, that starts a program when it is told to.
+        std::os::unix::fs::symlink("/bin/bash", home.join("claude")).unwrap();
+        let mut mon = Monitor::new();
+        mon.processes();
+        let mut agent = std::process::Command::new(home.join("claude"));
+        let mut agent = agent.args(["-c", "read x; /bin/sleep 30 & read x; kill %1; wait"]).current_dir(&home).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let key = (Agent::Claude, home.to_string_lossy().to_string());
+        let number = agent.id();
+        let mut until = |what: &str, there: &dyn Fn(&Processes) -> bool| {
+            let seen = (0..50).any(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                there(&mon.processes())
+            });
+            assert!(seen, "{what}");
+            mon.agents().contains(&number)
+        };
+        assert!(until("the agent", &|p| p.count.contains_key(&key) && !p.children.contains_key(&key)));
+        let mut say = agent.stdin.take().unwrap();
+        std::io::Write::write_all(&mut say, b"\n").unwrap();
+        assert!(until("its program", &|p| p.children.contains_key(&key)));
+        std::io::Write::write_all(&mut say, b"\n").unwrap();
+        let _ = agent.wait();
+        assert!(!until("the end", &|p| !p.count.contains_key(&key)));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

@@ -54,6 +54,17 @@ pub fn may_move() -> bool {
     !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
+/// Whether the screen is dark, so that nobody sees the icon.
+fn is_screen_off() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+    // SAFETY: both only read, and an unknown display counts as awake.
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
 /// Swaps the icon while agents work. A timer of its own, so that the window need not be drawn for it.
 struct Glitter(Retained<NSTimer>);
 
@@ -74,6 +85,9 @@ impl Glitter {
             .collect();
         let next = Cell::new(0);
         let step = RcBlock::new(move |_: NonNull<NSTimer>| {
+            if is_screen_off() {
+                return;
+            }
             if let Some(image) = frames.get(next.get() % pixels::FRAMES) {
                 button.setImage(Some(image));
             }

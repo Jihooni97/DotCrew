@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -31,6 +31,7 @@ ed25519-compact = { version = "2", default-features = false, features = ["std"] 
 ed25519-compact = { version = "2", features = ["random"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 winit = "0.30"
 tray-icon = { version = "0.27", default-features = false }
 objc2 = "0.6"
