@@ -13,6 +13,16 @@ pub fn copy_text(text: &str) {
     }
 }
 
+/// The text in the clipboard, unless the program it comes from wants nobody to keep it.
+pub fn copied_text() -> Option<String> {
+    if is_copy_private() {
+        return None;
+    }
+    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+    // Something else can have come in between.
+    (!is_copy_private()).then_some(text)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Metrics {
     pub cpu: f32,

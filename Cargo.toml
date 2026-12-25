@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -38,12 +38,12 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSAppearance",
   "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont",
-  "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSResponder", "NSScreen", "NSStatusBarButton",
+  "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSResponder", "NSScreen", "NSStatusBarButton",
   "NSStatusItem", "NSStringDrawing", "NSText", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"
 ] }
 block2 = "0.6"
 objc2-user-notifications = "0.3"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]
 # Direct3D works on every PC, also in a virtual machine or over remote desktop, where OpenGL often does not.
@@ -52,7 +52,7 @@ wgpu = { version = "30", default-features = false, features = ["std", "dx12"] }
 tray-icon = { version = "0.27", default-features = false }
 windows = { version = "0.62", features = [
   "Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security",
-  "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi",
+  "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
 ] }
 

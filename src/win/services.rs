@@ -3,8 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
@@ -33,6 +36,39 @@ pub fn play_sound(name: &str) {
             None => return,
         }
     };
+}
+
+/// Whether what is in the clipboard now is not meant to be kept. Programs mark it in one of these ways:
+/// https://learn.microsoft.com/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats
+pub fn is_copy_private() -> bool {
+    // SAFETY: plain calls with names that are static.
+    let has = |name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)) }.is_ok();
+    if has(w!("ExcludeClipboardContentFromMonitorProcessing")) || has(w!("Clipboard Viewer Ignore")) {
+        return true;
+    }
+    // This one is there for a yes as well.
+    has(w!("CanIncludeInClipboardHistory")) && !may_be_kept().unwrap_or(false)
+}
+
+/// What the format says: a number that is 0 for no. `None` if it cannot be read right now.
+fn may_be_kept() -> Option<bool> {
+    // SAFETY: the clipboard stays open while its memory is read, and it is only read if it has room for the number.
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let read = || {
+            let data = HGLOBAL(GetClipboardData(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"))).ok()?.0);
+            if GlobalSize(data) < 4 {
+                return None;
+            }
+            let at = GlobalLock(data) as *const u32;
+            let yes = (!at.is_null()).then(|| at.read_unaligned() != 0);
+            let _ = GlobalUnlock(data);
+            yes
+        };
+        let yes = read();
+        let _ = CloseClipboard();
+        yes
+    }
 }
 
 /// Keeps the computer and its screen awake. Windows ties this to the thread, so always call it from the
@@ -241,6 +277,26 @@ pub fn open_page(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only on GitHub's computer, because it changes the clipboard.
+    #[test]
+    fn a_hidden_password_is_not_kept() {
+        use arboard::SetExtWindows;
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let mut board = arboard::Clipboard::new().unwrap();
+        let kept = crate::services::copied_text;
+        board.set_text("plain").unwrap();
+        assert_eq!(kept().as_deref(), Some("plain"));
+        board.set().exclude_from_monitoring().text("secret").unwrap();
+        assert_eq!(kept(), None);
+        board.set().exclude_from_history().text("secret").unwrap();
+        assert_eq!(may_be_kept(), Some(false));
+        assert_eq!(kept(), None);
+        board.set_text("plain again").unwrap();
+        assert_eq!(kept().as_deref(), Some("plain again"));
+    }
 
     #[test]
     fn explorer_is_always_there() {

@@ -529,18 +529,13 @@ impl DeckApp {
             return;
         }
         self.last_clip_poll = Instant::now();
-        if let Ok(mut cb) = arboard::Clipboard::new() {
-            if let Ok(text) = cb.get_text() {
-                if !text.trim().is_empty() && text != self.last_clip {
-                    self.last_clip = text.clone();
-                    if self.store.clipboard.first().map(|e| e.text != text).unwrap_or(true) {
-                        self.store.clipboard.retain(|e| e.text != text);
-                        self.store.clipboard.insert(0, ClipEntry { text, at: Utc::now().timestamp() });
-                        self.store.clipboard.truncate(50);
-                        self.store.save();
-                    }
-                }
-            }
+        let Some(text) = services::copied_text().filter(|t| !t.trim().is_empty() && *t != self.last_clip) else { return };
+        self.last_clip = text.clone();
+        if self.store.clipboard.first().is_none_or(|e| e.text != text) {
+            self.store.clipboard.retain(|e| e.text != text);
+            self.store.clipboard.insert(0, ClipEntry { text, at: Utc::now().timestamp() });
+            self.store.clipboard.truncate(50);
+            self.store.save();
         }
     }
 

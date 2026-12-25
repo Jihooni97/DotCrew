@@ -168,5 +168,5 @@ scripts/install.sh
 
 ---
 
-[아이디어나 오류 제보](https://github.com/Jihooni97/DotCrew/issues) · [MIT 라이선스](LICENSE) · [so-agentbar](https://github.com/sotthang/so-agentbar)(MIT, © 2026 sotthang)에서 영감을 받았어요. [THIRD_PARTY.md](THIRD_PARTY.md)도 참고하세요.<br>
+[아이디어나 오류 제보](https://github.com/Jihooni97/DotCrew/issues) · [MIT 라이선스](LICENSE)<br>
 DotCrew는 Anthropic, OpenAI와 관계없는 앱이에요.

@@ -326,6 +326,13 @@ works or is done, closed eyes rest.
   and helpers.
 - Next to the title, each agent shows the one limit that is used the most. All of them show under the pointer.
 
+## Clipboard history (`src/services.rs`)
+
+Off at first. The last 50 copied texts are saved without encryption, so what a program marks as secret or as only
+there for a moment is left out: on a Mac with the types of [nspasteboard.org](https://nspasteboard.org), on Windows
+with the formats that Microsoft describes for its own clipboard history. The mark is looked at before and after
+reading. A password that is copied without a mark, for example out of a text, cannot be told from any other text.
+
 ## Sounds
 
 `scripts/make-sounds.py` makes the four sounds from plain waves.
