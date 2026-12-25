@@ -1,7 +1,7 @@
 //! Main window: navigation rail, header, sessions page and drawing helpers.
 
 use crate::app::{ArtKey, DeckApp, Tab};
-use crate::ask::Said;
+use crate::ask::{Question, Said};
 use crate::icons::{self, icon_button, Icon};
 use crate::menubar;
 use crate::accounts::{Accounts, Login};
@@ -62,8 +62,21 @@ pub fn pixel_bar(ui: &mut egui::Ui, percent: f64, color: Color32) {
     }
 }
 
+/// One pixel for each step, lit up to this one, and what it is about.
+pub fn pixel_steps(ui: &mut egui::Ui, at: usize, of: usize, text: &str) {
+    ui.horizontal(|ui| {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(of as f32 * 13.0, 16.0), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} / {of}", (at + 1).min(of))));
+        for i in 0..of {
+            let spot = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 13.0, 4.0), Vec2::splat(9.0));
+            ui.painter().rect_filled(spot, 2.0, if i <= at { ACCENT } else { TRACK });
+        }
+        ui.label(RichText::new(text).size(12.5).color(DIM));
+    });
+}
+
 /// A button for what matters less, without a frame.
-fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
+pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
     ui.add(egui::Button::new(RichText::new(text).size(12.5).color(DIM)).frame(false)).clicked()
 }
 
@@ -185,15 +198,20 @@ impl eframe::App for DeckApp {
             if self.tab == Tab::Sessions {
                 // The room goes away with the list, so that a long one has all the space.
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    if self.settings.show_room {
+                    let room = self.settings.show_room || self.guide.is_some();
+                    if room {
                         self.room(ui, &snap);
                     }
-                    let top = if self.settings.show_room { SIDES.top } else { ALONE };
+                    let top = if room { SIDES.top } else { ALONE };
                     Frame::NONE.inner_margin(Margin { top, ..SIDES }).show(ui, |ui| {
+                        self.guide_card(ui, &snap);
                         self.top_bar(ui, &snap, accounts);
                         ui.add_space(4.0);
                         self.update_line(ui);
-                        self.grown_line(ui);
+                        // One thing at a time.
+                        if self.guide.is_none() {
+                            self.grown_line(ui);
+                        }
                         self.sessions_tab(ui, &snap);
                     });
                 });
@@ -219,7 +237,7 @@ impl eframe::App for DeckApp {
         });
 
         // The room moves a few times a second, but only while somebody may look at it.
-        let moves = self.tab == Tab::Sessions && self.settings.show_room && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
+        let moves = self.tab == Tab::Sessions && (self.settings.show_room || self.guide.is_some()) && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
         ctx.request_repaint_after(Duration::from_secs_f64(if moves { 1.0 / room::PACE } else { 1.0 }));
         self.screenshot_step(&ctx);
     }
@@ -241,7 +259,11 @@ impl DeckApp {
             Status::Done => Place::Done,
             Status::Resting => Place::Rests,
         };
-        let guests: Vec<Guest> = snap.sessions.iter().map(|s| Guest { figure: self.figure_of(&s.project_name), place: place(s) }).collect();
+        // Who shows a new person around stands next to the fire.
+        let guide = self.guide.map(|scene| Guest { figure: crate::crew::number("DotCrew guide"), place: Place::Guides(scene) });
+        let first = usize::from(guide.is_some());
+        let sessions = snap.sessions.iter().map(|s| Guest { figure: self.figure_of(&s.project_name), place: place(s) });
+        let guests: Vec<Guest> = guide.into_iter().chain(sessions).collect();
         // Whole screen pixels, and less of them in a low window.
         let scale = ui.ctx().pixels_per_point();
         let cell = (if ui.ctx().content_rect().height() < 620.0 { 4.0 } else { 5.0 } * scale).round() / scale;
@@ -267,7 +289,7 @@ impl DeckApp {
         let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
         shown.image(tex.id(), egui::Rect::from_min_size(rect.min, size), all, Color32::WHITE);
 
-        for (s, at) in snap.sessions.iter().zip(room::places(guests, wide)) {
+        for (s, at) in snap.sessions.iter().zip(room::places(guests, wide).into_iter().skip(first)) {
             let Some((x, y)) = at else { continue };
             let spot = egui::Rect::from_min_size(rect.min + Vec2::new(x as f32 - 1.0, y as f32 - 1.0) * cell, Vec2::new(11.0, 9.0) * cell);
             let resp = ui.interact(spot, ui.scope_id().with(("guest", &s.key)), Sense::click());
@@ -747,8 +769,8 @@ impl DeckApp {
 
     /// Everything that would be allowed, word for word, and the two answers.
     fn request(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask) {
-        if let Some(choice) = ask.choice() {
-            return self.choice(ui, ask, &choice);
+        if let Some(all) = ask.questions() {
+            return self.questions(ui, ask, &all);
         }
         let full = ask.full();
         let lines = full.lines().count();
@@ -800,30 +822,108 @@ impl DeckApp {
         }
     }
 
-    /// A question of Claude with its answers. A click on one sends it.
-    fn choice(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, choice: &crate::ask::Choice) {
+    /// The question that the person is at, with its answers, or all of the answers before they go out.
+    fn questions(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, all: &[Question]) {
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
-        let mut picked = None;
+        let (at, of) = (ask.draft.at, all.len());
+        let mut said = Vec::new();
+        let gold = |text: &str, ready: bool| egui::Button::new(RichText::new(text).font(bold(13.0)).color(if ready { BG } else { FAINT })).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
+        let plain = |text: &str| egui::Button::new(RichText::new(text).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0));
         Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.add(egui::Label::new(RichText::new(&choice.question).size(14.0).color(TEXT)).wrap());
-            for (i, (label, more)) in choice.options.iter().enumerate() {
+            if of > 1 {
+                let name = all.get(at).map_or(self.t("이렇게 답할게요", "Your answers"), |q| &q.header);
+                pixel_steps(ui, at, of, name);
+            }
+            let Some(q) = all.get(at) else {
+                Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (i, q) in all.iter().enumerate() {
+                        let format = |font_id, color| egui::TextFormat { font_id, color, ..Default::default() };
+                        let mut text = egui::text::LayoutJob::default();
+                        text.append(&q.text, 0.0, format(FontId::proportional(12.5), DIM));
+                        text.append(&format!("\n{}", q.answer(&ask.draft.given(i))), 0.0, format(bold(13.5), TEXT));
+                        ui.add(egui::Label::new(text).wrap());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.add(plain(self.t("고치기", "Change"))).clicked() {
+                        said.push(Said::Back(at));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(calm, gold(self.t("보내기", "Send"), true)).clicked() {
+                            said.push(Said::Next(at));
+                        }
+                    });
+                });
+                return;
+            };
+            let given = ask.draft.given(at);
+            ui.add(egui::Label::new(RichText::new(&q.text).size(14.0).color(TEXT)).wrap());
+            if q.many {
+                ui.label(RichText::new(self.t("여러 개를 골라도 돼요", "You can pick more than one")).size(12.0).color(FAINT));
+            }
+            for (i, (label, more)) in q.options.iter().enumerate() {
+                let on = given.picked.contains(&i);
                 let mut text = egui::text::LayoutJob::default();
                 let format = |font_id, color| egui::TextFormat { font_id, color, ..Default::default() };
-                text.append(label, 0.0, format(bold(13.0), TEXT));
+                // Room for the box.
+                let left = if q.many || on { 22.0 } else { 0.0 };
+                text.append(label, left, format(bold(13.0), TEXT));
                 if !more.is_empty() {
-                    text.append(&format!("\n{more}"), 0.0, format(FontId::proportional(12.0), DIM));
+                    text.append("\n", 0.0, format(FontId::proportional(12.0), DIM));
+                    text.append(more, left, format(FontId::proportional(12.0), DIM));
                 }
                 let button = egui::Button::new(text).wrap().right_text("").min_size(Vec2::new(ui.available_width(), 32.0));
-                if ui.add_enabled(calm, button).clicked() {
-                    picked = Some(i);
+                let resp = ui.add_enabled(calm, button);
+                if q.many || on {
+                    let spot = egui::Rect::from_center_size(egui::pos2(resp.rect.left() + 16.0, resp.rect.center().y), Vec2::splat(12.0));
+                    ui.painter().rect_filled(spot, 2.5, if on { ACCENT } else { FAINT });
+                    if !on {
+                        ui.painter().rect_filled(spot.shrink(1.5), 1.5, BG);
+                    }
+                }
+                if q.many {
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, calm, on, label));
+                }
+                if resp.clicked() {
+                    said.push(Said::Pick(at, i));
                 }
             }
-            ui.label(RichText::new(self.t("다른 답을 적으려면 Claude Code에서 답해 주세요", "To write another answer, use Claude Code itself")).size(12.0).color(FAINT));
+            let ready = q.is_answered(&given);
+            let next = if of > 1 { self.t("다음", "Next") } else { self.t("보내기", "Send") };
+            ui.horizontal(|ui| {
+                if at > 0 && ui.add(plain(self.t("이전", "Back"))).clicked() {
+                    said.push(Said::Back(at));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // One click on an answer goes on by itself.
+                    let go = ui.add_enabled(calm && ready, gold(next, ready)).clicked();
+                    let mut own = given.own.clone();
+                    let hint = self.t("직접 쓰기", "Write my own");
+                    let id = ui.scope_id().with(("own", &ask.id, at));
+                    let field = egui::TextEdit::singleline(&mut own).id(id).hint_text(hint).char_limit(1000).desired_width(ui.available_width()).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
+                    let field = ui.add(field);
+                    if self.write_to.as_deref() == Some(ask.id.as_str()) {
+                        self.write_to = None;
+                        field.request_focus();
+                        field.scroll_to_me(Some(Align::Center));
+                    }
+                    if field.changed() {
+                        said.push(Said::Write(at, own));
+                    }
+                    if go || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        said.push(Said::Next(at));
+                    }
+                });
+            });
         });
-        if let Some(i) = picked {
-            self.answer(&ask.id, &Said::Pick(i));
+        for said in &said {
+            self.answer(&ask.id, said);
+        }
+        if !said.is_empty() {
+            ui.ctx().request_repaint();
         }
         if !calm {
             ui.ctx().request_repaint_after(crate::ask::CALM);

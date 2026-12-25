@@ -1,0 +1,308 @@
+//! The first steps: a figure by the fire shows a new person around, in three scenes. It stands above the list,
+//! so that nothing waits behind it.
+
+use crate::app::{DeckApp, Tab};
+use crate::claude_link;
+use crate::hotkey::Shortcut;
+use crate::monitor::Snapshot;
+use crate::notify;
+use crate::settings::{here, tr, Lang};
+use crate::theme::*;
+use crate::ui::{bold, pixel_steps, quiet_button};
+use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Vec2};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scene {
+    Sessions,
+    Notes,
+    Answers,
+}
+
+impl Scene {
+    pub const ALL: [Scene; 3] = [Scene::Sessions, Scene::Notes, Scene::Answers];
+
+    fn number(self) -> usize {
+        self as usize
+    }
+
+    fn next(self) -> Option<Scene> {
+        Scene::ALL.get(self.number() + 1).copied()
+    }
+
+    fn before(self) -> Option<Scene> {
+        self.number().checked_sub(1).map(|i| Scene::ALL[i])
+    }
+}
+
+/// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1, 2 or 3.
+pub fn demo() -> Option<Scene> {
+    let number: usize = std::env::var("DOTCREW_GUIDE").ok().filter(|_| cfg!(debug_assertions))?.parse().ok()?;
+    Scene::ALL.get(number.checked_sub(1)?).copied()
+}
+
+/// What the figure says about the sessions. `None` as long as nobody has looked for them.
+fn found(sessions: Option<usize>, lang: Lang) -> String {
+    match (sessions, lang) {
+        (None, _) => tr(lang, "켜진 세션을 찾고 있어요.", "Looking for open sessions.").into(),
+        (Some(0), _) => tr(
+            lang,
+            "아직 켜진 세션이 없어요. Claude Code나 Codex에 일을 맡기면 몇 초 안에 이 방으로 와요. 따로 연결할 건 없어요.",
+            "No session is open yet. Give Claude Code or Codex something to do, and it joins this room within seconds. There is nothing to connect.",
+        )
+        .into(),
+        (Some(n), Lang::Ko) => format!("켜진 세션 {n}개를 찾았어요. 방에 있는 친구 하나가 세션 하나예요. 책상에 앉아 있으면 일하는 중이고, 손을 흔들면 답을 기다리는 중이에요."),
+        (Some(1), Lang::En) => "One open session is here already. Each figure in the room is a session: at a desk it works, and when it waves it waits for you.".into(),
+        (Some(n), Lang::En) => format!("{n} open sessions are here already. Each figure in the room is a session: at a desk it works, and when it waves it waits for you."),
+    }
+}
+
+impl DeckApp {
+    /// The guide from its start, for somebody who wants to see it again.
+    pub fn show_guide(&mut self) {
+        (self.tab, self.finding, self.guide) = (Tab::Sessions, None, Some(Scene::Sessions));
+    }
+
+    /// The person has seen it, or does not want to.
+    fn end_guide(&mut self) {
+        self.guide = None;
+        self.hold_asks();
+        if self.shot_path.is_some() {
+            return;
+        }
+        // Whoever left it early is asked now, as macOS asks for every app.
+        self.ask_for_notes();
+        if self.store.guide {
+            self.store.guide = false;
+            self.store.save();
+        }
+    }
+
+    /// The questions below have moved, perhaps under the hand of the person.
+    fn hold_asks(&self) {
+        self.shared.lock().unwrap().asks.hold();
+    }
+
+    fn ask_for_notes(&self) {
+        if notify::is_unasked() && !crate::updates::is_trial() {
+            notify::ask();
+        }
+    }
+
+    /// Lets Claude Code hand over its questions, or no longer. Stays as it was if that fails.
+    pub fn set_answer_here(&mut self, on: bool) {
+        self.ask_error = if self.shot_path.is_some() { None } else { claude_link::set_asking(on).err() };
+        if self.ask_error.is_none() {
+            self.settings.answer_here = on;
+        }
+        self.save_settings();
+    }
+
+    pub fn ask_error_text(&self) -> Option<String> {
+        let text = self.t("Claude Code 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Claude Code. They are as before:");
+        self.ask_error.as_ref().map(|e| format!("{text} {e}"))
+    }
+
+    pub fn guide_card(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let Some(scene) = self.guide else { return };
+        let lang = self.settings.language;
+        let (mut to, mut end) = (scene, false);
+        Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(12.0).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (title, about) = match scene {
+                    Scene::Sessions => (self.t("어서 와요, 난롯가예요", "Welcome to the fireside"), self.t("세션", "Sessions")),
+                    Scene::Notes => (self.t("차례가 되면 알려 드릴게요", "I tell you when it is your turn"), self.t("알림", "Notifications")),
+                    Scene::Answers => (self.t("답은 여기서 해도 돼요", "You can answer right here"), self.t("답하기", "Answers")),
+                };
+                ui.label(RichText::new(title).font(bold(17.0)).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.scope(|ui| pixel_steps(ui, scene.number(), Scene::ALL.len(), about));
+                });
+            });
+            ui.add_space(4.0);
+            match scene {
+                Scene::Sessions => self.guide_sessions(ui, snap),
+                Scene::Notes => self.guide_notes(ui),
+                Scene::Answers => self.guide_answers(ui),
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.0);
+                match scene.before() {
+                    Some(before) => {
+                        if ui.add(egui::Button::new(RichText::new(self.t("이전", "Back")).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0))).clicked() {
+                            to = before;
+                        }
+                    }
+                    None => {
+                        let (other, name) = if lang == Lang::Ko { (Lang::En, "English") } else { (Lang::Ko, "한국어") };
+                        if quiet_button(ui, name) {
+                            self.settings.language = other;
+                            self.save_settings();
+                        }
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let text = if scene.next().is_some() { self.t("다음", "Next") } else { self.t("시작하기", "Start") };
+                    let next = egui::Button::new(RichText::new(text).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(Vec2::new(92.0, 32.0));
+                    if ui.add(next).clicked() {
+                        match scene.next() {
+                            Some(next) => to = next,
+                            None => end = true,
+                        }
+                    }
+                    if scene.next().is_some() {
+                        ui.add_space(6.0);
+                        end |= quiet_button(ui, self.t("건너뛰기", "Skip"));
+                    }
+                });
+            });
+        });
+        ui.add_space(14.0);
+        if end {
+            return self.end_guide();
+        }
+        if to != scene {
+            self.guide = Some(to);
+            self.hold_asks();
+            // The state of the notifications is on the next scene.
+            self.next_access_check = 0.0;
+        }
+    }
+
+    fn guide_sessions(&self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let lang = self.settings.language;
+        says(ui, &found(snap.scanned_at.map(|_| snap.sessions.len()), lang));
+        let stays = tr(
+            lang,
+            here("창을 닫아도 메뉴 막대에서 계속 지켜봐요. 거기 있는 그림을 누르면 카드가 열려요.", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 아이콘을 누르면 카드가 열려요."),
+            here("After you close the window I go on watching from the menu bar. A click on the figure there opens the card.", "After you close the window I go on watching next to the clock. A click on the icon there opens the card."),
+        );
+        says(ui, stays);
+    }
+
+    fn guide_notes(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.language;
+        let now = ui.input(|i| i.time);
+        // The answer comes from the question of macOS or from the system's settings.
+        if now >= self.next_access_check && self.shot_path.is_none() {
+            self.next_access_check = now + 1.0;
+            notify::refresh();
+        }
+        says(ui, tr(
+            lang,
+            "허락이나 답을 기다릴 때, 에러로 멈췄을 때, 일을 마쳤을 때 알려 드려요. 그동안 다른 일을 하고 있어도 돼요.",
+            "When an agent waits for a permission or an answer, when an error stops it, and when it is done. Until then you can do something else.",
+        ));
+        ui.add_space(6.0);
+        // Pictures show the state of a new Mac.
+        let unasked = notify::is_unasked() || self.shot_path.is_some() && !cfg!(windows);
+        ui.horizontal_wrapped(|ui| {
+            if unasked {
+                if ui.button(tr(lang, "알림 켜기", "Turn on notifications")).clicked() {
+                    self.ask_for_notes();
+                }
+                ui.label(RichText::new(tr(lang, "macOS가 한 번 물어보면 허용을 눌러 주세요", "macOS asks once. Please choose Allow")).size(12.5).color(DIM));
+            } else if notify::blocked() {
+                if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
+                    notify::open_system_settings();
+                }
+                let text = tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"));
+                ui.label(RichText::new(text).size(12.5).color(WARN));
+            } else {
+                if ui.button(tr(lang, "하나 받아 보기", "Send me one")).clicked() {
+                    let note = notify::Note {
+                        id: "guide".into(),
+                        title: "DotCrew".into(),
+                        subtitle: tr(lang, "잘 도착했어요", "It works").into(),
+                        body: tr(lang, "차례가 되면 이렇게 알려 드릴게요", "This is how I tell you that it is your turn").into(),
+                        opens: String::new(),
+                    };
+                    notify::send(note, self.settings.sound_turn.clone());
+                }
+                ui.label(RichText::new(tr(lang, "알림이 켜져 있어요", "Notifications are on")).size(12.5).color(DIM));
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new(tr(lang, "무엇을 언제 알릴지는 설정에서 고를 수 있어요", "Choose in the settings what I tell you, and when")).size(12.0).color(FAINT));
+    }
+
+    fn guide_answers(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.language;
+        says(ui, tr(
+            lang,
+            "Claude Code가 허락을 묻거나 질문을 하면, 터미널로 가지 않고 카드나 이 창에서 답할 수 있어요. 터미널에서도 그대로 답할 수 있어요.",
+            "When Claude Code asks for a permission or has a question, answer on the card or in this window and stay where you are. The terminal goes on asking as well.",
+        ));
+        ui.add_space(6.0);
+        let mut on = self.settings.answer_here;
+        if ui.checkbox(&mut on, RichText::new(answer_here_name(lang)).font(bold(13.5))).changed() {
+            self.set_answer_here(on);
+        }
+        ui.label(RichText::new(answer_here_warning(lang)).size(12.0).color(if on { WARN } else { FAINT }));
+        if let Some(e) = self.ask_error_text() {
+            ui.label(RichText::new(e).size(12.0).color(ERR));
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr(lang, "카드 여는 단축키", "Key for the card")).font(bold(13.5)));
+            ui.add_space(6.0);
+            let mut key = self.settings.shortcut;
+            for k in Shortcut::ALL {
+                ui.selectable_value(&mut key, k, k.name(lang));
+            }
+            if key != self.settings.shortcut {
+                self.settings.shortcut = key;
+                self.save_settings();
+            }
+        });
+        if self.keys.is_taken() {
+            ui.label(RichText::new(key_taken(lang)).size(12.0).color(WARN));
+        }
+    }
+}
+
+fn says(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(DIM)).wrap());
+}
+
+pub fn answer_here_name(lang: Lang) -> &'static str {
+    tr(lang, "여기서 허락하고 답하기", "Allow and answer here")
+}
+
+/// Stands next to the switch, wherever that is.
+pub fn answer_here_warning(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "허락하면 그 명령이 바로 실행돼요. 한 번에 하나만 허락되고, 저절로 허락되는 일은 없어요. ~/.claude/settings.json에 훅 하나를 넣고, 끄면 빼요. Codex 질문은 아직 못 받아요.",
+        "What you allow runs at once. Each click allows one request, and nothing is allowed by itself. Adds one hook to ~/.claude/settings.json and removes it when you switch this off. Not for Codex yet.",
+    )
+}
+
+pub fn key_taken(lang: Lang) -> &'static str {
+    tr(lang, "다른 프로그램이 이 단축키를 쓰고 있어요. 다른 것을 골라 주세요", "Another program uses this key. Please choose another one")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scenes_follow_each_other() {
+        let mut way = vec![Scene::ALL[0]];
+        while let Some(next) = way[way.len() - 1].next() {
+            assert_eq!(next.before(), way.last().copied());
+            way.push(next);
+        }
+        assert_eq!(way, Scene::ALL);
+        assert_eq!(Scene::Sessions.before(), None);
+    }
+
+    #[test]
+    fn says_how_many_sessions_there_are() {
+        assert!(found(Some(3), Lang::Ko).contains("3개"));
+        assert!(found(Some(1), Lang::En).starts_with("One open session is"));
+        assert!(found(Some(0), Lang::En).starts_with("No session"));
+        assert!(found(None, Lang::Ko).contains("찾고 있어요"));
+    }
+}

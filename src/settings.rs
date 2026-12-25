@@ -260,6 +260,8 @@ pub struct Store {
     pub seen: crate::seen::Seen,
     /// All the work that got done.
     pub grown: crate::grown::Grown,
+    /// The first steps are still to be shown. Only somebody new gets this.
+    pub guide: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -268,7 +270,22 @@ pub struct ClipEntry {
     pub at: i64,
 }
 
+/// Nothing was ever saved here, not even the place of the window.
+fn is_new(dir: &Path) -> bool {
+    ["settings.json", "store.json", "app.ron"].iter().all(|f| !dir.join(f).exists())
+}
+
 impl Store {
+    /// At the start of the app. Whoever closes it in the middle of the first steps gets them again.
+    pub fn begin() -> Store {
+        if is_new(&data_dir()) {
+            let store = Store { guide: true, ..Default::default() };
+            store.save();
+            return store;
+        }
+        Store::load()
+    }
+
     pub fn load() -> Store {
         let saved = std::fs::read_to_string(data_dir().join("store.json")).ok();
         saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -324,6 +341,21 @@ mod tests {
         assert!(at(22, 8, 23) && at(22, 8, 0) && !at(22, 8, 8) && !at(22, 8, 21));
         assert!(at(9, 12, 9) && !at(9, 12, 12) && !at(9, 9, 9), "the same start and end is no time at all");
         assert!(!Settings::default().is_quiet(23));
+    }
+
+    #[test]
+    fn only_new_people_are_shown_around() {
+        let dir = std::env::temp_dir().join(format!("dotcrew-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(is_new(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Windows gets the picture for its notifications before anything else.
+        std::fs::write(dir.join("icon.png"), "").unwrap();
+        assert!(is_new(&dir));
+        std::fs::write(dir.join("app.ron"), "").unwrap();
+        assert!(!is_new(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!serde_json::from_str::<Store>(r#"{"note": "x"}"#).unwrap().guide, "from an earlier version");
     }
 
     #[test]

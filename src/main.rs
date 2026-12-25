@@ -15,6 +15,7 @@ mod cowork;
 mod crew;
 mod day;
 mod grown;
+mod guide;
 mod hotkey;
 mod icons;
 mod install;

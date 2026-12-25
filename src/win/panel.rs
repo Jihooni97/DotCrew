@@ -6,7 +6,7 @@
 //! come back into `answer`, so nothing may be borrowed meanwhile.
 
 use crate::ask::CALM;
-use crate::menubar::lets_go_on;
+use crate::menubar::{lets_go_on, stays};
 use crate::board::{self, Board, Picture, MARGIN};
 use crate::card::{self, Entry, Press};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -44,6 +44,8 @@ struct Panel {
     scale: Cell<f64>,
     /// When something on it last changed its place.
     moved: Cell<Option<Instant>>,
+    /// The last click left the card open and may have changed what stands under the hand of the person.
+    stepped: Cell<bool>,
     /// Where the mouse button went down.
     pressed: RefCell<Option<String>>,
     /// Windows was asked to tell when the pointer leaves.
@@ -122,11 +124,16 @@ pub fn close() {
 
 fn pick(id: &str) {
     // This click may have been meant for what stood here a moment ago.
-    if lets_go_on(id) && PANEL.with(|p| p.moved.get()).is_some_and(|t| t.elapsed() < CALM) {
+    let (stepped, moved) = PANEL.with(|p| (p.stepped.get(), p.moved.get()));
+    if (stepped || lets_go_on(id)) && moved.is_some_and(|t| t.elapsed() < CALM) {
         return;
     }
-    close();
+    // Another question follows, or more can be picked.
+    if !stays(id) {
+        close();
+    }
     PANEL.with(|p| {
+        p.stepped.set(stays(id));
         if let Some(f) = p.picked.get() {
             f(id);
         }
@@ -224,6 +231,7 @@ impl Panel {
         let Some(window) = self.window() else { return };
         self.is_open.set(true);
         self.moved.set(Some(Instant::now()));
+        self.stepped.set(false);
         self.show();
         // SAFETY: plain calls with a window of this thread.
         unsafe {

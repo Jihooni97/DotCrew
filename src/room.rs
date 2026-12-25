@@ -4,6 +4,7 @@
 //! It is drawn cell by cell into a small picture, which the window shows with large, sharp pixels.
 
 use crate::crew::{self, Pose};
+use crate::guide::Scene;
 use crate::pixels::Image;
 use chrono::{Datelike, Local, NaiveDate, Timelike};
 
@@ -14,6 +15,8 @@ pub const PACE: f64 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
+    /// Shows a new person around.
+    Guides(Scene),
     /// Asks something.
     Asks,
     /// Stopped by an error.
@@ -140,7 +143,8 @@ impl Canvas {
 pub fn places(guests: &[Guest], w: usize) -> Vec<Option<(i32, i32)>> {
     let w = w as i32;
     let of = |places: &[Place]| -> Vec<usize> { (0..guests.len()).filter(|i| places.contains(&guests[*i].place)).collect() };
-    let (front, desks, rugs) = (of(&[Place::Asks, Place::Fell]), of(&[Place::Works]), of(&[Place::Done, Place::Rests]));
+    let guides = (0..guests.len()).filter(|i| matches!(guests[*i].place, Place::Guides(_)));
+    let (front, desks, rugs) = (guides.chain(of(&[Place::Asks, Place::Fell])).collect::<Vec<_>>(), of(&[Place::Works]), of(&[Place::Done, Place::Rests]));
     let fits = |all: usize, room: i32, step: i32| (all as i32).min((room / step).max(0));
     let mut out = vec![None; guests.len()];
 
@@ -205,6 +209,20 @@ pub fn draw(guests: &[Guest], w: usize, decor: Decor, tick: u64) -> Image {
                 c.fill(x + 3, 23, 3, 1, LIGHT);
                 c.fill(x + 4, 24, 1, 1, LIGHT);
                 c.map(x + 2, 15, &[".###.", "#...#", "...#.", "..#..", ".....", "..#.."], |_| FIRE);
+            }
+            Place::Guides(scene) => {
+                c.figure(g.figure, if own / 3 % 2 == 0 { Pose::Wave } else { Pose::WaveLow }, x, y);
+                c.fill(x - 1, 13, 11, 10, LIGHT);
+                c.fill(x - 2, 14, 13, 8, LIGHT);
+                c.fill(x + 3, 23, 3, 1, LIGHT);
+                c.fill(x + 4, 24, 1, 1, LIGHT);
+                // One of the crew, a bell, and a tick.
+                let sign = match scene {
+                    Scene::Sessions => ["b.....b", ".bbbbb.", "bb.b.bb", "bbbbbbb", ".b...b."],
+                    Scene::Notes => ["..bbb..", ".bbbbb.", ".bbbbb.", "bbbbbbb", "...b..."],
+                    Scene::Answers => ["......b", ".....bb", "b...bb.", "bb.bb..", ".bbb..."],
+                };
+                c.map(x + 1, 15, &sign, |_| WOOD_LIGHT);
             }
             Place::Fell => {
                 c.figure(g.figure, Pose::Down, x, y);
@@ -517,6 +535,10 @@ mod tests {
         assert!(at[18] > at[19], "the first one is the closest to the fire");
         // Everyone fits into a usual window.
         assert!(places(&guests(2, 2, 2), 179).iter().all(Option::is_some));
+        // Whoever shows a new person around stands where the first one would.
+        let guide = Guest { figure: 1, place: Place::Guides(Scene::Notes) };
+        let with: Vec<Guest> = all.iter().copied().chain([guide]).collect();
+        assert_eq!(places(&with, 135)[21], at[18]);
     }
 
     #[test]

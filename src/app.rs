@@ -82,6 +82,10 @@ pub struct DeckApp {
     pub day_saved: Option<Result<PathBuf, String>>,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
+    /// The request whose field for own words gets the keys next.
+    pub write_to: Option<String>,
+    /// Where the first steps are, while they are shown.
+    pub guide: Option<crate::guide::Scene>,
     pub keep_awake: KeepAwake,
     pub last_clip: String,
     pub last_clip_poll: Instant,
@@ -135,7 +139,7 @@ impl DeckApp {
             settings.show_room &= std::env::var_os("DOTCREW_NO_ROOM").is_none();
         }
         #[allow(unused_mut)]
-        let mut store = Store::load();
+        let mut store = if shot_path.is_some() { Store::load() } else { Store::begin() };
         #[cfg(debug_assertions)]
         if shot_path.is_some() && std::env::var_os("DOTCREW_DEMO").is_some() {
             store.waited = day::demo().1;
@@ -163,6 +167,10 @@ impl DeckApp {
         if !offline {
             if !updates::is_trial() {
                 notify::start();
+                // Somebody new is asked by the guide, which first says what for.
+                if !store.guide {
+                    notify::ask();
+                }
             }
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
             spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
@@ -171,6 +179,7 @@ impl DeckApp {
         }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
         DeckApp {
+            guide: crate::guide::demo().or((store.guide && shot_path.is_none()).then_some(crate::guide::Scene::Sessions)),
             settings,
             store,
             shared,
@@ -198,6 +207,7 @@ impl DeckApp {
             day_shown: None,
             day_saved: None,
             ask_error: None,
+            write_to: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
             last_clip_poll: Instant::now(),
@@ -442,7 +452,17 @@ impl DeckApp {
                         self.go_to(s);
                     }
                 }
-                menubar::Action::Answer(id, said) => self.answer(&id, &said),
+                menubar::Action::Answer(id, said) => {
+                    self.answer(&id, &said);
+                    // The next question comes to the card.
+                    ctx.request_repaint();
+                }
+                menubar::Action::Write(id) => {
+                    self.tab = Tab::Sessions;
+                    self.finding = None;
+                    self.write_to = Some(id);
+                    menubar::show_app();
+                }
                 menubar::Action::ShowAsk => {
                     self.tab = Tab::Sessions;
                     menubar::show_app();
@@ -613,8 +633,8 @@ fn spawn_monitor(
             if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
                 use crate::accounts::Login;
                 snap.sessions = monitor::demo_sessions(c.ko);
-                if demo == "ask" {
-                    ask::demo_all(&mut snap.sessions);
+                if let Some(at) = demo.to_str().and_then(|d| d.strip_prefix("ask")) {
+                    ask::demo_all(&mut snap.sessions, at.parse().ok(), c.ko);
                 }
                 match demo.to_str() {
                     Some("calm") => snap.sessions.retain(|s| !s.status.needs_you()),

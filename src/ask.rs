@@ -38,6 +38,8 @@ const CARD_LINES: usize = 6;
 const CARD_COLUMNS: usize = 36;
 /// Larger letters than those of a command.
 const LABEL_COLUMNS: usize = 30;
+/// The box in front of it, where more than one can be picked.
+const BOX_COLUMNS: usize = 3;
 /// After something on screen has moved, a click may have been meant for what was there before.
 pub const CALM: Duration = Duration::from_millis(800);
 
@@ -53,46 +55,157 @@ pub struct Ask {
     /// The call in the transcript. Found by the app.
     #[serde(skip)]
     pub call: String,
+    /// What the person has picked so far. Only the app knows it, for the card and the window.
+    #[serde(skip)]
+    pub draft: Draft,
 }
 
-/// What the person has clicked.
+/// What the person has clicked. The first number is that of the question, so that a click never fits another one.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Said {
     Allow,
     Deny,
-    /// This option of a question, by its number.
-    Pick(usize),
+    /// This option of a question.
+    Pick(usize, usize),
+    /// An answer in the person's own words, as far as it is written.
+    Write(usize, String),
+    /// On to the next question. After the last one the answers go out.
+    Next(usize),
+    Back(usize),
 }
 
-/// A question with some answers to pick one from.
-#[derive(PartialEq, Eq, Debug)]
-pub struct Choice {
-    pub question: String,
+/// A question of Claude with some answers to pick from.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Question {
+    /// One or two words about it. Can be empty.
+    pub header: String,
+    pub text: String,
     /// What each says, and Claude's words about it.
     pub options: Vec<(String, String)>,
+    /// More than one can be picked.
+    pub many: bool,
+}
+
+/// The answer to one question.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct Given {
+    /// The options by their numbers, the smallest first.
+    pub picked: Vec<usize>,
+    pub own: String,
+}
+
+impl Question {
+    /// One answer, or at least one where there can be more.
+    pub fn is_answered(&self, given: &Given) -> bool {
+        let all = given.picked.len() + usize::from(!given.own.trim().is_empty());
+        all >= 1 && (self.many || all == 1) && given.picked.iter().all(|i| *i < self.options.len())
+    }
+
+    /// The answer as the person reads it.
+    pub fn answer(&self, given: &Given) -> String {
+        let own = Some(visible(given.own.trim())).filter(|o| !o.is_empty());
+        given.picked.iter().filter_map(|i| self.options.get(*i)).map(|o| o.0.clone()).chain(own).collect::<Vec<_>>().join(", ")
+    }
+
+    /// What it is called where there is little room.
+    pub fn name(&self) -> &str {
+        if self.header.is_empty() { &self.text } else { &self.header }
+    }
+}
+
+/// The answers so far, and the question that the person is at. After the last one they see all of it once more.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Draft {
+    pub at: usize,
+    given: Vec<Given>,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+enum Then {
+    Stays,
+    /// Another question stands there now.
+    Moves,
+    Sends,
+}
+
+impl Draft {
+    pub fn given(&self, question: usize) -> Given {
+        self.given.get(question).cloned().unwrap_or_default()
+    }
+
+    /// `None` if the click does not fit what is there.
+    fn take(&mut self, questions: &[Question], said: &Said) -> Option<Then> {
+        self.given.resize(questions.len(), Given::default());
+        let (Said::Pick(from, _) | Said::Write(from, _) | Said::Next(from) | Said::Back(from)) = said else { return None };
+        if *from != self.at {
+            return None;
+        }
+        let question = questions.get(self.at);
+        match said {
+            Said::Pick(_, i) => {
+                let (question, given) = (question?, &mut self.given[self.at]);
+                question.options.get(*i)?;
+                if question.many {
+                    match given.picked.binary_search(i) {
+                        Ok(at) => drop(given.picked.remove(at)),
+                        Err(at) => given.picked.insert(at, *i),
+                    }
+                    return Some(Then::Stays);
+                }
+                *given = Given { picked: vec![*i], own: String::new() };
+            }
+            Said::Write(_, text) => {
+                let (question, given) = (question?, &mut self.given[self.at]);
+                given.own = text.clone();
+                if !question.many && !text.trim().is_empty() {
+                    given.picked.clear();
+                }
+                return Some(Then::Stays);
+            }
+            Said::Back(_) => {
+                self.at = self.at.checked_sub(1)?;
+                return Some(Then::Moves);
+            }
+            _ if question.is_some_and(|q| !q.is_answered(&self.given[self.at])) => return None,
+            _ => {}
+        }
+        // A single question needs no second look.
+        if questions.len() == 1 || self.at == questions.len() {
+            return Some(Then::Sends);
+        }
+        self.at += 1;
+        Some(Then::Moves)
+    }
 }
 
 /// What a waiting process answers to Claude Code.
 #[derive(Serialize, Deserialize)]
 struct Answer {
     allow: bool,
-    /// The number of the picked option. An older process that still waits during an update knows only `allow`.
+    /// The number of the picked option, for a single question. During an update an older process can still wait:
+    /// 0.1.8 knows only this one, and the versions before only `allow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pick: Option<usize>,
+    /// The answers to all questions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    given: Vec<Given>,
     /// The request once more, so that an answer never fits another one.
     to: Ask,
 }
 
 impl Answer {
-    fn new(said: &Said, to: Ask) -> Answer {
-        Answer { allow: *said == Said::Allow, pick: if let Said::Pick(i) = said { Some(*i) } else { None }, to }
+    fn new(allow: bool, given: &[Given], to: Ask) -> Answer {
+        let pick = match given {
+            [Given { picked, own }] if picked.len() == 1 && own.is_empty() => Some(picked[0]),
+            _ => None,
+        };
+        Answer { allow, pick, given: given.to_vec(), to: Ask { call: String::new(), draft: Draft::default(), ..to } }
     }
 
-    fn said(&self) -> Said {
+    fn given(&self) -> Vec<Given> {
         match self.pick {
-            Some(i) => Said::Pick(i),
-            None if self.allow => Said::Allow,
-            None => Said::Deny,
+            Some(i) if self.given.is_empty() => vec![Given { picked: vec![i], own: String::new() }],
+            _ => self.given.clone(),
         }
     }
 }
@@ -125,30 +238,54 @@ impl Ask {
         visible(all.trim_end())
     }
 
-    /// The question, if this is one that a click can answer: a single one, with one answer to pick, and nothing
-    /// about it that DotCrew does not know how to show. The others stay in the terminal.
-    pub fn choice(&self) -> Option<Choice> {
+    /// The questions, if clicks can answer them all and there is nothing about them that DotCrew does not know how
+    /// to show. The others stay in the terminal.
+    pub fn questions(&self) -> Option<Vec<Question>> {
         let has_only = |v: &Value, keys: &[&str]| v.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
+        let different = |all: Vec<String>| all.iter().collect::<HashSet<_>>().len() == all.len();
         if self.tool != "AskUserQuestion" || !has_only(&self.input, &["questions"]) {
             return None;
         }
-        let [asked] = self.input.get("questions")?.as_array()?.as_slice() else { return None };
-        if !has_only(asked, &["question", "header", "options", "multiSelect"]) || asked.get("multiSelect").is_some_and(|m| *m != Value::Bool(false)) {
+        let asked = self.input.get("questions")?.as_array()?;
+        // The answers go back by the words of their question.
+        if !(1..=4).contains(&asked.len()) || !different(asked.iter().map(|q| text(q, "question")).collect()) {
             return None;
         }
-        let options = asked.get("options")?.as_array()?;
-        let known = options.iter().all(|o| has_only(o, &["label", "description"]) && !text(o, "label").trim().is_empty());
-        let different = options.iter().map(|o| text(o, "label")).collect::<HashSet<_>>().len() == options.len();
-        let question = visible(text(asked, "question").trim());
-        (known && different && (2..=6).contains(&options.len()) && !question.is_empty())
-            .then(|| Choice { question, options: options.iter().map(|o| (visible(&text(o, "label")), visible(&text(o, "description")).replace('\n', " "))).collect() })
+        let question = |q: &Value| {
+            let many = match q.get("multiSelect") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) => true,
+                _ => return None,
+            };
+            let options = q.get("options")?.as_array()?;
+            let known = has_only(q, &["question", "header", "options", "multiSelect"]) && options.iter().all(|o| has_only(o, &["label", "description"]) && !text(o, "label").trim().is_empty());
+            let words = visible(text(q, "question").trim());
+            if !known || !different(options.iter().map(|o| text(o, "label")).collect()) || !(2..=6).contains(&options.len()) || words.is_empty() {
+                return None;
+            }
+            // Claude often only says the same again.
+            let about = |o: &Value| Some(text(o, "description")).filter(|d| *d != text(o, "label")).map(|d| visible(&d).replace('\n', " ")).unwrap_or_default();
+            let options = options.iter().map(|o| (visible(&text(o, "label")), about(o))).collect();
+            Some(Question { header: visible(text(q, "header").trim()).replace('\n', " "), text: words, options, many })
+        };
+        asked.iter().map(question).collect()
     }
 
-    /// The question in lines for the small card. `None` if it has too much to read.
-    pub fn short_choice(&self) -> Option<(Vec<String>, Vec<(String, String)>)> {
-        let choice = self.choice()?;
-        let lines = wrap(&choice.question, CARD_COLUMNS);
-        (lines.len() <= CARD_LINES && choice.options.iter().all(|(label, _)| wrap(label, LABEL_COLUMNS).len() == 1)).then_some((lines, choice.options))
+    /// The questions with their lines for the small card. `None` if one of them has too much to read.
+    pub fn short_questions(&self) -> Option<Vec<(Question, Vec<String>)>> {
+        let fits = |label: &str, many: bool| wrap(label, if many { LABEL_COLUMNS - BOX_COLUMNS } else { LABEL_COLUMNS }).len() == 1;
+        let short = |q: Question| {
+            let lines = wrap(&q.text, CARD_COLUMNS);
+            (lines.len() <= CARD_LINES && fits(&q.header, false) && q.options.iter().all(|(label, _)| fits(label, q.many))).then_some((q, lines))
+        };
+        self.questions()?.into_iter().map(short).collect()
+    }
+
+    /// All answers in lines for the small card, before they go out. `None` if they are too long for it.
+    pub fn short_answers(&self, questions: &[(Question, Vec<String>)]) -> Option<Vec<String>> {
+        let one = |(i, (q, _)): (usize, &(Question, Vec<String>))| wrap(&format!("{}: {}", q.name(), q.answer(&self.draft.given(i))), CARD_COLUMNS);
+        let lines: Vec<String> = questions.iter().enumerate().flat_map(one).collect();
+        (lines.len() <= 2 * CARD_LINES).then_some(lines)
     }
 
     /// Claude's own words about it. Not a description to rely on, so it stands apart.
@@ -245,10 +382,10 @@ fn read(input: &str, id: String) -> Option<Ask> {
     let session = text(&v, "transcript_path");
     let helper = v.get("agent_id").and_then(Value::as_str).map(|a| Path::new(&session).with_extension("").join("subagents").join(format!("agent-{a}.jsonl")));
     let transcript = helper.filter(|h| h.is_file()).map_or_else(|| session.clone(), |h| h.to_string_lossy().into());
-    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), at: Utc::now(), call: String::new() };
+    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), at: Utc::now(), call: String::new(), draft: Draft::default() };
     // These want more than a yes or no.
     let is_plain = !matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
-    (is_plain || ask.choice().is_some()).then_some(ask)
+    (is_plain || ask.questions().is_some()).then_some(ask)
 }
 
 fn age(file: &Path) -> Option<Duration> {
@@ -295,17 +432,26 @@ fn touch(file: &Path) -> std::io::Result<()> {
 }
 
 /// What Claude Code reads as an answer. `None` if it does not fit the request.
-fn reply(ask: &Ask, said: &Said) -> Option<String> {
-    let decision = match (said, ask.choice()) {
-        (Said::Pick(i), Some(_)) => {
+fn reply(ask: &Ask, answer: &Answer) -> Option<String> {
+    let given = answer.given();
+    let decision = match ask.questions() {
+        Some(questions) => {
+            if given.len() != questions.len() || !questions.iter().zip(&given).all(|(q, g)| q.is_answered(g)) {
+                return None;
+            }
             // As Claude wrote it, not as it is shown.
-            let of = |path: &str| ask.input.pointer(path)?.as_str().map(String::from);
-            let answers = json!({of("/questions/0/question")?: of(&format!("/questions/0/options/{i}/label"))?});
+            let of = |path: String| ask.input.pointer(&path)?.as_str().map(String::from);
+            let mut answers = serde_json::Map::new();
+            for (i, g) in given.iter().enumerate() {
+                let own = Some(g.own.trim().to_string()).filter(|o| !o.is_empty());
+                let all: Option<Vec<String>> = g.picked.iter().map(|o| of(format!("/questions/{i}/options/{o}/label"))).chain(own.map(Some)).collect();
+                answers.insert(of(format!("/questions/{i}/question"))?, all?.join(", ").into());
+            }
             json!({"behavior": "allow", "updatedInput": {"questions": ask.input.get("questions")?, "answers": answers}})
         }
-        (Said::Allow, None) => json!({"behavior": "allow"}),
-        (Said::Deny, None) => json!({"behavior": "deny", "message": "The user denied this in DotCrew."}),
-        _ => return None,
+        None if !given.is_empty() => return None,
+        None if answer.allow => json!({"behavior": "allow"}),
+        None => json!({"behavior": "deny", "message": "The user denied this in DotCrew."}),
     };
     Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}).to_string())
 }
@@ -346,7 +492,7 @@ fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
     }
     let _ = std::fs::remove_file(&request);
     let _ = std::fs::remove_file(&answer);
-    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a.said()))
+    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a))
 }
 
 fn runs(pid: u32) -> bool {
@@ -438,14 +584,8 @@ pub fn close() {
     let _ = std::fs::remove_file(folder().join(OPEN));
 }
 
-/// The person's click.
-pub fn answer(ask: &Ask, said: &Said) -> std::io::Result<()> {
-    answer_in(&folder(), ask, said)
-}
-
-fn answer_in(dir: &Path, ask: &Ask, said: &Said) -> std::io::Result<()> {
-    let to = Ask { call: String::new(), ..ask.clone() };
-    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer::new(said, to))?)
+fn answer_in(dir: &Path, ask: &Ask, allow: bool, given: &[Given]) -> std::io::Result<()> {
+    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer::new(allow, given, ask.clone()))?)
 }
 
 impl Followed {
@@ -489,7 +629,10 @@ impl Followed {
 #[derive(Default)]
 pub struct Asks {
     pub open: Vec<Ask>,
-    answered: Vec<(Ask, Said, Instant)>,
+    /// What the person has picked for the open ones, by their names.
+    drafts: HashMap<String, Draft>,
+    /// The request, and whether something was allowed.
+    answered: Vec<(Ask, bool, Instant)>,
     moved: Option<Instant>,
 }
 
@@ -501,6 +644,12 @@ impl Asks {
             self.moved = Some(Instant::now());
         }
         self.open = new;
+        self.drafts.retain(|id, _| self.open.iter().any(|a| a.id == *id));
+    }
+
+    /// The list has moved for another reason.
+    pub fn hold(&mut self) {
+        self.moved = Some(Instant::now());
     }
 
     /// Whether a click can be trusted to mean what is on screen.
@@ -508,18 +657,39 @@ impl Asks {
         self.moved.is_none_or(|t| t.elapsed() >= CALM)
     }
 
-    /// Returns whether the answer went out.
+    /// Takes a click. Returns whether an answer went out.
     pub fn answer(&mut self, id: &str, said: &Said) -> bool {
+        self.answer_with(id, said, |ask, allow, given| answer_in(&folder(), ask, allow, given))
+    }
+
+    fn answer_with(&mut self, id: &str, said: &Said, send: impl Fn(&Ask, bool, &[Given]) -> std::io::Result<()>) -> bool {
         let Some(i) = self.open.iter().position(|a| a.id == id) else { return false };
-        if *said != Said::Deny && !self.is_calm() {
+        if !matches!(said, Said::Deny | Said::Write(..) | Said::Back(_)) && !self.is_calm() {
             return false;
         }
-        if let Err(e) = answer(&self.open[i], said) {
+        let given = match (self.open[i].questions(), said) {
+            (Some(questions), _) => {
+                let draft = self.drafts.entry(id.into()).or_default();
+                match draft.take(&questions, said) {
+                    Some(Then::Sends) => draft.given.clone(),
+                    Some(Then::Moves) => {
+                        self.moved = Some(Instant::now());
+                        return false;
+                    }
+                    Some(Then::Stays) | None => return false,
+                }
+            }
+            (None, Said::Allow | Said::Deny) => vec![],
+            (None, _) => return false,
+        };
+        let allow = *said == Said::Allow;
+        if let Err(e) = send(&self.open[i], allow, &given) {
             eprintln!("could not answer: {e}");
             return false;
         }
         let ask = self.open.remove(i);
-        self.answered.push((ask, said.clone(), Instant::now()));
+        self.drafts.remove(id);
+        self.answered.push((ask, allow, Instant::now()));
         self.moved = Some(Instant::now());
         true
     }
@@ -534,10 +704,10 @@ impl Asks {
                 s.ask_detail = Call::line(&ask.input);
                 s.waiting_since = Some(ask.at);
                 s.moment = format!("ask {}", if ask.call.is_empty() { &ask.id } else { &ask.call });
-                s.ask = Some(ask.clone());
-            } else if let Some((ask, said, _)) = self.answered.iter().find(|(a, ..)| a.session == s.key).filter(|_| s.status == Status::YourTurn) {
+                s.ask = Some(Ask { draft: self.drafts.get(&ask.id).cloned().unwrap_or_default(), ..ask.clone() });
+            } else if let Some((ask, allowed, _)) = self.answered.iter().find(|(a, ..)| a.session == s.key).filter(|_| s.status == Status::YourTurn) {
                 s.status = Status::Working;
-                s.activity = if *said == Said::Allow { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
+                s.activity = if *allowed { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
                 s.waiting_since = None;
                 s.moment.clear();
             }
@@ -549,22 +719,39 @@ impl Asks {
 /// A sample for design work and tests.
 #[cfg(any(test, debug_assertions))]
 pub fn demo(session: &str, tool: &str, input: Value) -> Ask {
-    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, at: Utc::now() - chrono::Duration::seconds(130), call: String::new() }
+    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, at: Utc::now() - chrono::Duration::seconds(130), call: String::new(), draft: Draft::default() }
 }
 
-/// The sample session that asks, with a request that can be answered. Another one has more to read.
+/// The sample session that asks, with a request that can be answered. Another one has more to read. With a number
+/// it asks several questions and is at this one of them.
 #[cfg(debug_assertions)]
-pub fn demo_all(sessions: &mut [Session]) {
+pub fn demo_all(sessions: &mut [Session], at: Option<usize>, ko: bool) {
+    let w = |a: &'static str, b: &'static str| if ko { a } else { b };
     let long = json!({"command": "rm -rf dist && node scripts/build.mjs \\\n  --out dist --minify --sourcemap \\\n  --define NODE_ENV=production\ncp -R public/. dist/", "description": "Build the site from scratch"});
-    let options = json!([{"label": "PostgreSQL (추천)", "description": "이미 쓰고 있어서 새로 배울 게 없어요"}, {"label": "SQLite", "description": "파일 하나로 끝나지만 동시에 쓰기 어려워요"}, {"label": "나중에 정하기", "description": ""}]);
-    let question = ("AskUserQuestion", json!({"questions": [{"question": "주문 기록은 어디에 저장할까요?", "header": "저장소", "multiSelect": false, "options": options}]}));
-    let requests = [("Bash", json!({"command": "npm run migrate -- --env staging --only payments,refunds"})), ("Bash", long), question];
-    let mut left = requests.into_iter();
-    for i in [0, 3, 2] {
-        let (Some(s), Some((tool, input))) = (sessions.get_mut(i), left.next()) else { continue };
-        let ask = demo(&s.key, tool, input);
-        Asks { open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), true);
-    }
+    let place = json!({"question": w("주문 기록은 어디에 저장할까요?", "Where should the orders be stored?"), "header": w("저장소", "Storage"), "multiSelect": false, "options": [
+        {"label": w("PostgreSQL (추천)", "PostgreSQL (recommended)"), "description": w("이미 쓰고 있어서 새로 배울 게 없어요", "Already in use, so nothing new to learn")},
+        {"label": "SQLite", "description": w("파일 하나로 끝나지만 동시에 쓰기 어려워요", "A single file, but hard to share")},
+        {"label": w("나중에 정하기", "Decide later"), "description": ""}]});
+    let Some(at) = at else {
+        let requests = [("Bash", json!({"command": "npm run migrate -- --env staging --only payments,refunds"})), ("Bash", long), ("AskUserQuestion", json!({"questions": [place]}))];
+        let mut left = requests.into_iter();
+        for i in [0, 3, 2] {
+            let (Some(s), Some((tool, input))) = (sessions.get_mut(i), left.next()) else { continue };
+            let ask = demo(&s.key, tool, input);
+            Asks { open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), ko);
+        }
+        return;
+    };
+    let ways = json!({"question": w("어떤 결제 방법을 넣을까요?", "Which ways to pay should there be?"), "header": w("결제", "Payment"), "multiSelect": true, "options": [
+        {"label": w("카드", "Card"), "description": w("국내외 신용카드와 체크카드", "Credit and debit cards")},
+        {"label": w("계좌 이체", "Bank transfer"), "description": ""},
+        {"label": w("간편 결제", "Wallets"), "description": w("Apple Pay와 Google Pay", "Apple Pay and Google Pay")}]});
+    let test = json!({"question": w("테스트도 함께 쓸까요?", "Write tests as well?"), "header": w("테스트", "Tests"), "multiSelect": false, "options": [{"label": w("네, 함께 써 주세요", "Yes, please"), "description": ""}, {"label": w("나중에", "Later"), "description": ""}]});
+    let Some(s) = sessions.first_mut() else { return };
+    let ask = demo(&s.key, "AskUserQuestion", json!({"questions": [place, ways, test]}));
+    let given = [Given { picked: vec![0], own: String::new() }, Given { picked: vec![0, 2], own: String::new() }, Given { picked: vec![], own: w("결제 쪽만 써 주세요", "Only for the payments").into() }];
+    let draft = Draft { at: at.min(3), given: given.into_iter().take(if at == 0 { 0 } else { at + 1 }).collect() };
+    Asks { drafts: HashMap::from([(ask.id.clone(), draft)]), open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), ko);
 }
 
 #[cfg(test)]
@@ -627,9 +814,9 @@ mod tests {
         assert_eq!(all.iter().map(|a| (a.full(), a.call.as_str())).collect::<Vec<_>>(), [("ls".into(), "a"), ("pwd".into(), "b")]);
         // An answer to another request says nothing.
         let wrong = Ask { input: json!({"command": "rm -rf /"}), ..all[0].clone() };
-        answer_in(&desk.dir, &wrong, &Said::Allow).unwrap();
+        answer_in(&desk.dir, &wrong, true, &[]).unwrap();
         assert_eq!(first.join().unwrap(), None);
-        answer_in(&desk.dir, &all[1], &Said::Deny).unwrap();
+        answer_in(&desk.dir, &all[1], false, &[]).unwrap();
         let said: Value = serde_json::from_str(&second.join().unwrap().unwrap()).unwrap();
         assert_eq!(said.pointer("/hookSpecificOutput/decision/behavior"), Some(&json!("deny")));
         assert!(until(&mut desk, 0).is_empty());
@@ -702,32 +889,40 @@ mod tests {
         assert!(read("no json", "1".into()).is_none());
         assert!(is_attended(Some("1"), Some("cli")) && !is_attended(Some("0"), Some("cli")));
         assert!(is_attended(None, Some("claude-desktop")) && !is_attended(None, Some("sdk-cli")) && !is_attended(None, None));
-        assert_eq!(reply(&bash("ls"), &Said::Allow).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+        assert_eq!(reply(&bash("ls"), &Answer::new(true, &[], bash("ls"))).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+    }
+
+    fn picked(all: &[usize]) -> Given {
+        Given { picked: all.to_vec(), own: String::new() }
+    }
+
+    /// Three questions: one answer, several answers, one answer.
+    fn three() -> Ask {
+        let of = |q: &str, many: bool, options: &[&str]| json!({"question": q, "header": q.trim_end_matches('?'), "multiSelect": many, "options": options.iter().map(|o| json!({"label": o, "description": ""})).collect::<Vec<_>>()});
+        demo("s", "AskUserQuestion", json!({"questions": [of("Drink?", false, &["Tea", "Coffee"]), of("Snacks?", true, &["Nuts", "Cake", "Fruit"]), of("Where?", false, &["Here", "There"])]}))
     }
 
     #[test]
     fn a_question_with_answers_to_pick() {
         let question = json!({"questions": [{"question": "Which\u{200B} one?", "header": "Drink", "multiSelect": false, "options": [{"label": "Tea", "description": "Green"}, {"label": "Coffee\u{200B}", "description": ""}]}]});
         let ask = demo("s", "AskUserQuestion", question.clone());
-        let choice = ask.choice().unwrap();
-        assert_eq!((choice.question.as_str(), choice.options[1].0.as_str(), choice.options[0].1.as_str()), ("Which<U+200B> one?", "Coffee<U+200B>", "Green"));
-        assert_eq!(ask.short_choice().unwrap().0, ["Which<U+200B> one?"]);
+        let q = ask.questions().unwrap().remove(0);
+        assert_eq!((q.text.as_str(), q.options[1].0.as_str(), q.options[0].1.as_str()), ("Which<U+200B> one?", "Coffee<U+200B>", "Green"));
+        assert_eq!(ask.short_questions().unwrap()[0].1, ["Which<U+200B> one?"]);
+        let again = demo("s", "AskUserQuestion", json!({"questions": [{"question": "Which?", "options": [{"label": "Tea", "description": "Tea"}, {"label": "Milk", "description": "Warm"}]}]}));
+        assert_eq!(again.questions().unwrap()[0].options, [("Tea".into(), "".into()), ("Milk".into(), "Warm".into())]);
 
         // The answer has the words that Claude wrote.
-        let said: Value = serde_json::from_str(&reply(&ask, &Said::Pick(1)).unwrap()).unwrap();
+        let say = |ask: &Ask, allow: bool, given: &[Given]| reply(ask, &Answer::new(allow, given, ask.clone()));
+        let said: Value = serde_json::from_str(&say(&ask, false, &[picked(&[1])]).unwrap()).unwrap();
         let input = said.pointer("/hookSpecificOutput/decision/updatedInput").unwrap();
         assert_eq!((input.get("questions"), input.pointer("/answers/Which\u{200B} one?")), (question.get("questions"), Some(&json!("Coffee\u{200B}"))));
-        assert_eq!((reply(&ask, &Said::Pick(2)), reply(&ask, &Said::Allow), reply(&ask, &Said::Deny), reply(&bash("ls"), &Said::Pick(0))), (None, None, None, None));
-
-        // The file with the answer. Version 0.1.7 reads and writes the short form.
-        for said in [Said::Allow, Said::Deny, Said::Pick(1)] {
-            let file = serde_json::to_string(&Answer::new(&said, ask.clone())).unwrap();
-            assert_eq!(serde_json::from_str::<Answer>(&file).unwrap().said(), said);
-            assert_eq!(file.contains("pick"), said == Said::Pick(1));
+        for wrong in [&[picked(&[2])][..], &[picked(&[])], &[picked(&[0, 1])], &[picked(&[0]), picked(&[0])], &[]] {
+            assert_eq!(say(&ask, true, wrong), None, "{wrong:?}");
         }
-        assert!(serde_json::to_string(&Answer::new(&Said::Allow, ask.clone())).unwrap().starts_with(r#"{"allow":true,"to":{"#));
+        assert_eq!(say(&bash("ls"), true, &[picked(&[0])]), None);
 
-        // What one click cannot answer, or what cannot be shown, stays in the terminal.
+        // What clicks cannot answer, or what cannot be shown, stays in the terminal.
         let with = |path: &str, v: Value| {
             let mut q = question.clone();
             let (parent, key) = path.rsplit_once('/').unwrap();
@@ -738,11 +933,79 @@ mod tests {
             demo("s", "AskUserQuestion", q)
         };
         let first = question["questions"][0].clone();
-        for (path, v) in [("/questions/1", first), ("/questions/0/multiSelect", json!(true)), ("/questions/0/options/2", json!({"label": "Tea"})), ("/questions/0/options/0/preview", json!("x")), ("/more", json!(1)), ("/questions/0/options", json!([]))] {
-            assert_eq!(with(path, v).choice(), None, "{path}");
+        for (path, v) in [("/questions/1", first), ("/questions/0/multiSelect", json!("yes")), ("/questions/0/options/2", json!({"label": "Tea"})), ("/questions/0/options/0/preview", json!("x")), ("/more", json!(1)), ("/questions/0/options", json!([]))] {
+            assert_eq!(with(path, v).questions(), None, "{path}");
         }
         let long = with("/questions/0/options/2", json!({"label": "x".repeat(31)}));
-        assert!(long.choice().is_some() && long.short_choice().is_none(), "this needs the window");
+        assert!(long.questions().is_some() && long.short_questions().is_none(), "this needs the window");
+    }
+
+    #[test]
+    fn older_versions_can_read_the_answer() {
+        let ask = three();
+        let file = |allow: bool, given: &[Given]| serde_json::to_string(&Answer::new(allow, given, ask.clone())).unwrap();
+        assert!(file(true, &[]).starts_with(r#"{"allow":true,"to":{"#), "0.1.7");
+        assert!(file(false, &[picked(&[1])]).starts_with(r#"{"allow":false,"pick":1,"given":"#), "0.1.8");
+        assert!(!file(false, &[Given { own: "x".into(), ..picked(&[1]) }]).contains("pick\":1"), "not only a part of the answer");
+        let old = format!(r#"{{"allow":false,"pick":1,"to":{}}}"#, serde_json::to_string(&ask).unwrap());
+        assert_eq!(serde_json::from_str::<Answer>(&old).unwrap().given(), [picked(&[1])]);
+        assert!(!serde_json::to_string(&Ask { draft: Draft { at: 2, given: vec![] }, ..ask }).unwrap().contains("draft"));
+    }
+
+    #[test]
+    fn several_questions_one_after_the_other() {
+        let ask = three();
+        let mut asks = Asks { open: vec![ask.clone()], ..Default::default() };
+        let sent = std::cell::RefCell::new(vec![]);
+        let say = |asks: &mut Asks, said: Said| {
+            asks.moved = None;
+            let out = asks.answer_with(&ask.id, &said, |_, _, given| {
+                sent.borrow_mut().push(given.to_vec());
+                Ok(())
+            });
+            (asks.drafts.get(&ask.id).map(|d| d.at), out)
+        };
+        assert_eq!(say(&mut asks, Said::Next(0)), (Some(0), false), "nothing is picked yet");
+        assert_eq!(say(&mut asks, Said::Pick(0, 1)), (Some(1), false));
+        assert_eq!(say(&mut asks, Said::Pick(0, 0)), (Some(1), false), "a second click meant the question before");
+        for i in [2, 0, 1, 1] {
+            assert_eq!(say(&mut asks, Said::Pick(1, i)), (Some(1), false));
+        }
+        assert!(asks.moved.is_none(), "nothing has moved, so the next click counts");
+        assert_eq!(say(&mut asks, Said::Write(1, " Kimchi ".into())), (Some(1), false));
+        assert_eq!(say(&mut asks, Said::Next(1)), (Some(2), false));
+        assert!(!asks.is_calm());
+        assert!(!asks.answer_with(&ask.id, &Said::Pick(2, 0), |_, _, _| Ok(())) && asks.drafts[&ask.id].at == 2, "too soon after the question before");
+        assert_eq!(say(&mut asks, Said::Pick(2, 5)), (Some(2), false), "there is no such answer");
+        assert_eq!(say(&mut asks, Said::Write(2, "Outside".into())), (Some(2), false));
+        assert_eq!(say(&mut asks, Said::Next(2)), (Some(3), false), "now all of it stands there once more");
+
+        let mut session = demo_sessions(false);
+        session.truncate(1);
+        asks.open[0].session = session[0].key.clone();
+        asks.apply(&mut session, false);
+        let shown = session[0].ask.clone().unwrap();
+        assert_eq!(shown.short_answers(&shown.short_questions().unwrap()).unwrap(), ["Drink: Coffee", "Snacks: Nuts, Fruit, Kimchi", "Where: Outside"]);
+
+        assert_eq!(say(&mut asks, Said::Back(3)), (Some(2), false));
+        assert_eq!(say(&mut asks, Said::Pick(2, 0)), (Some(3), false), "an option takes the place of the own words");
+        assert_eq!(say(&mut asks, Said::Next(3)), (None, true));
+        assert!(asks.open.is_empty());
+        let given = sent.borrow()[0].clone();
+        let said: Value = serde_json::from_str(&reply(&ask, &Answer::new(false, &given, ask.clone())).unwrap()).unwrap();
+        assert_eq!(said.pointer("/hookSpecificOutput/decision/updatedInput/answers"), Some(&json!({"Drink?": "Coffee", "Snacks?": "Nuts, Fruit, Kimchi", "Where?": "Here"})));
+    }
+
+    #[test]
+    fn a_single_question_goes_out_at_once() {
+        let mut input = three().input;
+        input["questions"].as_array_mut().unwrap().truncate(2);
+        for (which, clicks) in [(0, vec![Said::Pick(0, 0)]), (0, vec![Said::Write(0, "Milk".into()), Said::Next(0)]), (1, vec![Said::Pick(0, 1), Said::Pick(0, 2), Said::Next(0)])] {
+            let ask = demo("s", "AskUserQuestion", json!({"questions": [input["questions"][which]]}));
+            let mut asks = Asks { open: vec![ask.clone()], ..Default::default() };
+            let out: Vec<bool> = clicks.iter().map(|c| asks.answer_with(&ask.id, c, |_, _, _| Ok(()))).collect();
+            assert!(out.iter().rev().skip(1).all(|o| !o) && out.last() == Some(&true), "{clicks:?}");
+        }
     }
 
     #[test]

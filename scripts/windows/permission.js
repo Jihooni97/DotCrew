@@ -14,8 +14,10 @@ execSync('npm install node-pty', { cwd: base, stdio: 'inherit' });
 const pty = require(path.join(base, 'node_modules', 'node-pty'));
 
 // The first answer asks for a command or asks the person something, the next one ends the turn.
-let asksPerson = false, heard = '';
-const question = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
+let asksPerson = null, heard = '';
+const several = { questions: [{ question: 'Which size?', header: 'Size', multiSelect: false, options: [{ label: 'Small', description: '' }, { label: 'Large', description: '' }] },
+  { question: 'Which snacks?', header: 'Snacks', multiSelect: true, options: [{ label: 'Nuts', description: '' }, { label: 'Cake', description: '' }, { label: 'Fruit', description: '' }] }] };
+const single = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
 const server = http.createServer((request, reply) => {
   let body = '';
   request.on('data', d => body += d).on('end', () => {
@@ -29,7 +31,7 @@ const server = http.createServer((request, reply) => {
     if (!r.stream) return json({ ...message, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
     const command = tool === 'Bash' ? 'touch made-by-click.txt' : 'New-Item made-by-click.txt';
     const block = call ? { type: 'tool_use', id: 'toolu_' + id, name: tool, input: {} } : { type: 'text', text: '' };
-    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(asksPerson ? question : { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
+    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(asksPerson || { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
     const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: block }], ['content_block_delta', { index: 0, delta }], ['content_block_stop', { index: 0 }],
       ['message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } }], ['message_stop', {}]];
     reply.writeHead(200, { 'content-type': 'text/event-stream' }).end(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify({ type: n, ...d })}\n\n`).join(''));
@@ -53,7 +55,7 @@ async function run(name, act) {
   t.onData(d => screen += d);
   t.onExit(() => ended = true);
   const flat = () => screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, '');
-  const asked = await until(60, () => flat().includes(asksPerson ? 'Whichdrink' : 'Doyouwant'));
+  const asked = await until(60, () => /Which(drink|size)|Doyouwant/.test(flat()));
   const file = path.join(work, 'made-by-click.txt');
   await act({ asked, t, file, done: () => until(20, () => /Alldone|enied/.test(flat())) });
   if (bad) console.log(flat().slice(-1500));
@@ -96,13 +98,24 @@ server.listen(0, '127.0.0.1', async () => {
     check(await done() && fs.existsSync(file), 'an answer in the terminal counts');
     check(await until(15, () => !requests().length), 'and takes the question back');
   });
-  asksPerson = true;
+  asksPerson = single;
   await run('pick', async ({ asked, done }) => {
     check(asked, 'the terminal shows the question of Claude');
     if (!await until(15, () => requests().length)) return check(false, 'the program gets the question');
     heard = '';
     click({ allow: false, pick: 1 });
     check(await done() && /Which drink\?\\*"=\\*"Coffee/.test(heard), 'the picked answer reaches Claude');
+  });
+  // As the version before wrote its answers, and then as this one does.
+  asksPerson = several;
+  await run('several', async ({ asked, done }) => {
+    check(asked, 'the terminal shows several questions');
+    if (!await until(15, () => requests().length)) return check(false, 'the program gets them all');
+    heard = '';
+    click({ allow: false, given: [{ picked: [], own: 'Huge, please' }, { picked: [0, 2], own: '' }] });
+    const all = await done();
+    check(all && /Which size\?\\*"=\\*"Huge, please/.test(heard) && /Which snacks\?\\*"=\\*"Nuts, Fruit/.test(heard), 'own words and several answers reach Claude');
+    if (bad) console.log(heard);
   });
   own.kill();
   spawnSync(app, ['--disconnect-asks']);

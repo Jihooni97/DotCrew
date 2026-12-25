@@ -42,8 +42,10 @@ pub enum Action {
     OpenProject(String),
     /// Go to where the session with this key waits.
     GoTo(String),
-    /// The person allows or denies the request with this name.
+    /// The person allows or denies the request with this name, or answers its questions.
     Answer(String, Said),
+    /// Answer this request in the window, in one's own words.
+    Write(String),
     /// Show the sessions, where the whole request is.
     ShowAsk,
     /// Open the page of the new version.
@@ -63,15 +65,31 @@ const ID_GO: &str = "go:";
 /// Followed by the request.
 const ID_ALLOW: &str = "allow:";
 const ID_DENY: &str = "deny:";
-const ID_PICK: &str = "pick:";
 const ID_LOOK: &str = "look:";
+const ID_WRITE: &str = "write:";
+/// Followed by the question, the option, and the request.
+const ID_PICK: &str = "pick:";
+/// Followed by the question and the request.
+const ID_NEXT: &str = "next:";
+const ID_BACK: &str = "back:";
+/// Before the others: there is more to click after this.
+const ID_STAYS: &str = "stays:";
 
 /// Answers that cannot be taken back. Such a click must not hit something that has only just come there.
 pub fn lets_go_on(id: &str) -> bool {
-    id.starts_with(ID_ALLOW) || id.starts_with(ID_PICK)
+    let id = id.strip_prefix(ID_STAYS).unwrap_or(id);
+    [ID_ALLOW, ID_PICK, ID_NEXT].iter().any(|name| id.starts_with(name))
+}
+
+/// The card stays open after a click on this.
+pub fn stays(id: &str) -> bool {
+    id.starts_with(ID_STAYS)
 }
 
 pub fn action(id: &str) -> Option<Action> {
+    let id = id.strip_prefix(ID_STAYS).unwrap_or(id);
+    // A number, and what follows it.
+    let part = |s: &str| s.split_once(':').and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest.to_string())));
     match id {
         ID_SHOW | ID_MORE => Some(Action::ShowWindow),
         _ if id.starts_with(ID_USAGE) => Some(Action::ShowUsage),
@@ -80,10 +98,14 @@ pub fn action(id: &str) -> Option<Action> {
         _ if id.starts_with(ID_GO) => Some(Action::GoTo(id[ID_GO.len()..].into())),
         _ if id.starts_with(ID_LOOK) => Some(Action::ShowAsk),
         _ if id.starts_with(ID_ALLOW) => Some(Action::Answer(id[ID_ALLOW.len()..].into(), Said::Allow)),
+        _ if id.starts_with(ID_WRITE) => Some(Action::Write(id[ID_WRITE.len()..].into())),
         _ if id.starts_with(ID_PICK) => {
-            let (number, ask) = id[ID_PICK.len()..].split_once(':')?;
-            Some(Action::Answer(ask.into(), Said::Pick(number.parse().ok()?)))
+            let (question, rest) = part(&id[ID_PICK.len()..])?;
+            let (option, ask) = part(&rest)?;
+            Some(Action::Answer(ask, Said::Pick(question, option)))
         }
+        _ if id.starts_with(ID_NEXT) => part(&id[ID_NEXT.len()..]).map(|(q, ask)| Action::Answer(ask, Said::Next(q))),
+        _ if id.starts_with(ID_BACK) => part(&id[ID_BACK.len()..]).map(|(q, ask)| Action::Answer(ask, Said::Back(q))),
         _ if id.starts_with(ID_DENY) => Some(Action::Answer(id[ID_DENY.len()..].into(), Said::Deny)),
         _ => {
             let (_, path) = id.strip_prefix(ID_PROJECT)?.split_once('\n')?;
@@ -181,19 +203,60 @@ fn answers(s: &Session, lang: Lang) -> Vec<Entry> {
     let Some(ask) = &s.ask else { return vec![] };
     let entry = |id: &str, part: Part| Entry { id: if id.is_empty() { String::new() } else { format!("{id}{}", ask.id) }, part };
     let look = |text: &str| vec![entry(ID_LOOK, Part::Look { text: text.into() })];
-    if ask.choice().is_some() {
-        let Some((lines, options)) = ask.short_choice() else { return look(tr(lang, "전부 읽고 고르기", "Read it all and choose")) };
-        let pick = |(i, (text, more))| Entry { id: format!("{ID_PICK}{i}:{}", ask.id), part: Part::Pick { text, more } };
-        return std::iter::once(entry("", Part::Quote { lines })).chain(options.into_iter().enumerate().map(pick)).collect();
+    if ask.questions().is_some() {
+        return question(ask, lang).unwrap_or_else(|| look(tr(lang, "전부 읽고 고르기", "Read it all and choose")));
     }
     match ask.short() {
         Some(lines) => vec![
             entry("", Part::Quote { lines }),
             entry(ID_DENY, Part::Deny { text: tr(lang, "거절", "Deny").into() }),
-            entry(ID_ALLOW, Part::Allow { text: tr(lang, "허락", "Allow").into() }),
+            entry(ID_ALLOW, Part::Allow { text: tr(lang, "허락", "Allow").into(), ready: true }),
         ],
         None => look(tr(lang, "전부 읽고 정하기", "Read it all and decide")),
     }
+}
+
+/// The question that the person is at, or all answers before they go out. `None` if there is too much to read.
+fn question(ask: &crate::ask::Ask, lang: Lang) -> Option<Vec<Entry>> {
+    let all = ask.short_questions()?;
+    let (at, of, ask_id) = (ask.draft.at, all.len(), &ask.id);
+    let entry = |id: String, part: Part| Entry { id, part };
+    let back = |text: &str| entry(format!("{ID_STAYS}{ID_BACK}{at}:{ask_id}"), Part::Deny { text: text.into() });
+    let steps = |text: &str| entry(String::new(), Part::Steps { at, of, text: text.into() });
+    let send = tr(lang, "보내기", "Send");
+    let Some((q, lines)) = all.get(at) else {
+        return Some(vec![
+            steps(tr(lang, "이렇게 답할게요", "Your answers")),
+            entry(String::new(), Part::Quote { lines: ask.short_answers(&all)? }),
+            back(tr(lang, "고치기", "Change")),
+            entry(format!("{ID_NEXT}{at}:{ask_id}"), Part::Allow { text: send.into(), ready: true }),
+        ]);
+    };
+    let given = ask.draft.given(at);
+    // A click on the only answer of the only question is all it takes.
+    let more = |last: bool| if of > 1 || !last { ID_STAYS } else { "" };
+    let mut out = Vec::new();
+    if of > 1 {
+        out.push(steps(&q.header));
+    }
+    out.push(entry(String::new(), Part::Quote { lines: lines.clone() }));
+    for (i, (text, about)) in q.options.iter().enumerate() {
+        let part = Part::Pick { text: text.clone(), more: about.clone(), many: q.many, on: given.picked.contains(&i) };
+        out.push(entry(format!("{}{ID_PICK}{at}:{i}:{ask_id}", more(!q.many)), part));
+    }
+    let own = given.own.trim();
+    let write = entry(format!("{ID_WRITE}{ask_id}"), Part::Look { text: if own.is_empty() { tr(lang, "직접 쓰기", "Write my own").into() } else { crate::notify::shorten(own, 14) } });
+    let next = entry(format!("{}{ID_NEXT}{at}:{ask_id}", more(true)), Part::Allow { text: if of > 1 { tr(lang, "다음", "Next") } else { send }.into(), ready: q.is_answered(&given) });
+    let before = (at > 0).then(|| back(tr(lang, "이전", "Back")));
+    if q.many {
+        out.push(write);
+        out.extend(before);
+        out.push(next);
+    } else {
+        out.extend(before);
+        out.push(write);
+    }
+    Some(out)
 }
 
 /// What the card shows now.
@@ -209,8 +272,8 @@ pub fn current() -> Model {
     #[cfg(debug_assertions)]
     if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
         snap.sessions = crate::monitor::demo_sessions(ko);
-        if demo == "ask" {
-            crate::ask::demo_all(&mut snap.sessions);
+        if let Some(at) = demo.to_str().and_then(|d| d.strip_prefix("ask")) {
+            crate::ask::demo_all(&mut snap.sessions, at.parse().ok(), ko);
         }
         update = (demo == "update").then(Update::demo);
     }
@@ -241,7 +304,8 @@ mod tests {
             Part::Card { lines, side, .. } => format!("{} [{side}]", lines.join(" / ")),
             Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
             Part::Quote { lines } => lines.join("|"),
-            Part::Deny { text } | Part::Allow { text } | Part::Look { text } | Part::Pick { text, .. } => text.clone(),
+            Part::Steps { at, of, text } => format!("{at}/{of} {text}"),
+            Part::Deny { text } | Part::Allow { text, .. } | Part::Look { text } | Part::Pick { text, .. } => text.clone(),
             Part::Limits(g) => g.iter().map(|g| format!("{} {} {}", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
         };
         m.entries.iter().map(of).collect()
@@ -278,12 +342,41 @@ mod tests {
         let options = serde_json::json!([{"label": "Tea", "description": "Green"}, {"label": "Coffee"}]);
         sessions[0].ask = Some(crate::ask::demo("s", "AskUserQuestion", serde_json::json!({"questions": [{"question": "Which?", "options": options}]})));
         let m = show(&Snapshot { sessions: sessions.clone(), ..Default::default() }, Accounts::default(), Lang::Ko);
-        assert_eq!(texts(&m)[1..4], ["Which?", "Tea", "Coffee"]);
-        assert_eq!(action(&m.entries[3].id), Some(Action::Answer("demo-s".into(), Said::Pick(1))));
-        assert!(lets_go_on(&m.entries[3].id));
+        assert_eq!(texts(&m)[1..5], ["Which?", "Tea", "Coffee", "직접 쓰기"]);
+        assert_eq!(action(&m.entries[3].id), Some(Action::Answer("demo-s".into(), Said::Pick(0, 1))));
+        assert!(lets_go_on(&m.entries[3].id) && !stays(&m.entries[3].id));
+        assert_eq!(action(&m.entries[4].id), Some(Action::Write("demo-s".into())));
         sessions[0].ask = ask("rm -rf build");
         let m = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko);
         assert_eq!((texts(&m)[1].as_str(), action(&m.entries[1].id)), ("전부 읽고 정하기", Some(Action::ShowAsk)));
+    }
+
+    #[test]
+    fn several_questions_stand_there_one_by_one() {
+        let of = |at: usize| {
+            let mut sessions = demo_sessions(true);
+            crate::ask::demo_all(&mut sessions, Some(at), true);
+            sessions.truncate(1);
+            let m = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko);
+            let actions: Vec<_> = m.entries.iter().map(|e| (action(&e.id), stays(&e.id))).collect();
+            (texts(&m)[1..].to_vec(), actions[1..].to_vec(), m)
+        };
+        let said = |said: Said, stays: bool| (Some(Action::Answer("demo-demo-payment-server-3".into(), said)), stays);
+        let (texts, actions, _) = of(0);
+        assert_eq!(texts[..6], ["0/3 저장소", "주문 기록은 어디에 저장할까요?", "PostgreSQL (추천)", "SQLite", "나중에 정하기", "직접 쓰기"]);
+        assert_eq!(actions[3], said(Said::Pick(0, 1), true), "the next question follows");
+        let (texts, actions, m) = of(1);
+        assert_eq!(texts[5..8], ["직접 쓰기", "이전", "다음"]);
+        assert_eq!(actions[6..8], [said(Said::Back(1), true), said(Said::Next(1), true)]);
+        let on: Vec<bool> = m.entries.iter().filter_map(|e| if let Part::Pick { on, many: true, .. } = e.part { Some(on) } else { None }).collect();
+        assert_eq!(on, [true, false, true]);
+        assert!(m.entries.iter().any(|e| matches!(e.part, Part::Allow { ready: true, .. })));
+        let (texts, _, _) = of(2);
+        assert_eq!(texts[4..6], ["이전", "결제 쪽만 써 주세요"], "the own words");
+        let (texts, actions, m) = of(3);
+        assert_eq!(texts[..4], ["3/3 이렇게 답할게요", "저장소: PostgreSQL (추천)|결제: 카드, 간편 결제|테스트: 결제 쪽만 써 주세요", "고치기", "보내기"]);
+        assert_eq!(actions[2..4], [said(Said::Back(3), true), said(Said::Next(3), false)]);
+        assert!(lets_go_on(&m.entries[4].id) && !lets_go_on(&m.entries[3].id));
     }
 
     #[test]

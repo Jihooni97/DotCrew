@@ -24,6 +24,13 @@ pub fn blocked() -> bool {
     BLOCKED.load(Ordering::Relaxed)
 }
 
+/// Windows lets every app send notifications until the person turns them off.
+pub fn is_unasked() -> bool {
+    false
+}
+
+pub fn ask() {}
+
 fn notifier() -> windows::core::Result<ToastNotifier> {
     // SAFETY: a constant text.
     let id = unsafe { super::APP_ID.to_hstring() };

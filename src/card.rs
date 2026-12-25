@@ -25,12 +25,15 @@ pub enum Part {
     Card { figure: u32, tone: Tone, lines: Vec<String>, side: String },
     /// What would be allowed, word for word, in lines that fit. Belongs to the card above it.
     Quote { lines: Vec<String> },
-    /// The two answers to it, in one line.
+    /// Which of several questions this is, as one pixel for each, and a word about it.
+    Steps { at: usize, of: usize, text: String },
+    /// The two answers to it, in one line. `Deny` also goes back to the question before.
     Deny { text: String },
-    Allow { text: String },
-    /// One of the answers to a question, and what Claude says about it.
-    Pick { text: String, more: String },
-    /// Instead of the answers, when there is more to read than fits here.
+    /// Also goes on to the next question. Without an answer it is not `ready`.
+    Allow { text: String, ready: bool },
+    /// One of the answers to a question, and what Claude says about it. With a box where there can be `many`.
+    Pick { text: String, more: String, many: bool, on: bool },
+    /// Goes to the window, where there is more room. Next to `Deny`, if that stands before it.
     Look { text: String },
     /// A line that does something, such as "3 more".
     Line { text: String },
@@ -74,8 +77,12 @@ pub fn spoken(part: &Part) -> String {
         Part::Card { lines, side, .. } => format!("{}, {side}", lines.join(", ")),
         Part::Limits(g) => g.iter().map(|g| format!("{} {} {}%", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
         Part::Quote { lines } => lines.join("\n"),
-        Part::Deny { text } | Part::Allow { text } | Part::Look { text } => text.clone(),
-        Part::Pick { text, more } => if more.is_empty() { text.clone() } else { format!("{text}, {more}") },
+        Part::Steps { at, of, text } => format!("{} / {of}, {text}", at + 1),
+        Part::Deny { text } | Part::Allow { text, .. } | Part::Look { text } => text.clone(),
+        Part::Pick { text, more, on, .. } => {
+            let mark = if *on { "✓ " } else { "" };
+            if more.is_empty() { format!("{mark}{text}") } else { format!("{mark}{text}, {more}") }
+        }
         Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
     }
 }
@@ -88,6 +95,9 @@ pub const GAP: f64 = 6.0;
 pub const FIGURE: f64 = 30.0;
 pub const LINE: f64 = 17.0;
 pub const RULE: f64 = 7.0;
+/// The box of an answer where more than one can be picked, and one pixel of the steps.
+pub const BOX: f64 = 11.0;
+pub const STEP: f64 = 7.0;
 /// One line of a quote, and the size of its letters.
 pub const QUOTE_LINE: f64 = 15.0;
 pub const QUOTE_SIZE: f64 = 11.0;
@@ -153,6 +163,7 @@ fn height(part: &Part) -> f64 {
     match part {
         Part::Card { lines, .. } => 12.0 + LINE * lines.len().max(2) as f64,
         Part::Quote { lines } => 12.0 + QUOTE_LINE * lines.len() as f64,
+        Part::Steps { .. } => 16.0,
         Part::Deny { .. } | Part::Allow { .. } | Part::Look { .. } => 28.0,
         Part::Pick { more, .. } => if more.is_empty() { 28.0 } else { 42.0 },
         Part::Line { .. } | Part::Note { .. } => 30.0,
@@ -173,16 +184,17 @@ pub fn layout(entries: &[Entry]) -> (Vec<Area>, f64) {
     let mut y = EDGE;
     let mut last = 0.0;
     let mut out = Vec::new();
-    for e in entries {
+    for (i, e) in entries.iter().enumerate() {
         let h = height(&e.part);
+        let beside = i > 0 && matches!(entries[i - 1].part, Part::Deny { .. });
         let (x, w) = match e.part {
-            Part::Quote { .. } | Part::Look { .. } | Part::Pick { .. } => (INDENT, inner - INDENT - INNER),
-            Part::Deny { .. } => (INDENT, (inner - INDENT - INNER - GAP) / 2.0),
-            Part::Allow { .. } => {
+            Part::Allow { .. } | Part::Look { .. } if beside => {
                 y = last;
                 let w = (inner - INDENT - INNER - GAP) / 2.0;
                 (INDENT + w + GAP, w)
             }
+            Part::Quote { .. } | Part::Look { .. } | Part::Pick { .. } | Part::Steps { .. } | Part::Allow { .. } => (INDENT, inner - INDENT - INNER),
+            Part::Deny { .. } => (INDENT, (inner - INDENT - INNER - GAP) / 2.0),
             // The last two share a line, below a thin rule.
             Part::Open { .. } => {
                 y += RULE;
@@ -241,7 +253,7 @@ mod tests {
     #[test]
     fn the_key_opens_the_card_and_then_goes_to_whoever_waits() {
         let card = |id: &str, tone| entry(id, Part::Card { figure: 1, tone, lines: vec!["a".into()], side: String::new() });
-        let allow = || entry("allow:1", Part::Allow { text: "y".into() });
+        let allow = || entry("allow:1", Part::Allow { text: "y".into(), ready: true });
         let waits = [card("go:1", Tone::Turn), allow(), card("go:2", Tone::Working)];
         assert_eq!(press(&waits, false), Press::Open(Some("go:1".into())));
         assert_eq!(press(&waits, true), Press::Go("go:1".into()));
@@ -253,13 +265,15 @@ mod tests {
     #[test]
     fn the_answers_stand_below_their_question() {
         let turn = |side: &str| entry("p", Part::Card { figure: 1, tone: Tone::Turn, lines: vec!["a".into(), "b".into()], side: side.into() });
-        let ask = |side: &str| vec![turn(side), entry("", Part::Quote { lines: vec!["ls".into(), "x".into()] }), entry("deny:1", Part::Deny { text: "n".into() }), entry("allow:1", Part::Allow { text: "y".into() }), entry("o", Part::Open { text: "o".into() }), entry("q", Part::Quit { text: "q".into() })];
+        let ask = |side: &str| vec![turn(side), entry("", Part::Quote { lines: vec!["ls".into(), "x".into()] }), entry("deny:1", Part::Deny { text: "n".into() }), entry("allow:1", Part::Allow { text: "y".into(), ready: true }), entry("o", Part::Open { text: "o".into() }), entry("q", Part::Quit { text: "q".into() })];
         let (r, _) = layout(&ask("1"));
         assert_eq!((r[1].y, r[1].h), (r[0].y + r[0].h + GAP, 42.0));
         assert_eq!((r[2].y, r[2].x), (r[3].y, r[1].x));
         assert!(r[2].x + r[2].w < r[3].x && (r[3].x + r[3].w - r[1].x - r[1].w).abs() < 0.01);
         assert_eq!(r[4].y, r[3].y + r[3].h + GAP + RULE);
         assert!(!has_moved(&ask("1"), &ask("2")), "only the time is another");
+        let (alone, _) = layout(&[turn("1"), ask("1").remove(3), entry("w", Part::Look { text: "w".into() })]);
+        assert!(alone[1].w == r[1].w && alone[2].w == r[1].w && alone[2].y > alone[1].y, "without the first one each has a line of its own");
         assert!(has_moved(&ask("1"), &ask("1")[1..]) && has_moved(&ask("1"), &[&[turn("1")], &ask("1")[..]].concat()));
     }
 

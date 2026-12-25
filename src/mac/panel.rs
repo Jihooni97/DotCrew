@@ -3,10 +3,10 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
-use crate::card::{self, Press, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, Press, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
 use crate::ask::CALM;
 use crate::crew::{self, Pose};
-use crate::menubar::lets_go_on;
+use crate::menubar::{lets_go_on, stays};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
@@ -153,18 +153,34 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
             let wide = width_of(t, 12.5, Weight::Bold);
             text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, TEXT, false);
         }
-        Part::Pick { text: t, more } => {
+        Part::Steps { at, of, text: t } => {
+            for i in 0..*of {
+                fill(rect(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { GOLD } else { TRACK });
+            }
+            let left = *of as f64 * (STEP + 4.0) + 6.0;
+            text(t, rect(left, 0.0, w - left, h), 12.0, Weight::Medium, DIM, false);
+        }
+        Part::Pick { text: t, more, many, on } => {
             fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
-            let line = |y: f64, h: f64| rect(INNER, y, w - 2.0 * INNER, h);
+            let mut left = INNER;
+            if *many || *on {
+                let y = ((h - BOX) / 2.0).floor();
+                fill(rect(left, y, BOX, BOX), 2.5, if *on { GOLD } else { FAINT });
+                if !on {
+                    fill(rect(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, BG);
+                }
+                left += BOX + 9.0;
+            }
+            let line = |y: f64, h: f64| rect(left, y, w - left - INNER, h);
             text(t, if more.is_empty() { line(0.0, h) } else { line(5.0, LINE) }, 12.5, Weight::Bold, TEXT, false);
             if !more.is_empty() {
                 text(more, line(21.0, LINE), 11.5, Weight::Regular, DIM, false);
             }
         }
-        Part::Allow { text: t } => {
-            fill(all, 6.0, if hot { TEXT } else { GOLD });
+        Part::Allow { text: t, ready } => {
+            fill(all, 6.0, if !ready { TRACK } else if hot { TEXT } else { GOLD });
             let wide = width_of(t, 12.5, Weight::Bold);
-            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, ON_GOLD, false);
+            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, if *ready { ON_GOLD } else { FAINT }, false);
         }
         Part::Line { text: t } => {
             marked(CARD_HOT);
@@ -408,6 +424,8 @@ struct Panel {
     closed: Cell<Option<Instant>>,
     /// When something on it last changed its place.
     moved: Cell<Option<Instant>>,
+    /// The last click left the card open and may have changed what stands under the hand of the person.
+    stepped: Cell<bool>,
     picked: OnceCell<Box<dyn Fn(&str)>>,
 }
 
@@ -463,12 +481,17 @@ fn pick(id: &str) {
         return;
     }
     // This click may have been meant for what stood here a moment ago.
-    if lets_go_on(id) && with(|p| p.moved.get()).flatten().is_some_and(|t| t.elapsed() < CALM) {
+    let stepped = with(|p| p.stepped.get()).unwrap_or_default();
+    if (stepped || lets_go_on(id)) && with(|p| p.moved.get()).flatten().is_some_and(|t| t.elapsed() < CALM) {
         return;
     }
     let id = id.to_string();
-    close();
+    // Another question follows, or more can be picked.
+    if !stays(&id) {
+        close();
+    }
     with(|p| {
+        p.stepped.set(stays(&id));
         if let Some(f) = p.picked.get() {
             f(&id);
         }
@@ -602,6 +625,7 @@ impl Panel {
         *self.monitor.borrow_mut() = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(clicks, &away);
         self.is_open.set(true);
         self.moved.set(Some(Instant::now()));
+        self.stepped.set(false);
         self.window(mtm).makeKeyAndOrderFront(None);
         if let Some(b) = &*self.button.borrow() {
             b.highlight(true);

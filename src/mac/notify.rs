@@ -23,9 +23,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// macOS refuses this app's notifications. Kept for the settings page; sending always asks anew.
 static BLOCKED: AtomicBool = AtomicBool::new(false);
+/// macOS has not asked the person yet.
+static UNASKED: AtomicBool = AtomicBool::new(false);
 
 pub fn blocked() -> bool {
     BLOCKED.load(Ordering::Relaxed)
+}
+
+pub fn is_unasked() -> bool {
+    UNASKED.load(Ordering::Relaxed)
 }
 
 /// Ask macOS whether notifications are allowed; the answer arrives on another thread.
@@ -33,6 +39,7 @@ fn with_status(center: &UNUserNotificationCenter, then: impl Fn(UNAuthorizationS
     let answer = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
         let status = unsafe { settings.as_ref() }.authorizationStatus();
         BLOCKED.store(status == UNAuthorizationStatus::Denied, Ordering::Relaxed);
+        UNASKED.store(status == UNAuthorizationStatus::NotDetermined, Ordering::Relaxed);
         then(status);
     });
     center.getNotificationSettingsWithCompletionHandler(&answer);
@@ -114,7 +121,7 @@ fn center() -> Option<Retained<UNUserNotificationCenter>> {
         .then(UNUserNotificationCenter::currentNotificationCenter)
 }
 
-/// Ask once for permission. macOS shows the question the first time only.
+/// Clicks on notifications come to this app.
 pub fn start() {
     let Some(center) = center() else { return };
     if MainThreadMarker::new().is_none() {
@@ -124,8 +131,15 @@ pub fn start() {
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     // The center keeps only a weak reference, and the delegate lives as long as the app.
     std::mem::forget(delegate);
+    refresh();
+}
+
+/// Ask for permission. macOS shows the question the first time only.
+pub fn ask() {
+    let Some(center) = center() else { return };
     let answer = RcBlock::new(|granted: Bool, error: *mut NSError| {
         BLOCKED.store(!granted.as_bool(), Ordering::Relaxed);
+        UNASKED.store(false, Ordering::Relaxed);
         if let Some(e) = NonNull::new(error) {
             eprintln!("notifications: {}", unsafe { e.as_ref() }.localizedDescription());
         }

@@ -18,12 +18,12 @@ It sees Claude Code and Codex on Windows itself and inside of WSL. A Linux that 
 can take up to 40 seconds until the first session in it shows up. Claude's limits, answering permission
 questions and going to the terminal only work for sessions on Windows itself.
 
-"Allow and deny here" in the settings is off at first. If you turn it on, Claude Code asks
-DotCrew as well when it needs a permission, and "Allow" or "Deny" counts like an answer in the terminal.
+"Allow and answer here" in the settings is off at first. If you turn it on, Claude Code asks
+DotCrew as well when it needs a permission or has a question, and a click counts like an answer in the terminal.
 For this a hook goes into .claude\settings.json. Turning it off or uninstalling takes it out again.
 
 To remove it after using the setup program: Windows settings, Apps, Installed apps, DotCrew, Uninstall.
-If you unpacked the zip: turn off "Start at login", "Show Claude's limits" and "Allow and deny here" in the settings, quit, and delete DotCrew.exe and the folder %APPDATA%\DotCrew.
+If you unpacked the zip: turn off "Start at login", "Show Claude's limits" and "Allow and answer here" in the settings, quit, and delete DotCrew.exe and the folder %APPDATA%\DotCrew.
 
 ------------------------------------------------------------------------------------------
 

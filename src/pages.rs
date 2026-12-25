@@ -4,6 +4,7 @@ use crate::app::{ArtKey, DeckApp};
 use crate::accounts::{Accounts, Login};
 use crate::claude_link;
 use crate::crew;
+use crate::guide;
 use crate::day::{self, Day};
 use crate::budget;
 use crate::limits::{Asked, Limits};
@@ -667,14 +668,12 @@ impl DeckApp {
         self.check_link(ui);
         let limits_before = self.settings.claude_limits;
         let trouble = self.link_trouble();
-        let ask_error = self.ask_error.as_ref().map(|e| {
-            let text = tr(lang, "Claude Code 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Claude Code. They are as before:");
-            format!("{text} {e}")
-        });
+        let ask_error = self.ask_error_text();
         let asks_before = self.settings.answer_here;
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
         let key_taken = self.keys.is_taken();
+        let mut show_guide = false;
         let s = &mut self.settings;
         let switch = |ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str| row(ui, title, sub, |ui| ui.checkbox(value, "").changed());
         ui.columns(2, |cols| {
@@ -726,20 +725,15 @@ impl DeckApp {
                     c
                 });
                 if key_taken {
-                    ui.label(RichText::new(tr(lang, "다른 프로그램이 이 단축키를 쓰고 있어요. 다른 것을 골라 주세요", "Another program uses this key. Please choose another one")).size(11.0).color(WARN));
+                    ui.label(RichText::new(guide::key_taken(lang)).size(11.0).color(WARN));
                 }
-                changed |= switch(ui, &mut s.answer_here, tr(lang, "여기서 허락, 거절하기", "Allow and deny here"), tr(
+                changed |= switch(ui, &mut s.answer_here, guide::answer_here_name(lang), tr(
                     lang,
-                    "Claude Code가 허락을 묻거나 고를 답을 주면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
-                    "Answer Claude Code's permission questions, and questions with answers to pick, on the card and in the window. The terminal goes on asking as well",
+                    "Claude Code가 허락을 묻거나 질문을 하면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
+                    "Answer Claude Code's permission requests and questions on the card and in the window. The terminal goes on asking as well",
                 ));
                 if s.answer_here {
-                    let text = tr(
-                        lang,
-                        "허락하면 그 명령이 바로 실행돼요. 한 번에 하나만 허락되고, 저절로 허락되는 일은 없어요. ~/.claude/settings.json에 훅 하나를 넣고, 끄면 빼요. Codex 질문은 아직 못 받아요.",
-                        "What you allow runs at once. Each click allows one request, and nothing is allowed by itself. Adds one hook to ~/.claude/settings.json and removes it when you switch this off. Not for Codex yet.",
-                    );
-                    ui.label(RichText::new(text).size(11.0).color(WARN));
+                    ui.label(RichText::new(guide::answer_here_warning(lang)).size(11.0).color(WARN));
                 }
                 if let Some(e) = &ask_error {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
@@ -847,6 +841,8 @@ impl DeckApp {
                     here("Reads what the agents write down on this Mac, and sends nothing anywhere.", "Reads what the agents write down on this PC, and sends nothing anywhere."),
                 );
                 ui.label(RichText::new(about).color(DIM).size(12.0));
+                // In a line of its own, or it would be as wide as the column.
+                ui.horizontal(|ui| show_guide = ui.button(tr(lang, "처음 안내 다시 보기", "Show me around again")).clicked());
                 let thanks = tr(lang, "so-agentbar(MIT, © 2026 sotthang)에서 영감을 받았어요.", "Inspired by so-agentbar (MIT, © 2026 sotthang).");
                 ui.label(RichText::new(thanks).color(FAINT).size(11.0));
             });
@@ -854,11 +850,13 @@ impl DeckApp {
         if limits_before && !self.settings.claude_limits {
             self.unlink();
         }
-        if self.settings.answer_here != asks_before {
-            self.ask_error = if self.shot_path.is_some() { None } else { claude_link::set_asking(self.settings.answer_here).err() };
-            if self.ask_error.is_some() {
-                self.settings.answer_here = asks_before;
-            }
+        let answer_here = self.settings.answer_here;
+        if answer_here != asks_before {
+            self.settings.answer_here = asks_before;
+            self.set_answer_here(answer_here);
+        }
+        if show_guide {
+            self.show_guide();
         }
         if self.settings.launch_at_login != login_before {
             services::set_launch_at_login(self.settings.launch_at_login);

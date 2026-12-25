@@ -132,11 +132,15 @@ A session with working helpers is working. When a helper asks something, its ses
 - Tried with Claude Code 2.1.357 on 2026-12-24: the hook `PermissionRequest` runs while the terminal asks as
   well. Its answer counts like a key there. If the person answers in the terminal first, the hook goes on
   running, so DotCrew looks into the transcript for the result and takes its question back.
-- A question with answers to pick from (`AskUserQuestion`) can be answered as well: the hook sends the questions
-  back with the picked answer, as Claude Code's documentation describes. Tried with a real one on 2026-12-25. Only
-  if it is a single question with one answer to pick, and nothing in it that DotCrew cannot show, such as a
-  preview. Several questions at once, several answers, answers in one's own words and plans to review stay in
-  Claude Code. DotCrew never picks an answer itself.
+- Claude's own questions (`AskUserQuestion`) can be answered as well: the hook sends the questions back with the
+  answers, as Claude Code's documentation describes. Several picked answers are joined with ", ", and own words
+  stand there as they were written. One to four questions with two to six answers each, and only if there is
+  nothing in them that DotCrew cannot show, such as a preview. Those and plans to review stay in Claude Code.
+  DotCrew never picks an answer itself.
+- Several questions come one after the other, and nothing goes out before the person has seen all answers
+  together and clicked "Send". The answer to a single question goes out at once, unless more than one can be
+  picked or it is in own words. The card and the window are always at the same question.
+- The answer file can still be read by the versions before, because one of them may be waiting during an update.
 - The hook says nothing, and Claude Code asks as always, if the app does not run, if nobody sits in front of the
   terminal (`claude -p`), or after 55 minutes.
 - An answer belongs to one request with its whole content. If that has changed or gone, the click does nothing.
@@ -144,8 +148,18 @@ A session with working helpers is working. When a helper asks something, its ses
   neither can. After a gap of 5 s or more, each gives the other time again, so the question stays. Claude Code
   itself ends the wait after an hour; whether sleep counts for that is not known. Then the session still
   shows as waiting, and only the buttons are gone.
-- "Allow" and the answers to a question do nothing in the first 0.8 s after a question appears or moves, so a click meant for something else
-  cannot hit it.
+- "Allow" and the answers to a question do nothing in the first 0.8 s after a question appears or moves, so a
+  click meant for something else cannot hit it. After a click that leaves the card open, nothing on it does in
+  that time: the card gets smaller, and a double click on "Next" would otherwise end on "Quit".
+
+## First steps (`src/guide.rs`)
+
+- Only for somebody new: at the start none of `settings.json`, `store.json` and `app.ron` was there. The mark for
+  it stays in `store.json` until the person has gone through or skipped, so nobody who updates gets it.
+- It stands above the list, so a question of an agent can be answered while it is open.
+- macOS is asked for notifications only at the second scene or at the end, not at the start of the app. macOS asks
+  a person only once.
+- `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
 
 ## WSL (`src/wsl.rs`)

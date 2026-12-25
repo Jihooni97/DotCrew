@@ -2,7 +2,7 @@
 //! the app's own window, but the processor instead of the graphics card, so it looks the same on every
 //! PC and costs nothing while it is closed. A Mac draws the card with AppKit (`mac/panel.rs`).
 
-use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
 use crate::crew;
 use crate::theme;
 use egui::epaint::{Mesh, Primitive, Shadow, Vertex};
@@ -135,16 +135,33 @@ fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
             pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
             pen.middle(text, all, TEXT);
         }
-        Part::Pick { text, more } => {
+        Part::Steps { at, of, text } => {
+            for i in 0..*of {
+                pen.fill(area(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { GOLD } else { TRACK });
+            }
+            let left = *of as f64 * (STEP + 4.0) + 6.0;
+            pen.text(text, area(left, 0.0, w - left, h), 12.0, false, DIM, false);
+        }
+        Part::Pick { text, more, many, on } => {
             pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
-            pen.text(text, if more.is_empty() { line } else { area(INNER, 5.0, line.w, LINE) }, 12.5, true, TEXT, false);
+            let mut left = INNER;
+            if *many || *on {
+                let y = ((h - BOX) / 2.0).floor();
+                pen.fill(area(left, y, BOX, BOX), 2.5, if *on { GOLD } else { FAINT });
+                if !on {
+                    pen.fill(area(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, BG);
+                }
+                left += BOX + 9.0;
+            }
+            let wide = w - left - INNER;
+            pen.text(text, if more.is_empty() { area(left, 0.0, wide, h) } else { area(left, 5.0, wide, LINE) }, 12.5, true, TEXT, false);
             if !more.is_empty() {
-                pen.text(more, area(INNER, 21.0, line.w, LINE), 11.5, false, DIM, false);
+                pen.text(more, area(left, 21.0, wide, LINE), 11.5, false, DIM, false);
             }
         }
-        Part::Allow { text } => {
-            pen.fill(all, 6.0, if hot { TEXT } else { GOLD });
-            pen.middle(text, all, ON_GOLD);
+        Part::Allow { text, ready } => {
+            pen.fill(all, 6.0, if !ready { TRACK } else if hot { TEXT } else { GOLD });
+            pen.middle(text, all, if *ready { ON_GOLD } else { FAINT });
         }
         Part::Line { text } => {
             marked(CARD_HOT);
