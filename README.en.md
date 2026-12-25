@@ -135,8 +135,3 @@ well the numbers behind it were checked.
 ## License
 
 [MIT](LICENSE).
-
-## Credits
-
-Inspired by [so-agentbar](https://github.com/sotthang/so-agentbar) (MIT, © 2026 sotthang).
-See [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -14,7 +14,7 @@ cp "$BINARY" "$APP/Contents/MacOS/DotCrew"
 cp assets/DotCrew.icns "$APP/Contents/Resources/"
 # macOS plays a notification sound by name only from inside the app (names: SOUNDS in src/settings.rs).
 cp assets/sounds/*.wav "$APP/Contents/Resources/"
-cp LICENSE THIRD_PARTY.md "$APP/Contents/Resources/"
+cp LICENSE "$APP/Contents/Resources/"
 # The licenses of the libraries, only needed when the app is given to other people.
 [ -z "${EXTRA:-}" ] || cp "$EXTRA" "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST

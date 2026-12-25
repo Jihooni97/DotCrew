@@ -475,8 +475,8 @@ impl DeckApp {
                     ui.label(
                         RichText::new(tr(
                             lang,
-                            "복사한 텍스트를 평문으로 저장합니다. 비밀번호 등 민감한 정보 주의",
-                            "Copied text is stored as plain text. Avoid copying passwords or sensitive data",
+                            "복사한 글을 암호화하지 않고 저장해요. 비밀번호 관리 앱이 숨긴 것은 빼지만, 직접 복사한 비밀번호는 남아요",
+                            "Copied text is saved without encryption. What a password manager hides is left out, but not a password that you copy by hand",
                         ))
                         .color(WARN)
                         .size(11.0),
@@ -496,20 +496,21 @@ impl DeckApp {
                             }
                         }
                     });
-                    if !self.store.clipboard.is_empty() {
-                        if self.confirm_clear {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(tr(lang, "모든 클립보드 히스토리를 삭제할까요?", "Delete all clipboard history?")).color(WARN));
-                                if ui.button(tr(lang, "삭제", "Delete")).clicked() {
-                                    clear = true;
-                                }
-                                if ui.button(tr(lang, "취소", "Cancel")).clicked() {
-                                    self.confirm_clear = false;
-                                }
-                            });
-                        } else if ui.small_button(tr(lang, "전체 삭제", "Clear all")).clicked() {
-                            self.confirm_clear = true;
-                        }
+                }
+                // Also with the history turned off: what was saved before is still there.
+                if !self.store.clipboard.is_empty() {
+                    if self.confirm_clear {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(tr(lang, "모든 클립보드 히스토리를 삭제할까요?", "Delete all clipboard history?")).color(WARN));
+                            if ui.button(tr(lang, "삭제", "Delete")).clicked() {
+                                clear = true;
+                            }
+                            if ui.button(tr(lang, "취소", "Cancel")).clicked() {
+                                self.confirm_clear = false;
+                            }
+                        });
+                    } else if ui.small_button(tr(lang, "전체 삭제", "Clear all")).clicked() {
+                        self.confirm_clear = true;
                     }
                 }
             });
@@ -845,8 +846,6 @@ impl DeckApp {
                 ui.label(RichText::new(about).color(DIM).size(12.0));
                 // In a line of its own, or it would be as wide as the column.
                 ui.horizontal(|ui| show_guide = ui.button(tr(lang, "처음 안내 다시 보기", "Show me around again")).clicked());
-                let thanks = tr(lang, "so-agentbar(MIT, © 2026 sotthang)에서 영감을 받았어요.", "Inspired by so-agentbar (MIT, © 2026 sotthang).");
-                ui.label(RichText::new(thanks).color(FAINT).size(11.0));
             });
         });
         if limits_before && !self.settings.claude_limits {
