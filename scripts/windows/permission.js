@@ -13,20 +13,23 @@ fs.mkdirSync(base, { recursive: true });
 execSync('npm install node-pty', { cwd: base, stdio: 'inherit' });
 const pty = require(path.join(base, 'node_modules', 'node-pty'));
 
-// The first answer asks for a command, the next one ends the turn.
+// The first answer asks for a command or asks the person something, the next one ends the turn.
+let asksPerson = false, heard = '';
+const question = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
 const server = http.createServer((request, reply) => {
   let body = '';
   request.on('data', d => body += d).on('end', () => {
     const json = d => reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(d));
     if (request.method !== 'POST' || request.url.includes('count_tokens')) return json({ input_tokens: 10 });
     const r = JSON.parse(body || '{}'), names = (r.tools || []).map(t => t.name), last = JSON.stringify((r.messages || []).at(-1) || '');
-    const tool = names.includes('Bash') ? 'Bash' : names.includes('PowerShell') ? 'PowerShell' : null, call = tool && !last.includes('tool_result');
+    if (last.includes('tool_result')) heard = last;
+    const tool = asksPerson ? names.find(n => n === 'AskUserQuestion') : names.includes('Bash') ? 'Bash' : names.includes('PowerShell') ? 'PowerShell' : null, call = tool && !last.includes('tool_result');
     const id = Math.random().toString(36).slice(2), usage = { input_tokens: 5, output_tokens: 1 };
     const message = { id: 'msg_' + id, type: 'message', role: 'assistant', model: r.model, content: [], stop_reason: null, stop_sequence: null, usage };
     if (!r.stream) return json({ ...message, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
     const command = tool === 'Bash' ? 'touch made-by-click.txt' : 'New-Item made-by-click.txt';
     const block = call ? { type: 'tool_use', id: 'toolu_' + id, name: tool, input: {} } : { type: 'text', text: '' };
-    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
+    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(asksPerson ? question : { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
     const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: block }], ['content_block_delta', { index: 0, delta }], ['content_block_stop', { index: 0 }],
       ['message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } }], ['message_stop', {}]];
     reply.writeHead(200, { 'content-type': 'text/event-stream' }).end(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify({ type: n, ...d })}\n\n`).join(''));
@@ -50,16 +53,16 @@ async function run(name, act) {
   t.onData(d => screen += d);
   t.onExit(() => ended = true);
   const flat = () => screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, '');
-  const asked = await until(60, () => flat().includes('Doyouwant'));
+  const asked = await until(60, () => flat().includes(asksPerson ? 'Whichdrink' : 'Doyouwant'));
   const file = path.join(work, 'made-by-click.txt');
   await act({ asked, t, file, done: () => until(20, () => /Alldone|enied/.test(flat())) });
   if (bad) console.log(flat().slice(-1500));
   if (!ended) t.kill();
   await wait(1000);
 }
-const click = allow => {
+const click = answer => {
   const name = requests()[0], request = JSON.parse(fs.readFileSync(path.join(asks, name), 'utf8')), to = path.join(asks, name.replace('.json', '.answer'));
-  fs.writeFileSync(to + 'x', JSON.stringify({ allow, to: request }));
+  fs.writeFileSync(to + 'x', JSON.stringify({ ...answer, to: request }));
   fs.renameSync(to + 'x', to);
   return request;
 };
@@ -78,13 +81,13 @@ server.listen(0, '127.0.0.1', async () => {
     check(asked, 'the terminal asks');
     check(await until(15, () => requests().length === 1), 'the program is asked as well');
     if (!requests().length) return;
-    const request = click(true);
+    const request = click({ allow: true });
     check(JSON.stringify(request).includes('made-by-click'), 'with the whole command');
     check(await done() && fs.existsSync(file), '"Allow" runs it');
   });
   await run('deny', async ({ file, done }) => {
     if (!await until(15, () => requests().length)) return check(false, 'the program is asked again');
-    click(false);
+    click({ allow: false });
     check(await done() && !fs.existsSync(file), '"Deny" does not');
   });
   await run('typed', async ({ t, file, done }) => {
@@ -92,6 +95,14 @@ server.listen(0, '127.0.0.1', async () => {
     t.write('1');
     check(await done() && fs.existsSync(file), 'an answer in the terminal counts');
     check(await until(15, () => !requests().length), 'and takes the question back');
+  });
+  asksPerson = true;
+  await run('pick', async ({ asked, done }) => {
+    check(asked, 'the terminal shows the question of Claude');
+    if (!await until(15, () => requests().length)) return check(false, 'the program gets the question');
+    heard = '';
+    click({ allow: false, pick: 1 });
+    check(await done() && /Which drink\?\\*"=\\*"Coffee/.test(heard), 'the picked answer reaches Claude');
   });
   own.kill();
   spawnSync(app, ['--disconnect-asks']);

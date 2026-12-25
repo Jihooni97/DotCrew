@@ -56,7 +56,7 @@ pub struct Ask {
 }
 
 /// What the person has clicked.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Said {
     Allow,
     Deny,
@@ -75,9 +75,26 @@ pub struct Choice {
 /// What a waiting process answers to Claude Code.
 #[derive(Serialize, Deserialize)]
 struct Answer {
-    said: Said,
+    allow: bool,
+    /// The number of the picked option. An older process that still waits during an update knows only `allow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pick: Option<usize>,
     /// The request once more, so that an answer never fits another one.
     to: Ask,
+}
+
+impl Answer {
+    fn new(said: &Said, to: Ask) -> Answer {
+        Answer { allow: *said == Said::Allow, pick: if let Said::Pick(i) = said { Some(*i) } else { None }, to }
+    }
+
+    fn said(&self) -> Said {
+        match self.pick {
+            Some(i) => Said::Pick(i),
+            None if self.allow => Said::Allow,
+            None => Said::Deny,
+        }
+    }
 }
 
 fn folder() -> PathBuf {
@@ -329,7 +346,7 @@ fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
     }
     let _ = std::fs::remove_file(&request);
     let _ = std::fs::remove_file(&answer);
-    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a.said))
+    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a.said()))
 }
 
 fn runs(pid: u32) -> bool {
@@ -428,7 +445,7 @@ pub fn answer(ask: &Ask, said: &Said) -> std::io::Result<()> {
 
 fn answer_in(dir: &Path, ask: &Ask, said: &Said) -> std::io::Result<()> {
     let to = Ask { call: String::new(), ..ask.clone() };
-    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer { said: said.clone(), to })?)
+    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer::new(said, to))?)
 }
 
 impl Followed {
@@ -701,6 +718,14 @@ mod tests {
         let input = said.pointer("/hookSpecificOutput/decision/updatedInput").unwrap();
         assert_eq!((input.get("questions"), input.pointer("/answers/Which\u{200B} one?")), (question.get("questions"), Some(&json!("Coffee\u{200B}"))));
         assert_eq!((reply(&ask, &Said::Pick(2)), reply(&ask, &Said::Allow), reply(&ask, &Said::Deny), reply(&bash("ls"), &Said::Pick(0))), (None, None, None, None));
+
+        // The file with the answer. Version 0.1.7 reads and writes the short form.
+        for said in [Said::Allow, Said::Deny, Said::Pick(1)] {
+            let file = serde_json::to_string(&Answer::new(&said, ask.clone())).unwrap();
+            assert_eq!(serde_json::from_str::<Answer>(&file).unwrap().said(), said);
+            assert_eq!(file.contains("pick"), said == Said::Pick(1));
+        }
+        assert!(serde_json::to_string(&Answer::new(&Said::Allow, ask.clone())).unwrap().starts_with(r#"{"allow":true,"to":{"#));
 
         // What one click cannot answer, or what cannot be shown, stays in the terminal.
         let with = |path: &str, v: Value| {
