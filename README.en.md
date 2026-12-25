@@ -16,7 +16,9 @@
 - **A pixel character in the menu bar.** It lights up or glitters while agents work. Twelve to choose from.
   A click opens a card with all sessions and your limits.
 - **Notifications** for questions, errors and finished work, each told once. A click on a question brings the
-  waiting terminal or app to the front.
+  waiting terminal or app to the front. You also hear about it when a working agent has been silent for 10 minutes.
+- **How full a conversation is**: when it is full, the agent sums up what was said before. A notice comes at 85%,
+  so you can have it write down what must not get lost.
 - **Titles** tell the sessions of one project apart.
 - **What came of it**: when Claude Code is done, how many files and lines changed, and how the answer starts.
   A star stays on finished work until you have looked at it.
@@ -26,6 +28,7 @@
   pace. A notice comes at 80% and 95% and when they are free again.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 - **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
+  What you use often can be allowed for good in that project.
   When Claude has questions, you pick the answers there too, or write your own.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
@@ -99,7 +102,9 @@ limits" off and on again, or run:
 - The card shows short commands in full. Longer ones, and those that may be hard to undo, open in the window.
 - Several questions come one after the other. You see all your answers before you send them. Your own words go
   into a field in the window.
-- There is no "always allow". One click is for one command.
+- "Allow" is for one command. "Always allow" writes the rule that Claude Code suggests, such as `npm run *`, into
+  `.claude/settings.local.json` of the project, like "don't ask again" in the terminal. The button shows exactly
+  what will be allowed, and is not there for commands that may be hard to undo.
 - Nothing changes while DotCrew is not running, or for scripts (`claude -p`).
 - Turning it off takes the hook out again. Codex and sessions inside of WSL are not supported yet.
 

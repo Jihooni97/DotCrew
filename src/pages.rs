@@ -795,6 +795,8 @@ impl DeckApp {
                         c
                     });
                 }
+                changed |= switch(ui, &mut s.tell_still, tr(lang, "오래 조용하면", "When it has been silent for long"), tr(lang, "일하는 중인데 10분 넘게 소식이 없을 때. 긴 테스트처럼 계속 돌아가는 일은 빼요", "At work, but no news for 10 minutes. Not for long tests that are still running"));
+                changed |= switch(ui, &mut s.tell_full, tr(lang, "대화가 거의 차면", "When a conversation is nearly full"), tr(lang, "차면 에이전트가 앞 내용을 요약해요. 세션마다 한 번만 알려요", "The agent then sums up what was said before. Told once for each session"));
                 changed |= switch(ui, &mut s.tell_limits, tr(lang, "한도가 얼마 안 남으면", "When a limit is nearly used up"), tr(lang, "80%와 95%를 썼을 때, 그리고 다시 풀렸을 때", "At 80% and 95%, and when you can go on"));
                 changed |= switch(ui, &mut s.tell_day, tr(lang, "저녁에 하루 돌아보기", "Look back at the day in the evening"), tr(lang, "오늘 끝낸 일과 나를 기다린 시간을 한 번 알려 줘요", "Tells once what got done and how long they waited for you"));
                 if s.tell_day {

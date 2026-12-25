@@ -1,23 +1,27 @@
 {
-  "version": "0.1.11",
+  "version": "0.1.12",
   "mac": {
     "ko": [
-      "이번에는 Windows에서 고친 것뿐이라 Mac에서 달라지는 것은 없어요"
+      "자주 허락하는 명령은 \"계속 허락\"으로 이 프로젝트에서 다시 묻지 않게 해요",
+      "대화가 얼마나 찼는지 보여 주고, 앞 내용이 요약되기 전에 알려 줘요",
+      "일하던 Claude Code가 10분 넘게 조용하면 알려 줘요"
     ],
     "en": [
-      "Only Windows has changes this time; nothing is different on a Mac"
+      "\"Always allow\" for commands that you allow again and again in a project",
+      "Shows how full a conversation is, and tells you before it gets summed up",
+      "Tells you when a working Claude Code has been silent for 10 minutes"
     ]
   },
   "windows": {
     "ko": [
-      "관리자 권한 터미널에서 켠 Claude Code도 켜진 세션으로 알아봐요",
-      "처음 안내에서 시계 옆 ^ 안에 숨은 아이콘을 꺼내는 방법을 알려 줘요",
-      "처음 안내의 틀린 설명을 고쳤어요: 아이콘을 왼쪽 클릭하면 창, 오른쪽 클릭하면 카드가 열려요"
+      "자주 허락하는 명령은 \"계속 허락\"으로 이 프로젝트에서 다시 묻지 않게 해요",
+      "대화가 얼마나 찼는지 보여 주고, 앞 내용이 요약되기 전에 알려 줘요",
+      "일하던 Claude Code가 10분 넘게 조용하면 알려 줘요"
     ],
     "en": [
-      "Knows that Claude Code is open in a terminal of an administrator, too",
-      "The first steps show how to take the icon out from behind the ^ next to the clock",
-      "Fixed a mistake in the first steps: click the icon for the window, right-click it for the card"
+      "\"Always allow\" for commands that you allow again and again in a project",
+      "Shows how full a conversation is, and tells you before it gets summed up",
+      "Tells you when a working Claude Code has been silent for 10 minutes"
     ]
   }
 }
