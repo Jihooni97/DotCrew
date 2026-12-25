@@ -1,6 +1,8 @@
 //! Finds the transcripts and the running agents, and puts together what the app shows.
 
 use crate::cowork;
+use crate::full::{Fill, Windows};
+use crate::still::{Still, AFTER, WATCH};
 use crate::crew;
 use crate::day::Worked;
 use crate::jump::Host;
@@ -15,6 +17,9 @@ use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+/// A session that says it is at work stays among the others for this long, in seconds.
+const STILL_SHOWN: f64 = 3600.0;
 
 /// Days covered by the statistics, today included.
 pub const DAYS: i64 = 7;
@@ -67,6 +72,10 @@ pub struct Session {
     pub finished: Option<i64>,
     /// The person has not looked at it yet.
     pub unseen: bool,
+    /// How full the conversation is, as far as that is known.
+    pub full: Option<Fill>,
+    /// It should be at work, but nothing has come from it since then.
+    pub still_since: Option<SystemTime>,
     pub pulse: [u16; PULSE_STEPS],
     /// Agents that work for this one.
     pub helpers: Vec<Session>,
@@ -359,6 +368,8 @@ struct Owner {
     started: Option<i64>,
     /// It shows a question to the person since then.
     asks_since: Option<DateTime<Utc>>,
+    /// It says that it is at work.
+    busy: bool,
 }
 
 /// A question about something the agent wants to do. "dialog open" is one that the person has opened.
@@ -383,7 +394,7 @@ impl Owners {
                 }
                 // Continued somewhere else, a session has an old note and a new one.
                 let number = |key: &str| named.as_ref().and_then(|v| v.get(key)?.as_i64());
-                let owner = Owner { pid, started: number("startedAt").map(|ms| ms / 1000), asks_since: None };
+                let owner = Owner { pid, started: number("startedAt").map(|ms| ms / 1000), asks_since: None, busy: text("status") == Some("busy") };
                 let there = runs(&owner);
                 if there {
                     self.noted.insert(pid, text("cwd").unwrap_or_default().into());
@@ -406,6 +417,11 @@ impl Owners {
     /// DotCrew was started. A note follows its process to another session, also after `/clear`.
     fn is_left(&self, id: &str, agents: &[u32]) -> bool {
         !agents.is_empty() && agents.iter().all(|a| self.noted.contains_key(a)) && !self.known.contains_key(id) && !self.elsewhere.contains(id)
+    }
+
+    /// The process that says it is at work on this session.
+    fn busy(&self, id: &str, runs: impl Fn(&Owner) -> bool) -> Option<u32> {
+        self.known.get(id).filter(|o| o.busy && self.noted.contains_key(&o.pid) && runs(o)).map(|o| o.pid)
     }
 
     /// The process that shows a question of this session right now, and since when.
@@ -433,6 +449,8 @@ pub struct Monitor {
     codex_titles: CodexTitles,
     cowork_titles: cowork::Titles,
     counted: Counted,
+    windows: Windows,
+    still: Still,
     sys: sysinfo::System,
     #[cfg(target_os = "macos")]
     marks: HashMap<u32, crate::os::processes::Mark>,
@@ -459,6 +477,8 @@ impl Monitor {
             codex_titles: CodexTitles::default(),
             cowork_titles: cowork::Titles::default(),
             counted: Counted::default(),
+            windows: Windows::default(),
+            still: Still::new(SystemTime::now()),
             sys: sysinfo::System::new(),
             #[cfg(target_os = "macos")]
             marks: HashMap::new(),
@@ -587,6 +607,51 @@ impl Monitor {
         }
     }
 
+    /// What each program that this process has started has used of the processor so far, in milliseconds.
+    fn used_below(&mut self, pid: u32) -> HashMap<u32, u64> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
+        let mut below = vec![Pid::from_u32(pid)];
+        let mut i = 0;
+        while let Some(parent) = below.get(i).copied() {
+            let new: Vec<Pid> = self.sys.processes().iter().filter(|(p, x)| x.parent() == Some(parent) && !below.contains(p)).map(|(p, _)| *p).collect();
+            below.extend(new);
+            i += 1;
+        }
+        let below = &below[1..];
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::Some(below), false, ProcessRefreshKind::nothing().with_cpu());
+        below.iter().filter_map(|p| self.sys.process(*p)).map(|p| (p.pid().as_u32(), p.accumulated_cpu_time())).collect()
+    }
+
+    /// Finds the sessions of Claude Code from which nothing has come for a long time, though they are at work.
+    fn find_still(&mut self, sessions: &mut [Session], helped: &HashMap<String, SystemTime>, ko: bool) {
+        self.still.look(SystemTime::now());
+        for s in sessions.iter_mut().filter(|s| s.status == Status::Working && s.agent == Agent::Claude) {
+            let path = Path::new(&s.key);
+            let id = id_of(s.agent, path);
+            let Some(pid) = self.owners.busy(&id, |o| runs(&self.sys, o)) else { continue };
+            let heard = helped.get(&id).map_or(s.modified, |at| s.modified.max(*at));
+            if SystemTime::now().duration_since(heard).unwrap_or_default() < WATCH {
+                continue;
+            }
+            let calls = self.files.get(path).map_or(&[][..], |t| &t.calls);
+            // It waits on purpose.
+            if calls.iter().any(|c| c.kind == Kind::Wait) {
+                continue;
+            }
+            let limit = calls.iter().filter_map(|c| c.limit).reduce(f64::max);
+            let name = calls.first().map(|c| c.id.clone()).unwrap_or_default();
+            let used = self.used_below(pid);
+            if self.still.is_still(&s.key, heard, used, limit) {
+                s.still_since = Some(heard);
+                s.moment = format!("still {name} {}", DateTime::<Utc>::from(heard).timestamp_millis());
+                // The last thing that it was seen to do.
+                if s.activity.is_empty() {
+                    s.activity = turn::thinking(ko);
+                }
+            }
+        }
+    }
+
     fn scan_in(&mut self, home: &Path, linux: &HashMap<String, wsl::Known>, show_resting: bool, watch_codex: bool, ko: bool) -> Snapshot {
         let since = SystemTime::now() - Duration::from_secs(DAYS as u64 * 86400);
         const XCODE: &str = "Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/projects";
@@ -630,6 +695,7 @@ impl Monitor {
             self.codex_titles.refresh(&home.join(".codex/session_index.jsonl"));
         }
 
+        self.windows.refresh(home);
         self.look_at_processes();
         let sys = &self.sys;
         self.owners.refresh(home, |o| runs(sys, o));
@@ -644,9 +710,12 @@ impl Monitor {
         let mut helpers: HashMap<String, Vec<Session>> = HashMap::new();
         let mut helpers_spent: HashMap<(Agent, String), Tally> = HashMap::new();
         let mut helpers_changed: HashMap<String, Vec<(Option<DateTime<Utc>>, &Changes)>> = HashMap::new();
+        // When something came from a helper for the last time.
+        let mut helped: HashMap<String, SystemTime> = HashMap::new();
         for f in &found {
             let t = &self.files[&f.path];
             if let Some(boss) = boss_of(&f.path, t) {
+                helped.entry(boss.clone()).and_modify(|at| *at = f.at.max(*at)).or_insert(f.at);
                 helpers_changed.entry(boss.clone()).or_default().push((t.last_at, &t.changed));
                 helpers_spent.entry((f.agent, boss)).or_default().add(&t.total());
             }
@@ -685,6 +754,10 @@ impl Monitor {
             let since = t.asked_at().map_or(0.0, seconds_since);
             // What Claude Code says itself goes before the guess, for as long as it takes.
             let status = if asks.is_some() { Status::YourTurn } else { turn::status(t, since, Now { quiet, open, run }) };
+            // An agent that says it is at work is not at rest, however long it has said nothing.
+            let thinks = status == Status::Resting && t.ball == Ball::Agent && !t.failed && t.calls.is_empty() && quiet >= AFTER.as_secs_f64() && quiet < STILL_SHOWN;
+            let thinks = thinks && !helper && open && distro.is_empty() && self.owners.busy(&id_of(*agent, path), runs).is_some();
+            let status = if thinks { Status::Working } else { status };
             let open = open || asks.is_some();
             // Somebody closed the terminal: nobody works there any more, and nobody can answer.
             if ended && status.is_active() {
@@ -743,6 +816,8 @@ impl Monitor {
                 stopped: t.stopped,
                 finished: t.turn_began.filter(|_| matches!(status, Status::Done | Status::Resting) && t.ball == Ball::Person && !t.stopped).map(|at| at.timestamp_millis()),
                 unseen: false,
+                full: self.windows.fill(t, *agent == Agent::Codex).filter(|_| !helper),
+                still_since: None,
                 pulse: t.pulse(),
                 helpers: vec![],
             };
@@ -758,6 +833,7 @@ impl Monitor {
                 take_in(s, list, ko);
             }
         }
+        self.find_still(&mut sessions, &helped, ko);
         self.find_hosts(&mut sessions);
         // What the person has not looked at yet stays; `Seen` decides that.
         sessions.retain(|s| show_resting || s.status != Status::Resting || s.finished.is_some());
@@ -911,6 +987,12 @@ pub fn fmt_ago(t: SystemTime, ko: bool) -> String {
     format!("{}{}", span(quiet_for(t), ko), if ko { " 전" } else { " ago" })
 }
 
+/// "12분째 조용해요"
+pub fn fmt_still(since: SystemTime, ko: bool) -> String {
+    let long = span(quiet_for(since), ko);
+    if ko { format!("{long}째 조용해요") } else { format!("Silent for {long}") }
+}
+
 /// How long something has lasted: "2분째", "2m".
 pub fn fmt_waited(since: DateTime<Utc>, ko: bool) -> String {
     format!("{}{}", span(seconds_since(since), ko), if ko { "째" } else { "" })
@@ -957,6 +1039,8 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
             stopped: false,
             finished: None,
             unseen: false,
+            full: None,
+            still_since: None,
             pulse: std::array::from_fn(|i| if seed == 0 { 0 } else { ((i as u16 * 7 + seed * 5) % 11).saturating_sub(4) }),
             helpers: vec![],
         }
@@ -975,6 +1059,15 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
         blog,
         make("runcat-snowfall", Status::Resting, String::new(), 900, 2_800_000, 4.29, "", "", 0),
     ]
+}
+
+/// With DOTCREW_DEMO=still one of them has been silent for long, and the conversation of another one is nearly full.
+#[cfg(any(test, debug_assertions))]
+pub fn demo_still(sessions: &mut [Session]) {
+    sessions[2].full = Some(Fill { percent: 88, sums_up: true });
+    (sessions[3].still_since, sessions[3].ask_detail) = (Some(SystemTime::now() - Duration::from_secs(760)), "npm run test:e2e -- --headed".into());
+    sessions[3].modified = SystemTime::now() - Duration::from_secs(760);
+    sessions[3].full = Some(Fill { percent: 41, sums_up: true });
 }
 
 #[cfg(test)]
@@ -1096,6 +1189,112 @@ mod tests {
 
     fn note_of(id: &str) -> String {
         format!("{{\"sessionId\":\"{id}\",\"pidDomain\":\"{}\"}}", if cfg!(windows) { "win32" } else { "darwin" })
+    }
+
+    /// Claude Code says that it is at work, but nothing has come from it for longer than any thought takes.
+    #[test]
+    fn a_silent_agent_is_not_at_rest() {
+        let home = std::env::temp_dir().join(format!("dotcrew-silent-{}", std::process::id()));
+        let (project, notes) = (home.join(".claude/projects/-u-App"), home.join(".claude/sessions"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&notes).unwrap();
+        let log = project.join("one.jsonl");
+        let ago = |minutes: u64| SystemTime::now() - Duration::from_secs(minutes * 60);
+        let at = DateTime::<Utc>::from(ago(12)).to_rfc3339();
+        std::fs::write(&log, format!("{{\"type\":\"user\",\"timestamp\":\"{at}\",\"cwd\":\"/u/App\",\"message\":{{\"content\":\"go\"}}}}\n")).unwrap();
+        // This one hides its folder, so the note alone tells where it is.
+        let pid = if cfg!(windows) { 4 } else { 1 };
+        let say = |status: &str| {
+            let more = format!(",\"startedAt\":{},\"cwd\":\"/u/App\",\"status\":\"{status}\"}}", Utc::now().timestamp_millis());
+            std::fs::write(notes.join(format!("{pid}.json")), note_of("one").replace('}', &more)).unwrap();
+        };
+        let mut mon = Monitor::new();
+        let mut look = |minutes: u64| {
+            std::fs::File::options().write(true).open(&log).unwrap().set_modified(ago(minutes)).unwrap();
+            let s = mon.scan_in(&home, &HashMap::new(), true, true, true).sessions.remove(0);
+            (s.status, s.still_since.is_some())
+        };
+        say("busy");
+        assert_eq!(look(12), (Status::Working, false), "the app has not been there long enough to know");
+        assert_eq!(look(70).0, Status::Resting, "after an hour it is over");
+        say("idle");
+        assert_eq!(look(12).0, Status::Resting);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Takes six minutes: three stand-ins for Claude Code. One waits for nothing, one runs a long test, and one a build
+    /// of many short programs. All of them have said nothing for ten minutes.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_real_silence_is_found() {
+        use std::os::unix::process::CommandExt;
+        let home = std::env::temp_dir().join(format!("dotcrew-real-{}", std::process::id()));
+        let (project, notes) = (home.join(".claude/projects/-u-App"), home.join(".claude/sessions"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&notes).unwrap();
+        let start = |id: &str, script: &str| {
+            let child = std::process::Command::new("/bin/bash").args(["-c", &format!("exec -a claude /bin/bash -c '{script}'")]).current_dir(&home).process_group(0).spawn().unwrap();
+            let folder = home.canonicalize().unwrap();
+            let call = format!("{{\"type\":\"assistant\",\"timestamp\":\"{}\",\"cwd\":\"{}\",\"message\":{{\"id\":\"{id}\",\"model\":\"claude-opus-5-6\",\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Bash\",\"input\":{{\"command\":\"npm test\"}}}}]}}}}\n", Utc::now().to_rfc3339(), folder.display());
+            let log = project.join(format!("{id}.jsonl"));
+            std::fs::write(&log, call).unwrap();
+            std::fs::File::options().write(true).open(&log).unwrap().set_modified(SystemTime::now() - AFTER).unwrap();
+            let more = format!(",\"startedAt\":{},\"status\":\"busy\"}}", Utc::now().timestamp_millis() + 2000);
+            std::fs::write(notes.join(format!("{}.json", child.id())), note_of(id).replace('}', &more)).unwrap();
+            child
+        };
+        let mut all = [
+            start("waits", "/bin/sleep 900 & wait"),
+            start("tests", "/bin/bash -c \"while :; do for i in {1..40000}; do :; done; /bin/sleep 1; done\" & wait"),
+            start("build", "/bin/bash -c \"while :; do /bin/bash -c :; /bin/sleep 0.3; done\" & wait"),
+        ];
+        std::thread::sleep(Duration::from_secs(1));
+        let (mut mon, began) = (Monitor::new(), std::time::Instant::now());
+        mon.still = Still::since(SystemTime::now() - AFTER);
+        let mut found = Vec::new();
+        while began.elapsed() < Duration::from_secs(345) {
+            for s in mon.scan_in(&home, &HashMap::new(), true, true, true).sessions {
+                assert_eq!(s.status, Status::Working, "{}", s.key);
+                let id = id_of(Agent::Claude, Path::new(&s.key));
+                if s.still_since.is_some() && !found.iter().any(|(i, _)| *i == id) {
+                    found.push((id, began.elapsed().as_secs()));
+                    println!("{found:?}");
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        for c in &mut all {
+            // With everything that it has started.
+            let _ = std::process::Command::new("/bin/kill").args(["-9", "--", &format!("-{}", c.id())]).status();
+            let _ = c.wait();
+        }
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(matches!(&found[..], [(id, 298..=310)] if id == "waits"), "{found:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_the_programs_of_an_agent_use_is_seen() {
+        // The one that works is started by another one.
+        let mut quiet = std::process::Command::new("/bin/sh").args(["-c", "/bin/sleep 20 & wait"]).spawn().unwrap();
+        let mut busy = std::process::Command::new("/bin/sh").args(["-c", "/bin/sh -c 'while :; do :; done' & read x; kill $!"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut mon = Monitor::new();
+        let mut used = |pid| {
+            mon.look_at_processes();
+            mon.used_below(pid).values().sum::<u64>()
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let before = used(busy.id());
+        std::thread::sleep(Duration::from_millis(900));
+        let after = used(busy.id());
+        let idle = used(quiet.id());
+        drop(busy.stdin.take());
+        let _ = busy.wait();
+        let _ = quiet.kill();
+        let _ = quiet.wait();
+        assert!(after >= before + 100, "{before} {after}");
+        assert!(idle < 100, "{idle}");
     }
 
     #[test]

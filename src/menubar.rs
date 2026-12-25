@@ -6,7 +6,7 @@
 use crate::accounts::{Accounts, Login};
 use crate::ask::Said;
 use crate::card::{Entry, Gauge, Part, Tone};
-use crate::monitor::{fmt_waited, Session, Snapshot};
+use crate::monitor::{fmt_still, fmt_waited, Session, Snapshot};
 use crate::pixels::{Counts, Inks, Lights, Pixel};
 use crate::settings::{tr, Lang};
 use crate::turn::Status;
@@ -64,6 +64,7 @@ const ID_PROJECT: &str = "project:";
 const ID_GO: &str = "go:";
 /// Followed by the request.
 const ID_ALLOW: &str = "allow:";
+const ID_ALWAYS: &str = "always:";
 const ID_DENY: &str = "deny:";
 const ID_LOOK: &str = "look:";
 const ID_WRITE: &str = "write:";
@@ -78,7 +79,7 @@ const ID_STAYS: &str = "stays:";
 /// Answers that cannot be taken back. Such a click must not hit something that has only just come there.
 pub fn lets_go_on(id: &str) -> bool {
     let id = id.strip_prefix(ID_STAYS).unwrap_or(id);
-    [ID_ALLOW, ID_PICK, ID_NEXT].iter().any(|name| id.starts_with(name))
+    [ID_ALLOW, ID_ALWAYS, ID_PICK, ID_NEXT].iter().any(|name| id.starts_with(name))
 }
 
 /// The card stays open after a click on this.
@@ -98,6 +99,7 @@ pub fn action(id: &str) -> Option<Action> {
         _ if id.starts_with(ID_GO) => Some(Action::GoTo(id[ID_GO.len()..].into())),
         _ if id.starts_with(ID_LOOK) => Some(Action::ShowAsk),
         _ if id.starts_with(ID_ALLOW) => Some(Action::Answer(id[ID_ALLOW.len()..].into(), Said::Allow)),
+        _ if id.starts_with(ID_ALWAYS) => Some(Action::Answer(id[ID_ALWAYS.len()..].into(), Said::Always)),
         _ if id.starts_with(ID_WRITE) => Some(Action::Write(id[ID_WRITE.len()..].into())),
         _ if id.starts_with(ID_PICK) => {
             let (question, rest) = part(&id[ID_PICK.len()..])?;
@@ -175,20 +177,30 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
         lines.reverse();
         lines = vec![s.activity.clone(), lines.join(", ")];
     }
+    let ko = lang == Lang::Ko;
+    let mut add = |text: String| {
+        if let Some(last) = lines.last_mut().filter(|_| !text.is_empty()) {
+            *last = format!("{last}, {text}");
+        }
+    };
+    if s.still_since.is_some() {
+        add(s.activity.clone());
+    }
+    // Only when it matters.
+    if let Some(full) = s.full.filter(|f| f.is_nearly_full() && s.status != Status::Resting) {
+        add(full.text(ko));
+    }
     if s.status == Status::Done {
         // What came of it, so that the person knows without opening it.
-        let changed = s.changed.text(lang == Lang::Ko);
-        if let Some(last) = lines.last_mut().filter(|_| !changed.is_empty()) {
-            *last = format!("{last}, {changed}");
-        }
+        add(s.changed.text(ko));
         lines.extend(Some(crate::notify::plain_start(&s.last_text, 120)).filter(|a| !a.is_empty()));
     }
     // Whole minutes only, so that the card does not change every second.
-    let since = s.waiting_since.filter(|t| (chrono::Utc::now() - *t).num_seconds() >= 60).map(|at| fmt_waited(at, lang == Lang::Ko));
+    let since = s.waiting_since.filter(|t| (chrono::Utc::now() - *t).num_seconds() >= 60).map(|at| fmt_waited(at, ko));
     let side = match tone {
         Tone::Turn => since.unwrap_or_else(|| tr(lang, "내 차례", "Your turn").into()),
         Tone::Failed => since.unwrap_or_default(),
-        Tone::Working => s.activity.clone(),
+        Tone::Working => s.still_since.map_or_else(|| s.activity.clone(), |at| fmt_still(at, ko)),
         Tone::Done if s.unseen => tr(lang, "새로 끝났어요", "New result").into(),
         Tone::Done => tr(lang, "다 했어요", "Finished").into(),
         Tone::Sleeping => tr(lang, "쉬는 중", "Resting").into(),
@@ -207,11 +219,17 @@ fn answers(s: &Session, lang: Lang) -> Vec<Entry> {
         return question(ask, lang).unwrap_or_else(|| look(tr(lang, "전부 읽고 고르기", "Read it all and choose")));
     }
     match ask.short() {
-        Some(lines) => vec![
-            entry("", Part::Quote { lines }),
-            entry(ID_DENY, Part::Deny { text: tr(lang, "거절", "Deny").into() }),
-            entry(ID_ALLOW, Part::Allow { text: tr(lang, "허락", "Allow").into(), ready: true }),
-        ],
+        Some(lines) => {
+            let mut out = vec![
+                entry("", Part::Quote { lines }),
+                entry(ID_DENY, Part::Deny { text: tr(lang, "거절", "Deny").into() }),
+                entry(ID_ALLOW, Part::Allow { text: tr(lang, "허락", "Allow").into(), ready: true }),
+            ];
+            // Only with all that it covers.
+            let more = ask.always().and_then(|a| a.short(lang == Lang::Ko));
+            out.extend(more.map(|more| entry(ID_ALWAYS, Part::Pick { text: tr(lang, "계속 허락", "Always allow").into(), more, many: false, on: false })));
+            out
+        }
         None => look(tr(lang, "전부 읽고 정하기", "Read it all and decide")),
     }
 }
@@ -272,6 +290,9 @@ pub fn current() -> Model {
     #[cfg(debug_assertions)]
     if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
         snap.sessions = crate::monitor::demo_sessions(ko);
+        if demo == "still" {
+            crate::monitor::demo_still(&mut snap.sessions);
+        }
         if let Some(at) = demo.to_str().and_then(|d| d.strip_prefix("ask")) {
             crate::ask::demo_all(&mut snap.sessions, at.parse().ok(), ko);
         }
@@ -330,6 +351,15 @@ mod tests {
     }
 
     #[test]
+    fn silence_and_a_full_conversation_stand_on_the_card() {
+        let mut sessions = demo_sessions(true);
+        crate::monitor::demo_still(&mut sessions);
+        let t = texts(&show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko));
+        assert!(t[2].contains("mobile-app, 대화 88% 참 [코드 고치는 중]"), "{}", t[2]);
+        assert!(t[3].contains("payment-server, 명령 돌리는 중 [12분째 조용해요]"), "{}", t[3]);
+    }
+
+    #[test]
     fn a_request_can_be_answered_on_the_card() {
         let mut sessions = demo_sessions(true);
         let ask = |command: &str| Some(crate::ask::demo("s", "Bash", serde_json::json!({"command": command})));
@@ -346,6 +376,14 @@ mod tests {
         assert_eq!(action(&m.entries[3].id), Some(Action::Answer("demo-s".into(), Said::Pick(0, 1))));
         assert!(lets_go_on(&m.entries[3].id) && !stays(&m.entries[3].id));
         assert_eq!(action(&m.entries[4].id), Some(Action::Write("demo-s".into())));
+        let mut again = ask("npm run lint").unwrap();
+        again.later = vec![serde_json::json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "npm run *"}], "behavior": "allow", "destination": "localSettings"})];
+        sessions[0].ask = Some(again);
+        let m = show(&Snapshot { sessions: sessions.clone(), ..Default::default() }, Accounts::default(), Lang::Ko);
+        assert_eq!(texts(&m)[2..5], ["거절", "허락", "계속 허락"]);
+        assert!(matches!(&m.entries[4].part, Part::Pick { more, .. } if more == "npm run * · 이 프로젝트에서"));
+        assert_eq!(action(&m.entries[4].id), Some(Action::Answer("demo-s".into(), Said::Always)));
+        assert!(lets_go_on(&m.entries[4].id) && !stays(&m.entries[4].id));
         sessions[0].ask = ask("rm -rf build");
         let m = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko);
         assert_eq!((texts(&m)[1].as_str(), action(&m.entries[1].id)), ("전부 읽고 정하기", Some(Action::ShowAsk)));

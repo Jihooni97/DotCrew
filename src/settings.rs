@@ -79,6 +79,10 @@ pub struct Settings {
     pub shortcut: crate::hotkey::Shortcut,
     /// Before a limit runs out, and when it starts anew.
     pub tell_limits: bool,
+    /// An agent has said nothing for a long time, though it should be at work.
+    pub tell_still: bool,
+    /// A conversation is nearly full and will be summed up.
+    pub tell_full: bool,
     /// Shorter turns end without a notice: the person is still looking.
     pub done_after_secs: u32,
     pub sound_turn: String,
@@ -126,6 +130,8 @@ impl Default for Settings {
             keep_finished: true,
             shortcut: Default::default(),
             tell_limits: true,
+            tell_still: true,
+            tell_full: true,
             done_after_secs: 30,
             sound_turn: "knock".into(),
             sound_done: "star".into(),
