@@ -148,6 +148,12 @@ pub struct Transcript {
     pub limits: Option<Limits>,
     /// Codex reports running totals.
     codex_total: Request,
+    /// Tokens that the last answer was given for: all of the conversation so far. 0 while nobody knows.
+    pub context: u64,
+    /// How much fits, as Codex reports it.
+    pub window: Option<u64>,
+    /// How much it was when Claude Code summed it up by itself the last time.
+    pub summed_up_at: Option<u64>,
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -375,6 +381,13 @@ impl Transcript {
             if text(v, "type") == Some("system") && text(v, "subtype") == Some("turn_duration") {
                 self.finish(self.stopped);
             }
+            if text(v, "subtype") == Some("compact_boundary") {
+                let about = v.get("compactMetadata").unwrap_or(&Value::Null);
+                self.context = number(about, "postTokens");
+                if text(about, "trigger") == Some("auto") {
+                    self.summed_up_at = Some(number(about, "preTokens"));
+                }
+            }
             return;
         };
         match text(v, "type") {
@@ -411,6 +424,9 @@ impl Transcript {
         if error || !matches!(text(msg, "stop_reason"), None | Some("tool_use" | "pause_turn")) {
             self.finish(false);
         }
+        let sum = |u: &Value| ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| number(u, k)).sum();
+        // Messages that Claude Code writes itself have none.
+        self.context = msg.get("usage").map(sum).filter(|n| *n > 0).unwrap_or(self.context);
         // An answer is written in several entries that all repeat its usage.
         if let Some(u) = msg.get("usage").filter(|_| counted.first_time(text(msg, "id").unwrap_or_default())) {
             let kept = number(u, "cache_creation_input_tokens");
@@ -522,6 +538,10 @@ impl Transcript {
         if let Some(new) = at.and_then(|at| Limits::from_codex(p, at.timestamp())) {
             self.limits = Some(new);
         }
+        if let Some(last) = p.pointer("/info/last_token_usage") {
+            self.context = number(last, "total_tokens");
+            self.window = p.pointer("/info/model_context_window").and_then(Value::as_u64);
+        }
         let Some(all) = p.pointer("/info/total_token_usage") else { return };
         // Here the input includes what came from the cache and what went into it.
         let (again, kept) = (number(all, "cached_input_tokens"), number(all, "cache_write_input_tokens"));
@@ -568,6 +588,21 @@ mod tests {
 
     fn person(content: Value) -> Value {
         json!({"type": "user", "timestamp": "2026-12-23T01:00:00Z", "message": {"content": content}})
+    }
+
+    #[test]
+    fn a_conversation_gets_full_and_is_summed_up() {
+        let answer = |again: u64| json!({"type": "assistant", "message": {"id": again.to_string(), "model": "claude-opus-5-6", "stop_reason": "end_turn", "content": [], "usage": {"input_tokens": 10, "cache_creation_input_tokens": 90, "cache_read_input_tokens": again, "output_tokens": 5}}});
+        let summed = |how: &str| json!({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": how, "preTokens": 367_000, "postTokens": 48_000}});
+        let none = json!({"type": "assistant", "message": {"id": "x", "model": "<synthetic>", "stop_reason": "end_turn", "content": [], "usage": {"input_tokens": 0}}});
+        let of = |lines: &[Value]| { let t = claude(lines); (t.context, t.summed_up_at) };
+        assert_eq!(of(&[answer(900), none]), (1000, None));
+        assert_eq!(of(&[answer(360_000), summed("manual")]), (48_000, None), "the person chose the moment");
+        assert_eq!(of(&[answer(360_000), summed("auto")]), (48_000, Some(367_000)));
+        assert_eq!(of(&[summed("auto"), answer(60_000)]), (60_100, Some(367_000)));
+        let mut t = Transcript::default();
+        t.codex(&json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"total_tokens": 170_222}, "model_context_window": 258_400}}}));
+        assert_eq!((t.context, t.window), (170_222, Some(258_400)));
     }
 
     #[test]

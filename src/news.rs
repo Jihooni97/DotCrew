@@ -2,9 +2,9 @@
 
 use crate::monitor::{Agent, Session};
 use crate::notify::{self, Note};
-use crate::settings::{tr, Settings};
+use crate::settings::{tr, Lang, Settings};
 use crate::turn::Status;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Results older than this are no news, for example when the app finds a session late.
@@ -14,6 +14,8 @@ const NEWS_FOR: Duration = Duration::from_secs(60);
 pub struct News {
     /// The last thing told about each session.
     told: HashMap<String, String>,
+    /// Sessions whose conversation was nearly full once. A long one gets there again and again.
+    full: HashSet<String>,
     /// What was there when the app started is not news either.
     started: bool,
 }
@@ -27,8 +29,29 @@ impl News {
                 out.extend(note(s, settings));
             }
         }
+        for s in sessions.iter().filter(|s| s.full.is_some_and(|f| f.is_nearly_full())) {
+            if self.full.insert(s.key.clone()) && self.started && settings.tell_full {
+                out.push((full_note(s, settings.language), "none".into()));
+            }
+        }
         self.started = true;
         out
+    }
+}
+
+fn title(s: &Session) -> String {
+    if s.title.is_empty() { s.project_name.clone() } else { format!("{} · {}", s.project_name, notify::shorten(&s.title, 40)) }
+}
+
+/// There is still time to say once more what must not get lost.
+fn full_note(s: &Session, lang: Lang) -> Note {
+    Note {
+        // Next to what else there is to tell about this session, not in its place.
+        id: format!("full-{}", s.key),
+        title: title(s),
+        subtitle: tr(lang, "대화가 거의 찼어요", "The conversation is nearly full").into(),
+        body: tr(lang, "곧 앞 내용이 요약돼요. 꼭 지킬 것은 파일에 적어 두라고 하면 안전해요", "What was said before will be summed up soon. Have it write down in a file what must not get lost").into(),
+        opens: crate::seen::opens(s),
     }
 }
 
@@ -51,15 +74,17 @@ fn note(s: &Session, settings: &Settings) -> Option<(Note, String)> {
                 Agent::Claude => tr(lang, "Claude 작업 완료", "Claude is done"),
                 Agent::Codex => tr(lang, "Codex 작업 완료", "Codex is done"),
             };
-            let changed = s.changed.text(lang == crate::settings::Lang::Ko);
+            let changed = s.changed.text(lang == Lang::Ko);
             (who, [changed, notify::summary(&s.last_text)].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"), &settings.sound_done)
+        }
+        Status::Working if settings.tell_still && s.still_since.is_some() => {
+            (tr(lang, "오래 조용해요", "Silent for long"), format!("{}\n{}", s.activity, notify::shorten(&s.ask_detail, 60)).trim_end().into(), &settings.sound_turn)
         }
         _ => return None,
     };
-    let title = if s.title.is_empty() { s.project_name.clone() } else { format!("{} · {}", s.project_name, notify::shorten(&s.title, 40)) };
     // A question is answered where it is asked. Everything else is about the project.
     let opens = if s.status.needs_you() { crate::jump::opens(s) } else { crate::seen::opens(s) };
-    let note = Note { id: s.key.clone(), title, subtitle: subtitle.into(), body, opens };
+    let note = Note { id: s.key.clone(), title: title(s), subtitle: subtitle.into(), body, opens };
     Some((note, sound.clone()))
 }
 
@@ -88,6 +113,24 @@ mod tests {
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 1"), &all), 0);
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 2"), &all), 1, "at once, however soon it comes");
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 3"), &Settings { tell_turn: false, ..all }), 0);
+    }
+
+    #[test]
+    fn long_silence_is_told_once() {
+        let mut news = News { started: true, ..Default::default() };
+        let still = |moment: &str| Session { still_since: Some(SystemTime::now()), ..session(Status::Working, moment) };
+        let all = Settings::default();
+        assert_eq!([told(&mut news, &still("still 1"), &all), told(&mut news, &still("still 1"), &all), told(&mut news, &still("still 2"), &all)], [1, 0, 1]);
+        assert_eq!(told(&mut news, &still("still 3"), &Settings { tell_still: false, ..all }), 0);
+    }
+
+    #[test]
+    fn a_full_conversation_is_told_once_for_each_session() {
+        let full = |percent| Session { full: Some(crate::full::Fill { percent, sums_up: true }), ..session(Status::Working, "") };
+        let (mut news, all) = (News { started: true, ..Default::default() }, Settings::default());
+        assert_eq!([80, 85, 90, 10, 86].map(|p| told(&mut news, &full(p), &all)), [0, 1, 0, 0, 0]);
+        let mut late = News::default();
+        assert_eq!([90, 91].map(|p| told(&mut late, &full(p), &all)), [0, 0], "it was full when the app started");
     }
 
     #[test]

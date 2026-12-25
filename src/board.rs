@@ -404,6 +404,19 @@ mod tests {
         assert!(bright > 30, "{bright} pixels of light text");
     }
 
+    /// What would be allowed from now on is never cut.
+    #[test]
+    fn the_widest_rule_fits() {
+        let mut board = Board::new();
+        board.draw(&entries(), None, 1.0);
+        for letter in ["i", "m", "W", "a", "0", "*", "_", "@", "-", "/", "한", " a"] {
+            let rule = (1..60).map(|n| crate::ask::Always { rules: vec![letter.repeat(n)], session: false }).filter_map(|a| a.short(true)).next_back().unwrap();
+            let p = board.ctx.layer_painter(LayerId::background());
+            let wide = p.layout_no_wrap(rule.clone(), font(11.5, false), Color32::WHITE).size().x;
+            assert!(f64::from(wide) <= WIDTH - 2.0 * EDGE - card::INDENT - 3.0 * INNER, "{rule}: {wide}");
+        }
+    }
+
     #[test]
     fn a_click_finds_its_entry() {
         let all = entries();

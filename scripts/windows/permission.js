@@ -14,7 +14,7 @@ execSync('npm install node-pty', { cwd: base, stdio: 'inherit' });
 const pty = require(path.join(base, 'node_modules', 'node-pty'));
 
 // The first answer asks for a command or asks the person something, the next one ends the turn.
-let asksPerson = null, heard = '';
+let asksPerson = null, runs = null, heard = '';
 const several = { questions: [{ question: 'Which size?', header: 'Size', multiSelect: false, options: [{ label: 'Small', description: '' }, { label: 'Large', description: '' }] },
   { question: 'Which snacks?', header: 'Snacks', multiSelect: true, options: [{ label: 'Nuts', description: '' }, { label: 'Cake', description: '' }, { label: 'Fruit', description: '' }] }] };
 const single = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
@@ -29,7 +29,7 @@ const server = http.createServer((request, reply) => {
     const id = Math.random().toString(36).slice(2), usage = { input_tokens: 5, output_tokens: 1 };
     const message = { id: 'msg_' + id, type: 'message', role: 'assistant', model: r.model, content: [], stop_reason: null, stop_sequence: null, usage };
     if (!r.stream) return json({ ...message, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
-    const command = tool === 'Bash' ? 'touch made-by-click.txt' : 'New-Item made-by-click.txt';
+    const command = runs || tool === 'Bash' && 'touch made-by-click.txt' || 'New-Item made-by-click.txt';
     const block = call ? { type: 'tool_use', id: 'toolu_' + id, name: tool, input: {} } : { type: 'text', text: '' };
     const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(asksPerson || { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
     const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: block }], ['content_block_delta', { index: 0, delta }], ['content_block_stop', { index: 0 }],
@@ -55,7 +55,9 @@ async function run(name, act) {
   t.onData(d => screen += d);
   t.onExit(() => ended = true);
   const flat = () => screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, '');
-  const asked = await until(60, () => /Which(drink|size)|Doyouwant/.test(flat()));
+  const asks = () => /Which(drink|size)|Doyouwant/.test(flat());
+  await until(60, () => asks() || /Alldone/.test(flat()));
+  const asked = asks();
   const file = path.join(work, 'made-by-click.txt');
   await act({ asked, t, file, done: () => until(20, () => /Alldone|enied/.test(flat())) });
   if (bad) console.log(flat().slice(-1500));
@@ -98,6 +100,25 @@ server.listen(0, '127.0.0.1', async () => {
     check(await done() && fs.existsSync(file), 'an answer in the terminal counts');
     check(await until(15, () => !requests().length), 'and takes the question back');
   });
+  // The rule that Claude Code suggests is for all scripts, so the second one runs without a question.
+  const always = path.join(base, 'always'), make = `node -e "require('fs').writeFileSync('made-by-click.txt', '')"`;
+  fs.mkdirSync(always, { recursive: true });
+  fs.writeFileSync(path.join(always, 'package.json'), JSON.stringify({ name: 'always', scripts: { one: make, two: make } }));
+  runs = 'npm run one';
+  await run('always', async ({ asked, file, done }) => {
+    check(asked, 'the terminal asks for a script');
+    if (!await until(15, () => requests().length)) return check(false, 'the program is asked for a script');
+    console.log(JSON.stringify(click({ allow: true, always: true }).later));
+    check(await done() && fs.existsSync(file), '"Always allow" runs it');
+    const saved = path.join(always, '.claude', 'settings.local.json'), rules = fs.existsSync(saved) ? fs.readFileSync(saved, 'utf8') : 'nothing';
+    check(/\(npm run/.test(rules), `Claude Code has written it down: ${rules.replace(/\s+/g, ' ')}`);
+    fs.rmSync(file, { force: true });
+  });
+  runs = 'npm run two';
+  await run('always', async ({ asked, file, done }) => {
+    check(await done() && fs.existsSync(file) && !asked && !requests().length, 'and does not ask for the next one');
+  });
+  runs = null;
   asksPerson = single;
   await run('pick', async ({ asked, done }) => {
     check(asked, 'the terminal shows the question of Claude');
