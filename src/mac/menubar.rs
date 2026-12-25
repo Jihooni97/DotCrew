@@ -258,6 +258,11 @@ pub fn is_hidden() -> bool {
     false
 }
 
+/// Only Windows hides icons. On a Mac without room for it nothing can be done here.
+pub fn is_tucked_away() -> bool {
+    false
+}
+
 /// The key that works everywhere was pressed.
 pub fn by_key() {
     if !panel::by_key() {

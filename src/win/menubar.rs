@@ -4,7 +4,7 @@
 use super::panel;
 use crate::menubar::{action, inks, Action, Face, Model, ID_SHOW};
 use crate::pixels::{self, Lights, Pixel};
-use crate::services::read_number;
+use crate::services::{keys_below, read_number, read_text};
 use crate::settings::Lang;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +49,20 @@ fn is_dark() -> bool {
 fn size() -> usize {
     // SAFETY: a plain call.
     unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as usize
+}
+
+/// Whether the icon may be behind the "^" next to the clock. Windows 11 writes down which icons the person has
+/// taken out; Windows 10 does not tell.
+pub fn is_tucked_away() -> bool {
+    const ICONS: &str = r"Control Panel\NotifyIconSettings";
+    let Ok(own) = std::env::current_exe() else { return true };
+    let own = own.to_string_lossy().to_lowercase();
+    // The path can start with the number of a folder that Windows knows, such as "{6D809377-...}\DotCrew".
+    let last = own.rsplit('\\').take(2).collect::<Vec<_>>();
+    !keys_below(ICONS).iter().map(|k| format!(r"{ICONS}\{k}")).any(|k| {
+        let is_own = read_text(&k, "ExecutablePath").is_some_and(|p| p.to_lowercase().rsplit('\\').take(2).eq(last.iter().copied()));
+        is_own && read_number(&k, "IsPromoted") == Some(1)
+    })
 }
 
 /// Whether the person wants to see things move.

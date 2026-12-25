@@ -4,7 +4,8 @@ DotCrew for Windows - trial
    where it can stay, then start DotCrew.exe.
 2. Windows may say "Windows protected your PC", because this trial is not signed.
    Check that you downloaded it from github.com/Jihooni97/DotCrew. Then: More info, Run anyway.
-3. Closing the window leaves DotCrew running next to the clock (maybe behind the ^).
+3. Closing the window leaves DotCrew running next to the clock, at first behind the ^. Drag the icon from
+   there to the taskbar, and you always see how many sessions wait for you.
    Left click: the window. Right click: a card with the sessions, limits and Quit.
 
 Claude's 5-hour and weekly limits show up by themselves: DotCrew asks Claude Code with its command
@@ -16,7 +17,8 @@ your work. The settings can turn this off.
 
 It sees Claude Code and Codex on Windows itself and inside of WSL. A Linux that sleeps is not woken up, so it
 can take up to 40 seconds until the first session in it shows up. Claude's limits, answering permission
-questions and going to the terminal only work for sessions on Windows itself.
+questions and going to the terminal only work for sessions on Windows itself. In a terminal that runs as an
+administrator it sees Claude Code, but not whether a Codex session is still open.
 
 "Allow and answer here" in the settings is off at first. If you turn it on, Claude Code asks
 DotCrew as well when it needs a permission or has a question, and a click counts like an answer in the terminal.
@@ -33,7 +35,8 @@ DotCrew Windows 시험판
    DotCrew.exe를 실행하세요.
 2. 이 시험판은 서명이 없어서 "Windows의 PC 보호" 창이 뜰 수 있어요.
    github.com/Jihooni97/DotCrew 에서 받은 파일이 맞는지 확인한 뒤 "추가 정보", "실행"을 누르세요.
-3. 창을 닫아도 시계 옆에서 계속 돌아요(^ 안에 숨어 있을 수 있어요).
+3. 창을 닫아도 시계 옆에서 계속 돌아요. 처음에는 ^ 안에 숨어 있어요. 아이콘을 작업 표시줄로 끌어다 놓으면
+   몇 개가 기다리는지 늘 보여요.
    왼쪽 클릭: 창 열기. 오른쪽 클릭: 세션, 한도, 종료가 있는 카드.
 
 Claude의 5시간, 주간 한도는 저절로 나와요. DotCrew가 5~30분마다 Claude Code의 /usage 명령으로 물어봐요.
@@ -45,12 +48,12 @@ Claude의 5시간, 주간 한도는 저절로 나와요. DotCrew가 5~30분마�
 
 Windows에서 직접 실행한 Claude Code와 Codex, WSL 안에서 실행한 것 모두 보여요. 잠든 Linux는 깨우지 않아서
 WSL의 첫 세션은 나타나기까지 40초쯤 걸릴 수 있어요. Claude 한도, 여기서 허락하는 기능, 터미널로 가기는 Windows에서
-직접 실행한 세션에서만 돼요.
+직접 실행한 세션에서만 돼요. 관리자 권한 터미널에서는 Claude Code는 보이지만, Codex는 켜져 있는지 알 수 없어요.
 
-설정의 "여기서 허락, 거절하기"는 처음에 꺼져 있어요. 켜면 Claude Code가 허락을 물을 때 DotCrew에도 물어보고,
-"허락"이나 "거절"을 누르면 터미널에서 답한 것과 같아요. 이를 위해 .claude\settings.json에 훅을 하나 넣어요.
+설정의 "여기서 허락하고 답하기"는 처음에 꺼져 있어요. 켜면 Claude Code가 허락을 묻거나 질문할 때 DotCrew에도 물어보고,
+여기서 답하면 터미널에서 답한 것과 같아요. 이를 위해 .claude\settings.json에 훅을 하나 넣어요.
 끄거나 제거하면 다시 빼요.
 
 설치 파일로 설치한 것을 지우려면: Windows 설정, 앱, 설치된 앱, DotCrew, 제거.
-zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작", "Claude 한도 보기", "여기서 허락, 거절하기"를 끄고, 종료한 뒤,
+zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작", "Claude 한도 보기", "여기서 허락하고 답하기"를 끄고, 종료한 뒤,
 DotCrew.exe와 %APPDATA%\DotCrew 폴더를 지우세요.

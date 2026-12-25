@@ -43,6 +43,10 @@ jobs:
       - name: Setup installs, updates and removes the app
         shell: pwsh
         run: scripts/windows/setup.ps1
+      - name: An agent of an administrator is seen
+        if: always()
+        shell: pwsh
+        run: scripts/windows/admin.ps1
       - name: Sessions in a Linux are seen, and it may still sleep
         if: always()
         shell: pwsh
