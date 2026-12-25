@@ -14,7 +14,12 @@ A transcript says who has to act next.
 | An answer whose `stop_reason` is not a tool call; in Codex `task_complete` or `turn_aborted` | the person |
 | A tool call without a result | the tool, or the person if the tool needs a permission |
 
-Claude Code does not write down that it asks for a permission, so an open call is judged by its kind.
+Newer versions of Claude Code note down in `~/.claude/sessions` that they show a question
+(`"status": "waiting"`), and since when. This is certain: it counts at once and for as long as it is there.
+The question is about the open call right before it, in the session or in one of its helpers. Tried with
+version 2.1.358 in a terminal (2026-12-25).
+
+Transcripts do not say it. So for older versions and for Codex, an open call is judged by its kind.
 Only the first open call counts, since calls are answered in order.
 
 | Kind of tool | Becomes a question to the person after |
@@ -41,7 +46,8 @@ container, are left alone.
 Known limits:
 
 - A tool that is slower than its limit looks like a question until its result arrives.
-- Two sessions in the same folder share their processes, so a command of one can hide the question of the other.
+- Two sessions in the same folder share their processes, so a command of one can hide the question of the other,
+  unless Claude Code notes down that it asks.
 - As many sessions of a folder are "open" as agents run there, the newest ones first.
 
 ## What a turn has changed (`src/changes.rs`)
@@ -108,6 +114,10 @@ A session with working helpers is working. When a helper asks something, its ses
 - The hook says nothing, and Claude Code asks as always, if the app does not run, if nobody sits in front of the
   terminal (`claude -p`), or after 55 minutes.
 - An answer belongs to one request with its whole content. If that has changed or gone, the click does nothing.
+- The app and a waiting question each touch a file to show that they are there. While the computer sleeps,
+  neither can. After a gap of 5 s or more, each gives the other time again, so the question stays. Claude Code
+  itself ends the wait after an hour; whether sleep counts for that is not known. Then the session still
+  shows as waiting, and only the buttons are gone.
 - "Allow" does nothing in the first 0.8 s after a question appears or moves, so a click meant for something else
   cannot hit it.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.

@@ -24,6 +24,8 @@ const OPEN_FOR: Duration = Duration::from_secs(20);
 /// A waiting process touches its request this often. One that was not touched for long is nobody's.
 const TOUCH: Duration = Duration::from_secs(2);
 const ALIVE_FOR: Duration = Duration::from_secs(12);
+/// Both sides look several times a second. After a gap like this one the computer was asleep.
+const ASLEEP: Duration = Duration::from_secs(5);
 /// Shorter than the time limit in Claude Code's settings.
 const WAIT_AT_MOST: Duration = Duration::from_secs(55 * 60);
 pub const TIME_LIMIT: u64 = 3600;
@@ -202,6 +204,28 @@ fn put(file: &Path, content: &str) -> std::io::Result<()> {
     std::fs::rename(&new, file)
 }
 
+/// While the computer sleeps, neither side can touch its file. After waking up, each gives the other time.
+struct Naps {
+    seen: SystemTime,
+    woke: Option<Instant>,
+}
+
+impl Naps {
+    fn new() -> Naps {
+        Naps { seen: SystemTime::now(), woke: None }
+    }
+
+    /// Call each time around. True for a while after the computer woke up.
+    fn just_woke(&mut self, for_long: Duration) -> bool {
+        let now = SystemTime::now();
+        if now.duration_since(self.seen).is_ok_and(|gap| gap > ASLEEP) {
+            self.woke = Some(Instant::now());
+        }
+        self.seen = now;
+        self.woke.is_some_and(|w| w.elapsed() < for_long)
+    }
+}
+
 fn touch(file: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(file)?.set_modified(SystemTime::now())
 }
@@ -233,8 +257,9 @@ fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
     put(&request, &serde_json::to_string(&ask).ok()?).ok()?;
     let (began, mut touched) = (Instant::now(), Instant::now());
     let mut found = None;
+    let mut naps = Naps::new();
     // Without the request the app has taken it back: the person has answered elsewhere.
-    while found.is_none() && request.exists() && is_open() && began.elapsed() < WAIT_AT_MOST {
+    while found.is_none() && request.exists() && (naps.just_woke(OPEN_FOR) || is_open()) && began.elapsed() < WAIT_AT_MOST {
         std::thread::sleep(Duration::from_millis(120));
         if touched.elapsed() > TOUCH {
             touched = Instant::now();
@@ -268,6 +293,7 @@ struct Followed {
 /// The app's side: takes the requests, and gives them back when they are answered elsewhere.
 pub struct Desk {
     dir: PathBuf,
+    naps: Naps,
     all: HashMap<String, Followed>,
 }
 
@@ -277,7 +303,7 @@ impl Desk {
     }
 
     fn at(dir: PathBuf) -> Desk {
-        Desk { dir, all: HashMap::new() }
+        Desk { dir, naps: Naps::new(), all: HashMap::new() }
     }
 
     /// Call several times a second. Returns the open requests, oldest first.
@@ -286,6 +312,7 @@ impl Desk {
             eprintln!("cannot take questions: {e}");
             return vec![];
         }
+        let just_woke = self.naps.just_woke(ALIVE_FOR);
         let mut there = HashSet::new();
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -293,7 +320,7 @@ impl Desk {
             if name == OPEN {
                 continue;
             }
-            if age(&path).is_some_and(|a| a > ALIVE_FOR) {
+            if !just_woke && age(&path).is_some_and(|a| a > ALIVE_FOR) {
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
@@ -567,6 +594,27 @@ mod tests {
         std::fs::remove_file(dir.join(OPEN)).unwrap();
         assert_eq!(waits.join().unwrap(), None, "the app was closed");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_question_outlives_the_sleep_of_the_computer() {
+        let dir = place("sleep");
+        let mut desk = Desk::at(dir.clone());
+        desk.look();
+        let old = SystemTime::now() - Duration::from_secs(8 * 3600);
+        let request = dir.join("1-1.json");
+        let lay = || {
+            put(&request, &serde_json::to_string(&Ask { id: "1-1".into(), ..bash("ls") }).unwrap()).unwrap();
+            std::fs::OpenOptions::new().write(true).open(&request).unwrap().set_modified(old).unwrap();
+        };
+        lay();
+        desk.naps.seen = old;
+        assert_eq!(desk.look().len(), 1, "nobody could touch it");
+        desk.naps.woke = Instant::now().checked_sub(ALIVE_FOR);
+        assert!(desk.look().is_empty() && !request.exists(), "still nobody: its process has gone");
+        lay();
+        assert!(desk.look().is_empty(), "no sleep, no patience");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

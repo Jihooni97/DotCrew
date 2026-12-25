@@ -9,7 +9,7 @@ use crate::changes::Changes;
 use crate::limits::Limits;
 use crate::services::CLAUDE_APP;
 use crate::transcript::{day, title_text, Ball, Counted, Tally, Transcript, PULSE_STEPS};
-use crate::turn::{self, Now, Run, Status};
+use crate::turn::{self, Kind, Now, Run, Status};
 use crate::wsl;
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
@@ -338,10 +338,22 @@ impl CodexTitles {
 /// Which process works on which session of Claude Code, as it notes down itself in "sessions/<pid>.json". It
 /// tidies up when it ends, but not when somebody closes the terminal.
 #[derive(Default)]
-struct Owners(HashMap<String, u32>);
+struct Owners(HashMap<String, Owner>);
+
+#[derive(Clone, Copy)]
+struct Owner {
+    pid: u32,
+    /// It shows a question to the person since then.
+    asks_since: Option<DateTime<Utc>>,
+}
+
+/// A question about something the agent wants to do. "dialog open" is one that the person has opened.
+const QUESTIONS: [&str; 3] = ["permission prompt", "input needed", "sandbox request"];
 
 impl Owners {
     fn refresh(&mut self, home: &Path, runs: impl Fn(u32) -> bool) {
+        // Only what a note says now counts, not what one said that is gone.
+        self.0.values_mut().for_each(|o| o.asks_since = None);
         for entry in std::fs::read_dir(home.join(".claude/sessions")).into_iter().flatten().flatten() {
             let path = entry.path();
             let Some(pid) = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".json")?.parse().ok()) else { continue };
@@ -355,7 +367,9 @@ impl Owners {
                 }
                 // Continued somewhere else, a session has an old note and a new one.
                 if runs(pid) || !self.0.contains_key(id) {
-                    self.0.insert(id.into(), pid);
+                    let asks = text("status") == Some("waiting") && text("waitingFor").is_some_and(|w| QUESTIONS.contains(&w));
+                    let since = named.as_ref().and_then(|v| v.get("statusUpdatedAt")?.as_i64()).and_then(DateTime::from_timestamp_millis);
+                    self.0.insert(id.into(), Owner { pid, asks_since: since.filter(|_| asks) });
                 }
             }
         }
@@ -363,8 +377,19 @@ impl Owners {
 
     /// The process of this session has gone, for certain.
     fn has_ended(&self, id: &str, runs: impl Fn(u32) -> bool) -> bool {
-        self.0.get(id).is_some_and(|pid| !runs(*pid))
+        self.0.get(id).is_some_and(|o| !runs(o.pid))
     }
+
+    /// The process that shows a question of this session right now, and since when.
+    fn asking(&self, id: &str, runs: impl Fn(u32) -> bool) -> Option<(u32, DateTime<Utc>)> {
+        self.0.get(id).filter(|o| runs(o.pid)).and_then(|o| Some((o.pid, o.asks_since?)))
+    }
+}
+
+/// How long after a call the question came up, if the call can be what the question is about.
+fn asked_after(t: &Transcript, since: DateTime<Utc>) -> Option<chrono::Duration> {
+    let call = t.calls.first().filter(|c| !t.failed && t.ball == Ball::Agent && !matches!(c.kind, Kind::Helper | Kind::Wait | Kind::Plan))?;
+    Some(since - call.at).filter(|d| *d >= chrono::Duration::zero())
 }
 
 pub struct Monitor {
@@ -526,9 +551,20 @@ impl Monitor {
                 helpers_spent.entry((f.agent, boss)).or_default().add(&t.total());
             }
         }
+        // A session and its helpers ask in the same terminal. The question is about the call right before it.
+        let mut asking: HashMap<String, (chrono::Duration, &PathBuf, u32)> = HashMap::new();
+        for f in found.iter().filter(|f| f.agent == Agent::Claude && f.distro.is_empty()) {
+            let t = &self.files[&f.path];
+            let id = boss_of(&f.path, t).unwrap_or_else(|| id_of(f.agent, &f.path));
+            let Some((pid, since)) = self.owners.asking(&id, runs) else { continue };
+            if let Some(after) = asked_after(t, since).filter(|a| asking.get(&id).is_none_or(|(best, ..)| a < best)) {
+                asking.insert(id, (after, &f.path, pid));
+            }
+        }
         for Found { agent, place, distro, path, at: modified } in found.iter().rev() {
             let t = &self.files[path];
             let boss = boss_of(path, t);
+            let asks = asking.get(boss.as_deref().unwrap_or(&id_of(*agent, path))).filter(|(_, p, _)| *p == path).map(|(.., pid)| *pid);
             let helper = t.is_helper || boss.is_some();
             let ended = *agent == Agent::Claude && distro.is_empty() && self.owners.has_ended(boss.as_deref().unwrap_or(&id_of(*agent, path)), runs);
             // The process stays in the folder it was started in, whatever folder the agent works in.
@@ -543,7 +579,9 @@ impl Monitor {
             };
             let quiet = quiet_for(*modified);
             let since = t.asked_at().map_or(0.0, seconds_since);
-            let status = turn::status(t, since, Now { quiet, open, run });
+            // What Claude Code says itself goes before the guess, for as long as it takes.
+            let status = if asks.is_some() { Status::YourTurn } else { turn::status(t, since, Now { quiet, open, run }) };
+            let open = open || asks.is_some();
             // Somebody closed the terminal: nobody works there any more, and nobody can answer.
             if ended && status.is_active() {
                 continue;
@@ -557,7 +595,7 @@ impl Monitor {
                 (_, Place::Cowork) => Some(self.cowork_titles.of(path)).filter(|t| !t.is_empty()).unwrap_or_else(|| t.title.clone()),
                 _ => t.title.clone(),
             };
-            let pid = home_folder.filter(|_| status.needs_you() && distro.is_empty()).and_then(|f| processes.pid(*agent, f, &id_of(*agent, path), home));
+            let pid = asks.or_else(|| home_folder.filter(|_| status.needs_you() && distro.is_empty()).and_then(|f| processes.pid(*agent, f, &id_of(*agent, path), home)));
             let helpers_spent = helpers_spent.get(&(*agent, id_of(*agent, path))).filter(|_| !helper).copied().unwrap_or_default();
             let mut spent = t.total();
             spent.add(&helpers_spent);
@@ -943,6 +981,43 @@ mod tests {
 
     fn note_of(id: &str) -> String {
         format!("{{\"sessionId\":\"{id}\",\"pidDomain\":\"{}\"}}", if cfg!(windows) { "win32" } else { "darwin" })
+    }
+
+    #[test]
+    fn claude_code_says_itself_when_it_asks() {
+        let home = std::env::temp_dir().join(format!("dotcrew-asking-{}", std::process::id()));
+        let notes = home.join(".claude/sessions");
+        std::fs::create_dir_all(&notes).unwrap();
+        let at = Utc::now().timestamp_millis();
+        let say = |status: &str| {
+            let more = format!(",\"statusUpdatedAt\":{at},\"status\":{status}}}");
+            std::fs::write(notes.join("7.json"), note_of("one").replace('}', &more)).unwrap();
+        };
+        let mut owners = Owners::default();
+        let mut asks = |runs: bool| {
+            owners.refresh(&home, |_| runs);
+            owners.asking("one", |_| runs)
+        };
+        for what in QUESTIONS {
+            say(&format!("\"waiting\",\"waitingFor\":\"{what}\""));
+            assert_eq!(asks(true).map(|(pid, since)| (pid, since.timestamp_millis())), Some((7, at)));
+        }
+        assert_eq!(asks(false), None, "its process has gone");
+        for other in ["\"busy\"", "\"idle\"", "\"waiting\"", "\"waiting\",\"waitingFor\":\"dialog open\""] {
+            say(other);
+            assert_eq!(asks(true), None, "{other}");
+        }
+        say("\"waiting\",\"waitingFor\":\"permission prompt\"");
+        assert!(asks(true).is_some());
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(asks(true), None, "the note has gone");
+
+        let call = |tool: &str, secs: i64| crate::transcript::Call { id: "1".into(), kind: Kind::of(tool), detail: String::new(), at: Utc::now() - chrono::Duration::seconds(secs), limit: None };
+        let after = |ball, tool, secs| asked_after(&Transcript::at(ball, vec![call(tool, secs)], turn::Freedom::Asks), Utc::now() - chrono::Duration::seconds(5)).map(|d| d.num_seconds());
+        assert_eq!(after(Ball::Agent, "Bash", 9), Some(4));
+        assert_eq!(after(Ball::Agent, "Bash", 2), None, "this call came later than the question");
+        assert_eq!(after(Ball::Agent, "Agent", 9), None, "it is one of the helpers that asks");
+        assert_eq!(after(Ball::Person, "Bash", 9), None);
     }
 
     #[test]

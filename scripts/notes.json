@@ -1,31 +1,23 @@
 {
-  "version": "0.1.6",
+  "version": "0.1.7",
   "mac": {
     "ko": [
-      "일이 끝나면 바뀐 파일과 줄 수, 답의 첫 문장이 카드와 알림에 나와요. 아직 Claude Code만 돼요",
-      "이 속도면 언제쯤 한도를 다 쓰는지 카드에 나와요",
-      "난롯가 방 창밖에 계절이 바뀌고, 성탄절 무렵엔 트리가 놓여요",
-      "터미널을 닫아도 질문이 한동안 남아 있던 것을 고쳤어요"
+      "다른 세션이 일하는 중에도, 기다리는 Claude Code 세션이 내 차례로 바로 나와요",
+      "컴퓨터가 잠들었다 깨어나도 카드의 허락, 거절 버튼이 남아 있어요"
     ],
     "en": [
-      "When a job is done, the card and the notification show the changed files and lines, and how the answer starts. Only for Claude Code so far",
-      "The card says around when a limit runs out at this pace",
-      "Seasons go by outside the window of the room, with a tree around Christmas",
-      "A question no longer stays on the list after its terminal was closed"
+      "A Claude Code session that waits for you shows up at once, even while another one works in the same folder",
+      "The buttons to allow and deny stay on the card when the computer wakes up from sleep"
     ]
   },
   "windows": {
     "ko": [
-      "일이 끝나면 바뀐 파일과 줄 수, 답의 첫 문장이 카드와 알림에 나와요. 아직 Claude Code만 돼요",
-      "이 속도면 언제쯤 한도를 다 쓰는지 카드에 나와요",
-      "난롯가 방 창밖에 계절이 바뀌고, 성탄절 무렵엔 트리가 놓여요",
-      "터미널을 닫아도 질문이 한동안 남아 있던 것을 고쳤어요"
+      "다른 세션이 일하는 중에도, 기다리는 Claude Code 세션이 내 차례로 바로 나와요",
+      "컴퓨터가 잠들었다 깨어나도 카드의 허락, 거절 버튼이 남아 있어요"
     ],
     "en": [
-      "When a job is done, the card and the notification show the changed files and lines, and how the answer starts. Only for Claude Code so far",
-      "The card says around when a limit runs out at this pace",
-      "Seasons go by outside the window of the room, with a tree around Christmas",
-      "A question no longer stays on the list after its terminal was closed"
+      "A Claude Code session that waits for you shows up at once, even while another one works in the same folder",
+      "The buttons to allow and deny stay on the card when the computer wakes up from sleep"
     ]
   }
 }
