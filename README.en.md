@@ -26,7 +26,7 @@
   pace. A notice comes at 80% and 95% and when they are free again.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 - **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
-  When Claude asks a question with answers to pick from, you pick one there too.
+  When Claude has questions, you pick the answers there too, or write your own.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day by the fire**: what got done, the busiest project and how long the agents waited for you, as one
@@ -37,7 +37,7 @@
 DotCrew reads the transcripts that the agents write on your computer. It sends nothing about you or
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
 agents' own commands (`claude auth status`, `codex login status`). It answers an agent only if you turned on
-"Allow and deny here", and only when you click.
+"Allow and answer here", and only when you click.
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
@@ -55,6 +55,9 @@ For Macs with an Apple chip (M1 or later) and macOS 11 or later.
    the line about DotCrew.
 5. If macOS asks once more, click **Open Anyway** and confirm with your password or Touch ID. You only do
    this once for each version that you download yourself.
+
+When you open it for the first time, a figure by the fire shows you around: your sessions, notifications and
+answers. You can see that again from the settings.
 
 The warning appears because DotCrew is not notarized by Apple yet: Apple has not checked it. It does not mean
 that something bad was found. Only do this with a file from this repository or its web page. On macOS 14 and
@@ -89,11 +92,13 @@ limits" off and on again, or run:
 
 ### Answering permission questions
 
-"Allow and deny here" in the settings is off at first. Turning it on puts one `PermissionRequest` hook into
-`~/.claude/settings.json`. When Claude Code then asks for a permission, DotCrew gets the same question.
+"Allow and answer here" in the settings is off at first. Turning it on puts one `PermissionRequest` hook into
+`~/.claude/settings.json`. When Claude Code then asks for a permission or has a question, DotCrew gets the same question.
 
 - The terminal goes on asking. The first answer counts, and the other question goes away.
 - The card shows short commands in full. Longer ones, and those that may be hard to undo, open in the window.
+- Several questions come one after the other. You see all your answers before you send them. Your own words go
+  into a field in the window.
 - There is no "always allow". One click is for one command.
 - Nothing changes while DotCrew is not running, or for scripts (`claude -p`).
 - Turning it off takes the hook out again. Codex and sessions inside of WSL are not supported yet.
