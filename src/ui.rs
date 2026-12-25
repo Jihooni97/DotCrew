@@ -328,6 +328,7 @@ impl DeckApp {
             Status::Done if s.unseen => self.t("새로 끝났어요", "New result").into(),
             Status::Done => self.t("다 했어요", "Finished").into(),
             Status::Resting => self.t("쉬는 중", "Resting").into(),
+            Status::Working if s.still_since.is_some() => crate::monitor::fmt_still(s.still_since.unwrap(), self.ko()),
             Status::YourTurn | Status::Working => s.activity.clone(),
         }
     }
@@ -749,6 +750,10 @@ impl DeckApp {
                             Some(at) if !failed => fmt_waited(at, self.ko()),
                             _ => fmt_ago(s.modified, self.ko()),
                         };
+                        let when = match s.full.filter(|f| f.is_nearly_full()) {
+                            Some(full) => format!("{when}, {}", full.text(self.ko())),
+                            None => when,
+                        };
                         let rest = if s.title.is_empty() { when } else { format!("{}, {when}", s.title) };
                         two_tones(ui, &s.project_name, DIM, &rest, FAINT, 13.0);
                         if !beside && !detail.is_empty() {
@@ -813,6 +818,26 @@ impl DeckApp {
                     });
                 });
             });
+            // What it covers stands there in full: a rule for each part of a command.
+            if let Some(always) = ask.always() {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        let button = egui::Button::new(RichText::new(self.t("계속 허락", "Always allow")).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(158.0, 30.0));
+                        if ui.add_enabled(calm, button).clicked() {
+                            said = Some(Said::Always);
+                        }
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let text = if self.ko() { format!("{} 다시 묻지 않을 명령", always.place(true)) } else { format!("Never asked about again {}", always.place(false)) };
+                            ui.label(RichText::new(text).size(12.0).color(DIM));
+                            for rule in &always.rules {
+                                ui.add(egui::Label::new(RichText::new(rule).font(FontId::monospace(12.0)).color(TEXT)).wrap());
+                            }
+                        });
+                    });
+                });
+            }
         });
         if let Some(said) = said {
             self.answer(&ask.id, &said);
@@ -968,7 +993,11 @@ impl DeckApp {
         let ko = self.ko();
         let quiet = s.status == Status::Resting;
         let open = self.details.contains(&s.key);
-        let answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
+        let mut answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
+        // Then the second line has what it was seen to do last.
+        if s.still_since.is_some() {
+            answer = if s.ask_detail.is_empty() { s.activity.clone() } else { format!("{}: {}", s.activity, s.ask_detail) };
+        }
         let changed = if s.status == Status::Done { s.changed.text(ko) } else { String::new() };
         let high = if answer.is_empty() && changed.is_empty() { 34.0 } else { 54.0 };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::click());
@@ -999,7 +1028,11 @@ impl DeckApp {
         } else {
             format!("{}{} {}", if s.title.is_empty() { String::new() } else { format!("{} · ", s.title) }, self.t("도우미", "Helpers"), s.helpers.len())
         };
-        put(part(left + 194.0, right - 256.0), &title, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        // Only when it matters; the details always have it.
+        let full = s.full.filter(|f| f.is_nearly_full() && !quiet).map(|f| f.text(ko)).unwrap_or_default();
+        let wide = if full.is_empty() { 0.0 } else { 92.0 };
+        put(part(right - 256.0 - wide, right - 262.0), &full, FontId::proportional(12.0), WARN, Align2::RIGHT_CENTER);
+        put(part(left + 194.0, right - 256.0 - wide), &title, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
         // What came of it: the start of the answer, and what has changed.
         let below = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.bottom() - 6.0), egui::pos2(to, rect.bottom() - 4.0));
         if !answer.is_empty() {
@@ -1070,6 +1103,14 @@ impl DeckApp {
                 ui.add_space(4.0);
                 ui.label(RichText::new(hint).size(12.0).color(FAINT));
             });
+            if let Some(full) = s.full {
+                ui.horizontal(|ui| {
+                    pixel_bar(ui, full.percent.into(), if full.is_nearly_full() { WARN } else { ACCENT });
+                    ui.add_space(4.0);
+                    let hint = if full.sums_up { tr(lang, "다 차면 앞 내용이 요약돼요", "What was said before gets summed up when it is full") } else { "" };
+                    ui.label(RichText::new([full.text(ko).as_str(), hint].join(if hint.is_empty() { "" } else { ". " })).size(12.0).color(FAINT));
+                });
+            }
             let changed = s.changed.list(&s.project_path);
             if !changed.is_empty() {
                 let title = format!("{} {}", tr(lang, "마지막 일에서 바꾼", "Last changed"), s.changed.text(ko));

@@ -639,6 +639,7 @@ fn spawn_monitor(
                 match demo.to_str() {
                     Some("calm") => snap.sessions.retain(|s| !s.status.needs_you()),
                     Some("empty") => snap.sessions.clear(),
+                    Some("still") => monitor::demo_still(&mut snap.sessions),
                     Some("many") => {
                         for n in 0..3 {
                             snap.sessions.extend(monitor::demo_sessions(c.ko).into_iter().map(|mut s| {

@@ -111,6 +111,33 @@ A session with working helpers is working. When a helper asks something, its ses
 - The amount of a session includes all its helpers, those that are done as well. Helpers whose transcript
   has not changed for seven days are not read any more and no longer count there.
 
+## Full conversations (`src/full.rs`)
+
+100 % is the point at which the agent sums up what was said before, not the end of the model's window.
+
+- Claude Code: the size is what the last answer was given for (input and both kinds of cache). By default it sums up
+  33k before the end of a window of 400k, or of 200k for older models. `~/.claude/settings.json` can change
+  that (`autoCompactWindow`, also for each model, `autoCompactEnabled`, and two variables in `env`). If a session
+  was summed up before, that point counts instead. If it goes on beyond the point, it has the window of 1M.
+- Codex writes down its size and window. It was seen to sum up at 94 % of the window.
+- Told once for each session, at 85 %, and never if it was that full when the app started.
+- Not known: a window that was chosen only for one start, in the shell or in the settings of one project.
+
+## Silent agents (`src/still.rs`)
+
+A session of Claude Code counts as silent if all of this is true. It stays "working"; DotCrew says that it is
+quiet, not that it hangs, because nobody can know that from outside.
+
+- Claude Code itself says that it is busy (`~/.claude/sessions`), and nothing new has come from it or its helpers
+  for 10 minutes. Time during which the computer slept or the app did not run does not count.
+- The command may not take longer than that: a limit that the agent gave it is waited for, and tools that wait on
+  purpose never count.
+- All programs that it has started together used less than about 2 % of one processor for 5 minutes. So a long
+  test or build is no silence, but one that only waits for the network may look like it.
+- Such a session that thinks without a command is shown as working for up to an hour, then as resting.
+- Not for Codex and WSL: they do not say whether they are busy.
+- `cargo test a_real_silence -- --ignored` tries it with real programs and takes eleven minutes.
+
 ## Tokens and money (`src/transcript.rs`, `src/prices.rs`)
 
 - An answer is written in several entries that repeat its usage. It counts once, by its message id.
@@ -145,6 +172,11 @@ A session with working helpers is working. When a helper asks something, its ses
 - Several questions come one after the other, and nothing goes out before the person has seen all answers
   together and clicked "Send". The answer to a single question goes out at once, unless more than one can be
   picked or it is in own words. The card and the window are always at the same question.
+- "Always allow" gives back the `permission_suggestions` of Claude Code unchanged, and Claude Code stores them itself,
+  as with "don't ask again" in the terminal. DotCrew only offers it for plain rules that allow something in this
+  project or session, and only if every rule can be read in full. It never offers it for whole folders, for a
+  change of the mode, for a whole tool other than the one that asks, or for commands that may be hard to undo.
+  An answer for good needs a request that contains the same rules.
 - The answer file can still be read by the versions before, because one of them may be waiting during an update.
 - The hook says nothing, and Claude Code asks as always, if the app does not run, if nobody sits in front of the
   terminal (`claude -p`), or after 55 minutes.

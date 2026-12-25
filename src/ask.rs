@@ -3,8 +3,8 @@
 //! Claude Code starts `DotCrew --ask` when it needs a permission (a documented "PermissionRequest" hook)
 //! and shows its own question at the same time. That process lays the request into a folder that only this
 //! person can read and waits. The app shows it word for word; a click lays the answer next to it. Without
-//! an answer nothing is said, and the question in the terminal stays as it is. Nothing is ever allowed for
-//! later, and nothing without a click.
+//! an answer nothing is said, and the question in the terminal stays as it is. Nothing is ever allowed without
+//! a click, and for later only what Claude Code itself suggests and what stands next to the button.
 
 use crate::monitor::Session;
 use crate::settings::data_dir;
@@ -38,6 +38,8 @@ const CARD_LINES: usize = 6;
 const CARD_COLUMNS: usize = 36;
 /// Larger letters than those of a command.
 const LABEL_COLUMNS: usize = 30;
+/// What an answer on the card has room for in its second line, in points.
+const PICK_ROOM: f64 = crate::card::WIDTH - 2.0 * crate::card::EDGE - crate::card::INDENT - 3.0 * crate::card::INNER;
 /// The box in front of it, where more than one can be picked.
 const BOX_COLUMNS: usize = 3;
 /// After something on screen has moved, a click may have been meant for what was there before.
@@ -51,6 +53,9 @@ pub struct Ask {
     pub session: String,
     pub tool: String,
     pub input: Value,
+    /// What Claude Code suggests to allow from now on, in its own form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<Value>,
     pub at: DateTime<Utc>,
     /// The call in the transcript. Found by the app.
     #[serde(skip)]
@@ -64,6 +69,8 @@ pub struct Ask {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Said {
     Allow,
+    /// This one, and all that `Ask::always` says.
+    Always,
     Deny,
     /// This option of a question.
     Pick(usize, usize),
@@ -72,6 +79,40 @@ pub enum Said {
     /// On to the next question. After the last one the answers go out.
     Next(usize),
     Back(usize),
+}
+
+/// What would not be asked about any more.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Always {
+    /// Each as Claude Code writes it down: "npm test *".
+    pub rules: Vec<String>,
+    /// Only until this session ends. Otherwise in this project from now on.
+    pub session: bool,
+}
+
+impl Always {
+    pub fn place(&self, ko: bool) -> &'static str {
+        match (self.session, ko) {
+            (true, true) => "이 세션에서",
+            (true, false) => "in this session",
+            (false, true) => "이 프로젝트에서",
+            (false, false) => "in this project",
+        }
+    }
+
+    /// The line for the small card, if it has all of it.
+    pub fn short(&self, ko: bool) -> Option<String> {
+        let [rule] = &self.rules[..] else { return None };
+        let line = format!("{rule} · {}", self.place(ko));
+        // It would be cut there, and nobody may allow what they cannot read. These widths are on the safe side.
+        let wide = |c: char| match c {
+            'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | ' ' | '·' => 4.5,
+            'm' | 'w' | '@' | '%' | '&' | 'A'..='Z' => 11.0,
+            c if c.is_ascii() => 7.5,
+            _ => 12.0,
+        };
+        (line.chars().map(wide).sum::<f64>() <= PICK_ROOM).then_some(line)
+    }
 }
 
 /// A question of Claude with some answers to pick from.
@@ -182,6 +223,9 @@ impl Draft {
 #[derive(Serialize, Deserialize)]
 struct Answer {
     allow: bool,
+    /// Do not ask about it any more. A process of a version before this one only allows it once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    always: bool,
     /// The number of the picked option, for a single question. During an update an older process can still wait:
     /// 0.1.8 knows only this one, and the versions before only `allow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,12 +238,13 @@ struct Answer {
 }
 
 impl Answer {
-    fn new(allow: bool, given: &[Given], to: Ask) -> Answer {
+    fn new(said: &Said, given: &[Given], to: Ask) -> Answer {
         let pick = match given {
             [Given { picked, own }] if picked.len() == 1 && own.is_empty() => Some(picked[0]),
             _ => None,
         };
-        Answer { allow, pick, given: given.to_vec(), to: Ask { call: String::new(), draft: Draft::default(), ..to } }
+        let always = *said == Said::Always;
+        Answer { allow: always || *said == Said::Allow, always, pick, given: given.to_vec(), to: Ask { call: String::new(), draft: Draft::default(), ..to } }
     }
 
     fn given(&self) -> Vec<Given> {
@@ -286,6 +331,43 @@ impl Ask {
         let one = |(i, (q, _)): (usize, &(Question, Vec<String>))| wrap(&format!("{}: {}", q.name(), q.answer(&self.draft.given(i))), CARD_COLUMNS);
         let lines: Vec<String> = questions.iter().enumerate().flat_map(one).collect();
         (lines.len() <= 2 * CARD_LINES).then_some(lines)
+    }
+
+    /// What can be allowed from now on. `None` unless every part of it is a plain rule that DotCrew can show, for
+    /// commands that are not hard to undo. Other modes and more folders stay in the terminal.
+    pub fn always(&self) -> Option<Always> {
+        if self.later.is_empty() || self.is_risky() || self.tool == "AskUserQuestion" {
+            return None;
+        }
+        let (mut rules, mut places) = (Vec::new(), HashSet::new());
+        for entry in &self.later {
+            let known = entry.as_object()?.keys().all(|k| ["type", "rules", "behavior", "destination"].contains(&k.as_str()));
+            if !known || text(entry, "type") != "addRules" || text(entry, "behavior") != "allow" {
+                return None;
+            }
+            places.insert(match text(entry, "destination").as_str() {
+                "session" => true,
+                "localSettings" => false,
+                _ => return None,
+            });
+            for rule in entry.get("rules")?.as_array()? {
+                let known = rule.as_object()?.keys().all(|k| ["toolName", "ruleContent"].contains(&k.as_str()));
+                let (tool, content) = (text(rule, "toolName"), text(rule, "ruleContent"));
+                // The whole of a tool only for one tool of a server.
+                let whole = rule.get("ruleContent").is_none() && tool.starts_with("mcp__") && tool == self.tool;
+                let plain = content.chars().any(char::is_alphanumeric);
+                if !known || tool != self.tool || !(whole || plain) || self.with(&content).is_risky() {
+                    return None;
+                }
+                rules.push(visible(if whole { &tool } else { &content }).replace('\n', "<U+000A>"));
+            }
+        }
+        (!rules.is_empty() && places.len() == 1).then(|| Always { rules, session: places.contains(&true) })
+    }
+
+    /// The same request with another command.
+    fn with(&self, command: &str) -> Ask {
+        Ask { input: json!({"command": command}), later: vec![], ..self.clone() }
     }
 
     /// Claude's own words about it. Not a description to rely on, so it stands apart.
@@ -382,7 +464,7 @@ fn read(input: &str, id: String) -> Option<Ask> {
     let session = text(&v, "transcript_path");
     let helper = v.get("agent_id").and_then(Value::as_str).map(|a| Path::new(&session).with_extension("").join("subagents").join(format!("agent-{a}.jsonl")));
     let transcript = helper.filter(|h| h.is_file()).map_or_else(|| session.clone(), |h| h.to_string_lossy().into());
-    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), at: Utc::now(), call: String::new(), draft: Draft::default() };
+    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), later: v.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default(), at: Utc::now(), call: String::new(), draft: Draft::default() };
     // These want more than a yes or no.
     let is_plain = !matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
     (is_plain || ask.questions().is_some()).then_some(ask)
@@ -450,6 +532,10 @@ fn reply(ask: &Ask, answer: &Answer) -> Option<String> {
             json!({"behavior": "allow", "updatedInput": {"questions": ask.input.get("questions")?, "answers": answers}})
         }
         None if !given.is_empty() => return None,
+        None if answer.always => {
+            ask.always()?;
+            json!({"behavior": "allow", "updatedPermissions": ask.later})
+        }
         None if answer.allow => json!({"behavior": "allow"}),
         None => json!({"behavior": "deny", "message": "The user denied this in DotCrew."}),
     };
@@ -492,7 +578,8 @@ fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
     }
     let _ = std::fs::remove_file(&request);
     let _ = std::fs::remove_file(&answer);
-    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a))
+    // An app of a version before this one leaves out what it does not know.
+    found.filter(|a| a.to == ask || !a.always && a.to == Ask { later: vec![], ..ask.clone() }).and_then(|a| reply(&ask, &a))
 }
 
 fn runs(pid: u32) -> bool {
@@ -584,8 +671,8 @@ pub fn close() {
     let _ = std::fs::remove_file(folder().join(OPEN));
 }
 
-fn answer_in(dir: &Path, ask: &Ask, allow: bool, given: &[Given]) -> std::io::Result<()> {
-    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer::new(allow, given, ask.clone()))?)
+fn answer_in(dir: &Path, ask: &Ask, said: &Said, given: &[Given]) -> std::io::Result<()> {
+    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer::new(said, given, ask.clone()))?)
 }
 
 impl Followed {
@@ -659,10 +746,10 @@ impl Asks {
 
     /// Takes a click. Returns whether an answer went out.
     pub fn answer(&mut self, id: &str, said: &Said) -> bool {
-        self.answer_with(id, said, |ask, allow, given| answer_in(&folder(), ask, allow, given))
+        self.answer_with(id, said, |ask, said, given| answer_in(&folder(), ask, said, given))
     }
 
-    fn answer_with(&mut self, id: &str, said: &Said, send: impl Fn(&Ask, bool, &[Given]) -> std::io::Result<()>) -> bool {
+    fn answer_with(&mut self, id: &str, said: &Said, send: impl Fn(&Ask, &Said, &[Given]) -> std::io::Result<()>) -> bool {
         let Some(i) = self.open.iter().position(|a| a.id == id) else { return false };
         if !matches!(said, Said::Deny | Said::Write(..) | Said::Back(_)) && !self.is_calm() {
             return false;
@@ -679,11 +766,12 @@ impl Asks {
                     Some(Then::Stays) | None => return false,
                 }
             }
-            (None, Said::Allow | Said::Deny) => vec![],
+            (None, Said::Always) if self.open[i].always().is_none() => return false,
+            (None, Said::Allow | Said::Always | Said::Deny) => vec![],
             (None, _) => return false,
         };
-        let allow = *said == Said::Allow;
-        if let Err(e) = send(&self.open[i], allow, &given) {
+        let allow = matches!(said, Said::Allow | Said::Always);
+        if let Err(e) = send(&self.open[i], said, &given) {
             eprintln!("could not answer: {e}");
             return false;
         }
@@ -719,7 +807,7 @@ impl Asks {
 /// A sample for design work and tests.
 #[cfg(any(test, debug_assertions))]
 pub fn demo(session: &str, tool: &str, input: Value) -> Ask {
-    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, at: Utc::now() - chrono::Duration::seconds(130), call: String::new(), draft: Draft::default() }
+    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, later: vec![], at: Utc::now() - chrono::Duration::seconds(130), call: String::new(), draft: Draft::default() }
 }
 
 /// The sample session that asks, with a request that can be answered. Another one has more to read. With a number
@@ -737,7 +825,10 @@ pub fn demo_all(sessions: &mut [Session], at: Option<usize>, ko: bool) {
         let mut left = requests.into_iter();
         for i in [0, 3, 2] {
             let (Some(s), Some((tool, input))) = (sessions.get_mut(i), left.next()) else { continue };
-            let ask = demo(&s.key, tool, input);
+            let mut ask = demo(&s.key, tool, input);
+            if i == 0 {
+                ask.later = vec![json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "npm run *"}], "behavior": "allow", "destination": "localSettings"})];
+            }
             Asks { open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), ko);
         }
         return;
@@ -794,6 +885,86 @@ mod tests {
         panic!("never {n} requests");
     }
 
+    fn rules(destination: &str, contents: &[&str]) -> Value {
+        let rules: Vec<Value> = contents.iter().map(|c| json!({"toolName": "Bash", "ruleContent": c})).collect();
+        json!({"type": "addRules", "rules": rules, "behavior": "allow", "destination": destination})
+    }
+
+    #[test]
+    fn only_plain_rules_are_allowed_for_later() {
+        let of = |command: &str, later: Value| Ask { later: vec![later], ..bash(command) }.always();
+        let test = of("npm test", rules("localSettings", &["npm test *"])).unwrap();
+        assert_eq!((test.short(true).unwrap().as_str(), test.short(false).unwrap().as_str()), ("npm test * · 이 프로젝트에서", "npm test * · in this project"));
+        let long = of("npm run test:integration", rules("localSettings", &["npm run test:integration-with-coverage *"])).unwrap();
+        assert_eq!((long.short(true), long.rules.len()), (None, 1), "too long for the card, but not for the window");
+        let two = of("npm run lint && node x.js", rules("session", &["npm run *", "node x.js"])).unwrap();
+        assert_eq!((two.rules.len(), two.session, two.short(true)), (2, true, None), "only the window has room for more than one");
+        assert_eq!(of("ls", rules("localSettings", &["ls \u{202e}x"])), None, "something hides in it");
+        // Hard to undo, by the command or by the rule.
+        assert_eq!(of("git push origin main", rules("localSettings", &["git push *"])), None);
+        assert_eq!(of("npm test", rules("localSettings", &["rm *"])), None);
+        for wide in ["*", "", " "] {
+            assert_eq!(of("npm test", rules("localSettings", &[wide])), None, "everything");
+        }
+        for other in [
+            json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"}),
+            json!({"type": "addDirectories", "directories": ["/"], "destination": "session"}),
+            json!({"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "allow", "destination": "localSettings"}),
+            json!({"type": "addRules", "rules": [{"toolName": "Write", "ruleContent": "a"}], "behavior": "allow", "destination": "localSettings"}),
+            json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "a", "more": 1}], "behavior": "allow", "destination": "localSettings"}),
+            rules("userSettings", &["npm test *"]),
+            json!("x"),
+        ] {
+            assert_eq!(of("npm test", other.clone()), None, "{other}");
+            let mixed = Ask { later: vec![rules("session", &["npm test *"]), other], ..bash("npm test") };
+            assert_eq!(mixed.always(), None, "all of it or nothing");
+        }
+        let server = json!({"type": "addRules", "rules": [{"toolName": "mcp__a__b"}], "behavior": "allow", "destination": "localSettings"});
+        assert_eq!(Ask { later: vec![server.clone()], ..demo("s", "mcp__a__b", json!({})) }.always().unwrap().rules, ["mcp__a__b"]);
+        assert_eq!(Ask { later: vec![server], ..demo("s", "mcp__a__c", json!({})) }.always(), None);
+    }
+
+    #[test]
+    fn always_gives_back_what_claude_code_suggested() {
+        let ask = Ask { later: vec![rules("localSettings", &["npm test *"])], ..bash("npm test") };
+        let decision = |said: &Said, ask: &Ask| reply(ask, &Answer::new(said, &[], ask.clone())).map(|r| serde_json::from_str::<Value>(&r).unwrap()["hookSpecificOutput"]["decision"].clone());
+        assert_eq!(decision(&Said::Always, &ask).unwrap(), json!({"behavior": "allow", "updatedPermissions": ask.later}));
+        assert_eq!(decision(&Said::Allow, &ask).unwrap(), json!({"behavior": "allow"}), "once is once");
+        assert_eq!(decision(&Said::Always, &bash("npm test")), None, "nothing to allow for later");
+        let mut asks = Asks { open: vec![bash("npm test"), Ask { id: "2".into(), ..ask }], ..Default::default() };
+        assert!(!asks.answer_with("demo-s", &Said::Always, |_, _, _| Ok(())) && asks.answer_with("2", &Said::Always, |_, said, _| { assert_eq!(*said, Said::Always); Ok(()) }));
+    }
+
+    /// During an update the other side can still be of the version before.
+    #[test]
+    fn versions_before_know_nothing_of_later() {
+        let mut event: Value = serde_json::from_str(&event(Path::new("/none"), "npm test")).unwrap();
+        event["permission_suggestions"] = json!([rules("localSettings", &["npm test *"])]);
+        let answered = |change: &dyn Fn(&mut Value)| {
+            let dir = place("before");
+            put(&dir.join(OPEN), "").unwrap();
+            let (there, input) = (dir.clone(), event.to_string());
+            let waiting = std::thread::spawn(move || wait_in(&there, &input, None));
+            let ask = loop {
+                let file = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "json"));
+                if let Some(text) = file.and_then(|f| std::fs::read_to_string(f).ok()) {
+                    break serde_json::from_str::<Ask>(&text).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let mut answer = serde_json::to_value(Answer::new(&Said::Allow, &[], ask.clone())).unwrap();
+            change(&mut answer);
+            put(&dir.join(format!("{}.answer", ask.id)), &answer.to_string()).unwrap();
+            let out = waiting.join().unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            out
+        };
+        let without = |a: &mut Value| drop(a["to"].as_object_mut().unwrap().remove("later"));
+        assert!(answered(&without).is_some_and(|r| !r.contains("updatedPermissions")));
+        assert_eq!(answered(&|a| { without(a); a["always"] = true.into() }), None);
+        assert!(answered(&|a| a["always"] = true.into()).unwrap().contains("npm test *"));
+    }
+
     #[test]
     fn a_click_answers_its_own_request() {
         let dir = place("click");
@@ -814,9 +985,9 @@ mod tests {
         assert_eq!(all.iter().map(|a| (a.full(), a.call.as_str())).collect::<Vec<_>>(), [("ls".into(), "a"), ("pwd".into(), "b")]);
         // An answer to another request says nothing.
         let wrong = Ask { input: json!({"command": "rm -rf /"}), ..all[0].clone() };
-        answer_in(&desk.dir, &wrong, true, &[]).unwrap();
+        answer_in(&desk.dir, &wrong, &Said::Allow, &[]).unwrap();
         assert_eq!(first.join().unwrap(), None);
-        answer_in(&desk.dir, &all[1], false, &[]).unwrap();
+        answer_in(&desk.dir, &all[1], &Said::Deny, &[]).unwrap();
         let said: Value = serde_json::from_str(&second.join().unwrap().unwrap()).unwrap();
         assert_eq!(said.pointer("/hookSpecificOutput/decision/behavior"), Some(&json!("deny")));
         assert!(until(&mut desk, 0).is_empty());
@@ -889,7 +1060,7 @@ mod tests {
         assert!(read("no json", "1".into()).is_none());
         assert!(is_attended(Some("1"), Some("cli")) && !is_attended(Some("0"), Some("cli")));
         assert!(is_attended(None, Some("claude-desktop")) && !is_attended(None, Some("sdk-cli")) && !is_attended(None, None));
-        assert_eq!(reply(&bash("ls"), &Answer::new(true, &[], bash("ls"))).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+        assert_eq!(reply(&bash("ls"), &Answer::new(&Said::Allow, &[], bash("ls"))).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
     }
 
     fn picked(all: &[usize]) -> Given {
@@ -913,7 +1084,7 @@ mod tests {
         assert_eq!(again.questions().unwrap()[0].options, [("Tea".into(), "".into()), ("Milk".into(), "Warm".into())]);
 
         // The answer has the words that Claude wrote.
-        let say = |ask: &Ask, allow: bool, given: &[Given]| reply(ask, &Answer::new(allow, given, ask.clone()));
+        let say = |ask: &Ask, allow: bool, given: &[Given]| reply(ask, &Answer::new(if allow { &Said::Allow } else { &Said::Deny }, given, ask.clone()));
         let said: Value = serde_json::from_str(&say(&ask, false, &[picked(&[1])]).unwrap()).unwrap();
         let input = said.pointer("/hookSpecificOutput/decision/updatedInput").unwrap();
         assert_eq!((input.get("questions"), input.pointer("/answers/Which\u{200B} one?")), (question.get("questions"), Some(&json!("Coffee\u{200B}"))));
@@ -943,7 +1114,7 @@ mod tests {
     #[test]
     fn older_versions_can_read_the_answer() {
         let ask = three();
-        let file = |allow: bool, given: &[Given]| serde_json::to_string(&Answer::new(allow, given, ask.clone())).unwrap();
+        let file = |allow: bool, given: &[Given]| serde_json::to_string(&Answer::new(if allow { &Said::Allow } else { &Said::Deny }, given, ask.clone())).unwrap();
         assert!(file(true, &[]).starts_with(r#"{"allow":true,"to":{"#), "0.1.7");
         assert!(file(false, &[picked(&[1])]).starts_with(r#"{"allow":false,"pick":1,"given":"#), "0.1.8");
         assert!(!file(false, &[Given { own: "x".into(), ..picked(&[1]) }]).contains("pick\":1"), "not only a part of the answer");
@@ -992,7 +1163,7 @@ mod tests {
         assert_eq!(say(&mut asks, Said::Next(3)), (None, true));
         assert!(asks.open.is_empty());
         let given = sent.borrow()[0].clone();
-        let said: Value = serde_json::from_str(&reply(&ask, &Answer::new(false, &given, ask.clone())).unwrap()).unwrap();
+        let said: Value = serde_json::from_str(&reply(&ask, &Answer::new(&Said::Deny, &given, ask.clone())).unwrap()).unwrap();
         assert_eq!(said.pointer("/hookSpecificOutput/decision/updatedInput/answers"), Some(&json!({"Drink?": "Coffee", "Snacks?": "Nuts, Fruit, Kimchi", "Where?": "Here"})));
     }
 
