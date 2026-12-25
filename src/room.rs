@@ -5,7 +5,7 @@
 
 use crate::crew::{self, Pose};
 use crate::pixels::Image;
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, Timelike};
 
 /// Height in cells. The width follows the window.
 pub const HIGH: usize = 39;
@@ -60,6 +60,20 @@ impl Season {
             return Season::on(date);
         }
         Season::on(Local::now().date_naive())
+    }
+}
+
+/// What the room has besides its guests.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Decor {
+    pub season: Season,
+    /// How many of the things are there that finished work brings.
+    pub stage: u8,
+}
+
+impl Default for Decor {
+    fn default() -> Self {
+        Decor { season: Season::Plain, stage: 0 }
     }
 }
 
@@ -154,7 +168,8 @@ pub fn places(guests: &[Guest], w: usize) -> Vec<Option<(i32, i32)>> {
 }
 
 /// `tick` counts the pictures; the same one gives the same picture.
-pub fn draw(guests: &[Guest], w: usize, season: Season, tick: u64) -> Image {
+pub fn draw(guests: &[Guest], w: usize, decor: Decor, tick: u64) -> Image {
+    let season = decor.season;
     let mut c = Canvas { img: Image { rgba: vec![0; w * HIGH * 4], w, h: HIGH } };
     let (wide, high) = (w as i32, HIGH as i32);
     let busy = guests.iter().any(|g| matches!(g.place, Place::Asks | Place::Fell));
@@ -174,6 +189,7 @@ pub fn draw(guests: &[Guest], w: usize, season: Season, tick: u64) -> Image {
     if season == Season::Christmas {
         christmas(&mut c, wide - HEARTH, tick);
     }
+    things(&mut c, wide - HEARTH, decor.stage, tick);
 
     let spots = places(guests, w);
     for (n, (g, at)) in guests.iter().zip(&spots).enumerate() {
@@ -225,6 +241,87 @@ pub fn draw(guests: &[Guest], w: usize, season: Season, tick: u64) -> Image {
         }
     }
     c.img
+}
+
+/// What finished work has brought, in the order of `grown::THINGS`. `x` is the left edge of the fireplace.
+/// None of it stands where a guest or the tree does.
+fn things(c: &mut Canvas, x: i32, stage: u8, tick: u64) {
+    const LEAF: u32 = 0x4F8F5E;
+    const SHADE: u32 = 0x36694A;
+    const POT: u32 = 0xB5654A;
+    let green = |k: u8| match k {
+        b'g' => LEAF,
+        b'd' => SHADE,
+        b'r' => 0xE58A9B,
+        _ => POT,
+    };
+    if stage >= 1 {
+        c.map(49, 17, &["..r..", ".rgg.", "gg.dg", ".gd..", ".ppp.", ".ppp.", ".ppp."], green);
+    }
+    // The wall between the window and the fire, as far as there is one.
+    let shelf = x - 21;
+    if stage >= 2 && shelf > 60 {
+        let books = ["..........bb....", "aa.cc.ee..bb....", "aa.cc.eeffbb..o.", "aaccc.eeffbb.oo.", "aaccc.eeffbb.oo.", "aaccc.eeffbb.oo."];
+        c.map(shelf, 3, &books, |k| match k {
+            b'a' => 0xA8475C,
+            b'b' => 0x4C6CA8,
+            b'c' => 0xD9A05B,
+            b'e' => 0x5E8C6A,
+            b'f' => 0x8A6BB0,
+            _ => 0xE8D5B8,
+        });
+        c.fill(shelf - 1, 9, 18, 1, WOOD_LIGHT);
+        c.fill(shelf + 1, 10, 1, 2, WOOD);
+        c.fill(shelf + 14, 10, 1, 2, WOOD);
+    }
+    if stage >= 3 {
+        c.fill(x + 1, 34, 28, 4, 0x7A3E4E);
+        c.fill(x + 2, 35, 26, 2, 0x96566A);
+        for at in (x + 4..x + 27).step_by(4) {
+            c.fill(at, 35, 2, 1, STAR);
+            c.fill(at + 1, 36, 2, 1, 0xC98A6A);
+        }
+    }
+    if stage >= 4 {
+        // Asleep. It breathes, its tail moves, and now and then it looks up.
+        let rows = if tick % 41 > 35 {
+            ["k.......k.k..", "k.......kkkkk", "kkkkkkkkkykyk", "kkkskskkkkkkk", "kkkkkkkkkkkk."]
+        } else if tick / 6 % 4 == 0 {
+            ["k.......k.k..", "k.kkkkk.kkkkk", "kkkskskkkkkkk", "kkkskskkkekek", "kkkkkkkkkkkk."]
+        } else {
+            ["........k.k..", "..kkkkk.kkkkk", ".kkskskkkkkkk", "kkkskskkkekek", "kkkkkkkkkkkk."]
+        };
+        c.map(x + 9, 31, &rows, |k| match k {
+            b'k' => 0xE0A25E,
+            b's' | b'e' => 0xB5713A,
+            b'y' => 0x3E7D58,
+            _ => DARK,
+        });
+    }
+    if stage >= 5 {
+        let leaves = ["...g....", "g..gg...", "gg.gd.g.", ".ggd.gg.", "..gdgg..", "g.gdd..g", "gg.d..gg", ".ggdggd.", "...dd...", "...d....", ".pppppp.", ".pppppp.", "..pppp..", "..pppp.."];
+        c.map(0, 19, &leaves, green);
+    }
+    if stage >= 6 && x > 95 {
+        clock(c, 63, 1, tick);
+    }
+}
+
+/// A clock with the real time in rough steps.
+fn clock(c: &mut Canvas, x: i32, y: i32, tick: u64) {
+    c.map(x, y, &["..www..", ".wlllw.", "wlllllw", "wlllllw", "wlllllw", ".wlllw.", "..www.."], |k| if k == b'w' { WOOD_LIGHT } else { LIGHT });
+    let now = Local::now();
+    let hand = |part: f64, long: f64| {
+        let (sin, cos) = (part * std::f64::consts::TAU).sin_cos();
+        (x + 3 + (sin * long).round() as i32, y + 3 - (cos * long).round() as i32)
+    };
+    let (mx, my) = hand(f64::from(now.minute()) / 60.0, 2.0);
+    let (hx, hy) = hand(f64::from(now.hour() % 12) / 12.0, 1.0);
+    c.dot(mx, my, INK, 1.0);
+    let (nx, ny) = hand(f64::from(now.minute()) / 60.0, 1.0);
+    c.dot(nx, ny, INK, 1.0);
+    c.dot(hx, hy, DARK, 1.0);
+    c.dot(x + 3, y + 3, if tick % 8 < 4 { DARK } else { INK }, 1.0);
 }
 
 /// What goes by outside. Everything stays within the panes.
@@ -425,10 +522,20 @@ mod tests {
     #[test]
     fn the_picture_is_full_and_moves() {
         let all = guests(1, 1, 1);
-        let (a, b) = (draw(&all, 179, Season::Plain, 0), draw(&all, 179, Season::Plain, 1));
+        let (a, b) = (draw(&all, 179, Decor::default(), 0), draw(&all, 179, Decor::default(), 1));
         assert_eq!(a.rgba.len(), 179 * HIGH * 4);
         assert!(a.rgba.chunks(4).all(|p| p[3] == 255));
-        assert!(a.rgba != b.rgba && a.rgba == draw(&all, 179, Season::Plain, 0).rgba);
+        assert!(a.rgba != b.rgba && a.rgba == draw(&all, 179, Decor::default(), 0).rgba);
+    }
+
+    #[test]
+    fn every_thing_changes_the_picture() {
+        for w in [100, 135, 179] {
+            let of = |stage| draw(&[], w, Decor { season: Season::Plain, stage }, 5).rgba;
+            for stage in 1..=crate::grown::FULL {
+                assert!(of(stage) != of(stage - 1) || w == 100, "{w} {stage}");
+            }
+        }
     }
 
     #[test]
@@ -437,15 +544,15 @@ mod tests {
         assert_eq!([(12, 14), (12, 24), (12, 27), (2, 28), (3, 1), (6, 1), (9, 1), (11, 30)].map(|(m, d)| on(m, d)), [
             Season::Winter, Season::Christmas, Season::Winter, Season::Winter, Season::Spring, Season::Summer, Season::Autumn, Season::Autumn,
         ]);
-        let plain = draw(&[], 179, Season::Plain, 5).rgba;
+        let plain = draw(&[], 179, Decor::default(), 5).rgba;
         for s in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter, Season::Christmas] {
-            let img = draw(&[], 179, s, 5);
+            let img = draw(&[], 179, Decor { season: s, stage: 0 }, 5);
             assert!(img.rgba != plain && img.rgba.len() == plain.len(), "{s:?}");
             // Only Christmas changes anything but the view from the window.
             let elsewhere = (0..plain.len() / 4).filter(|i| plain[i * 4..i * 4 + 4] != img.rgba[i * 4..i * 4 + 4]).any(|i| !(10..56).contains(&(i % 179)) || !(4..23).contains(&(i / 179)));
             assert_eq!(elsewhere, s == Season::Christmas);
             for tick in [u64::MAX / 2, 1 << 33] {
-                draw(&[], 60, s, tick);
+                draw(&[], 60, Decor { season: s, stage: crate::grown::FULL }, tick);
             }
         }
     }

@@ -6,9 +6,9 @@
 //! come back into `answer`, so nothing may be borrowed meanwhile.
 
 use crate::ask::CALM;
-use crate::menubar::ID_ALLOW;
+use crate::menubar::lets_go_on;
 use crate::board::{self, Board, Picture, MARGIN};
-use crate::card::{self, Entry};
+use crate::card::{self, Entry, Press};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
@@ -89,6 +89,19 @@ pub fn toggle(icon: RECT) {
     });
 }
 
+/// The key that works everywhere: the first time the card, then whoever waits, and nobody closes it again.
+pub fn by_key(icon: RECT) {
+    match PANEL.with(|p| card::press(&p.entries.borrow(), p.is_open.get())) {
+        Press::Open(first) => PANEL.with(|p| {
+            p.icon.set(icon);
+            p.open();
+            p.mark(first);
+        }),
+        Press::Go(id) => pick(&id),
+        Press::Close => close(),
+    }
+}
+
 pub fn close() {
     PANEL.with(|p| {
         // First, because hiding the window calls this again.
@@ -109,7 +122,7 @@ pub fn close() {
 
 fn pick(id: &str) {
     // This click may have been meant for what stood here a moment ago.
-    if id.starts_with(ID_ALLOW) && PANEL.with(|p| p.moved.get()).is_some_and(|t| t.elapsed() < CALM) {
+    if lets_go_on(id) && PANEL.with(|p| p.moved.get()).is_some_and(|t| t.elapsed() < CALM) {
         return;
     }
     close();

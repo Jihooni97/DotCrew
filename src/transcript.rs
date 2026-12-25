@@ -140,6 +140,8 @@ pub struct Transcript {
     pub hours: HashMap<(i64, u32), u32>,
     /// Turns that ended by themselves today, and the seconds of work.
     pub today: Today,
+    /// Turns that ended by themselves, per local day.
+    pub done: HashMap<i64, u32>,
     /// Tokens per local day and model.
     pub spent: HashMap<(i64, String), Tally>,
     /// Codex also reports how much of the limits is used.
@@ -166,7 +168,7 @@ pub fn day(t: DateTime<Utc>) -> i64 {
 }
 
 /// Claude Code's name for the folder of a project: everything but a-z, A-Z and 0-9 becomes "-".
-fn storage_name(dir: &Path) -> String {
+pub fn storage_name(dir: &Path) -> String {
     dir.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
@@ -226,18 +228,25 @@ impl Transcript {
     fn log(&mut self, before: (Ball, Option<DateTime<Utc>>), counted: &mut Counted) {
         let (Some(last), Some(now)) = (before.1, self.last_at) else { return };
         let today = day(Utc::now());
-        if before.0 != Ball::Agent || day(now) != today {
+        if before.0 != Ball::Agent {
+            return;
+        }
+        let name = |what: &str| format!("{what} {} {}", last.timestamp_millis(), now.timestamp_millis());
+        let done = self.ball == Ball::Person && !self.stopped && !self.failed && counted.first_time(&name("done"));
+        if done {
+            *self.done.entry(day(now)).or_default() += 1;
+        }
+        if day(now) != today {
             return;
         }
         if self.today.day != today {
             self.today = Today { day: today, ..Default::default() };
         }
-        let name = |what: &str| format!("{what} {} {}", last.timestamp_millis(), now.timestamp_millis());
         let secs = (now - last).num_milliseconds() as f64 / 1000.0;
         if secs > 0.0 && secs <= WORK_GAP && self.turn_began != Some(now) && counted.first_time(&name("work")) {
             self.today.secs += secs;
         }
-        if self.ball == Ball::Person && !self.stopped && !self.failed && counted.first_time(&name("done")) {
+        if done {
             self.today.done += 1;
         }
     }

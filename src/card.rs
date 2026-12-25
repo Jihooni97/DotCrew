@@ -28,6 +28,8 @@ pub enum Part {
     /// The two answers to it, in one line.
     Deny { text: String },
     Allow { text: String },
+    /// One of the answers to a question, and what Claude says about it.
+    Pick { text: String, more: String },
     /// Instead of the answers, when there is more to read than fits here.
     Look { text: String },
     /// A line that does something, such as "3 more".
@@ -46,6 +48,26 @@ pub struct Entry {
     pub part: Part,
 }
 
+/// What the key that works everywhere does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Press {
+    /// Open the card, with this entry marked.
+    Open(Option<String>),
+    /// Go where this entry goes.
+    Go(String),
+    Close,
+}
+
+/// First it opens the card, then it goes to whoever waits. They stand at the top. It never answers a question.
+pub fn press(entries: &[Entry], is_open: bool) -> Press {
+    let first = entries.first().filter(|e| !e.id.is_empty() && matches!(e.part, Part::Card { tone: Tone::Turn | Tone::Failed, .. }));
+    match (is_open, first.map(|e| e.id.clone())) {
+        (false, first) => Press::Open(first),
+        (true, Some(id)) => Press::Go(id),
+        (true, None) => Press::Close,
+    }
+}
+
 /// What a screen reader says.
 pub fn spoken(part: &Part) -> String {
     match part {
@@ -53,6 +75,7 @@ pub fn spoken(part: &Part) -> String {
         Part::Limits(g) => g.iter().map(|g| format!("{} {} {}%", g.agent, g.window, g.percent)).collect::<Vec<_>>().join(", "),
         Part::Quote { lines } => lines.join("\n"),
         Part::Deny { text } | Part::Allow { text } | Part::Look { text } => text.clone(),
+        Part::Pick { text, more } => if more.is_empty() { text.clone() } else { format!("{text}, {more}") },
         Part::Line { text } | Part::Note { text } | Part::Open { text } | Part::Quit { text } => text.clone(),
     }
 }
@@ -131,6 +154,7 @@ fn height(part: &Part) -> f64 {
         Part::Card { lines, .. } => 12.0 + LINE * lines.len().max(2) as f64,
         Part::Quote { lines } => 12.0 + QUOTE_LINE * lines.len() as f64,
         Part::Deny { .. } | Part::Allow { .. } | Part::Look { .. } => 28.0,
+        Part::Pick { more, .. } => if more.is_empty() { 28.0 } else { 42.0 },
         Part::Line { .. } | Part::Note { .. } => 30.0,
         Part::Limits(g) => 14.0 + gauge_top(g, g.len() - 1) + 20.0,
         Part::Open { .. } | Part::Quit { .. } => LAST,
@@ -152,7 +176,7 @@ pub fn layout(entries: &[Entry]) -> (Vec<Area>, f64) {
     for e in entries {
         let h = height(&e.part);
         let (x, w) = match e.part {
-            Part::Quote { .. } | Part::Look { .. } => (INDENT, inner - INDENT - INNER),
+            Part::Quote { .. } | Part::Look { .. } | Part::Pick { .. } => (INDENT, inner - INDENT - INNER),
             Part::Deny { .. } => (INDENT, (inner - INDENT - INNER - GAP) / 2.0),
             Part::Allow { .. } => {
                 y = last;
@@ -212,6 +236,18 @@ mod tests {
         assert_eq!(r[2].y, r[3].y, "open and quit share a line");
         assert_eq!(r[2].x + r[2].w, r[3].x);
         assert_eq!(high, r[3].y + LAST + EDGE);
+    }
+
+    #[test]
+    fn the_key_opens_the_card_and_then_goes_to_whoever_waits() {
+        let card = |id: &str, tone| entry(id, Part::Card { figure: 1, tone, lines: vec!["a".into()], side: String::new() });
+        let allow = || entry("allow:1", Part::Allow { text: "y".into() });
+        let waits = [card("go:1", Tone::Turn), allow(), card("go:2", Tone::Working)];
+        assert_eq!(press(&waits, false), Press::Open(Some("go:1".into())));
+        assert_eq!(press(&waits, true), Press::Go("go:1".into()));
+        for nobody in [vec![card("go:2", Tone::Working)], vec![allow()], vec![]] {
+            assert_eq!((press(&nobody, false), press(&nobody, true)), (Press::Open(None), Press::Close));
+        }
     }
 
     #[test]

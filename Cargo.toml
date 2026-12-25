@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -22,6 +22,7 @@ dirs = "6"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 arboard = { version = "3", default-features = false }
 memmap2 = "0.9"
+global-hotkey = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Checks that a new version comes from the owner of DotCrew. "random" is only for making the key.
 ed25519-compact = { version = "2", default-features = false, features = ["std"] }

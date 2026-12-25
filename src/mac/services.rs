@@ -109,6 +109,25 @@ pub fn open_project(path: &str, opener: &str) {
     }
 }
 
+/// A line for the shell with this text as one word.
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Opens a new terminal window in this folder and runs the command there. It stays open afterwards.
+pub fn run_in_terminal(folder: &str, command: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::settings::data_dir().join("run");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{}.command", chrono::Utc::now().timestamp_millis()));
+    // The person's own shell knows where the agent is. The file is only needed to start it.
+    let inside = quoted(&format!("{command}; exec \"$SHELL\" -l"));
+    std::fs::write(&file, format!("#!/bin/sh\nrm -f -- \"$0\"\ncd {} || exit 1\nclear\nexec \"${{SHELL:-/bin/zsh}}\" -l -i -c {inside}\n", quoted(folder)))?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700))?;
+    // Whatever app the person has chosen for such files; that is Terminal as long as they have not.
+    Command::new("/usr/bin/open").arg(&file).spawn().map(drop)
+}
+
 /// Show a file in the Finder.
 pub fn show_file(file: &std::path::Path) {
     let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();

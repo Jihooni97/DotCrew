@@ -63,6 +63,10 @@ pub struct Session {
     pub turn_secs: f64,
     /// The person ended the last turn.
     pub stopped: bool,
+    /// Names the work that is done, by the time it began in milliseconds. `None` while there is none.
+    pub finished: Option<i64>,
+    /// The person has not looked at it yet.
+    pub unseen: bool,
     pub pulse: [u16; PULSE_STEPS],
     /// Agents that work for this one.
     pub helpers: Vec<Session>,
@@ -100,6 +104,8 @@ pub struct Stats {
     pub sessions: u32,
     /// The work of today by project, the most first.
     pub day: Vec<Worked>,
+    /// Finished turns per local day.
+    pub done: Vec<(i64, u32)>,
     pub claude: Usage,
     pub codex: Usage,
 }
@@ -232,7 +238,7 @@ pub fn named_agent(names: &[String]) -> Option<Agent> {
 }
 
 /// All transcripts below `dir` that changed after `since`.
-fn transcripts(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, SystemTime)>) {
+pub fn transcripts(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, SystemTime)>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         // Links are not followed, so there is no way to go around in circles.
@@ -248,7 +254,7 @@ fn transcripts(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, SystemTime
     }
 }
 
-fn last_part(path: &str) -> String {
+pub fn last_part(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.into(), |n| n.to_string_lossy().into())
 }
 
@@ -278,7 +284,7 @@ struct Found {
 }
 
 /// The name a session goes by: that of its transcript, for Codex only the end of it.
-fn id_of(agent: Agent, path: &Path) -> String {
+pub fn id_of(agent: Agent, path: &Path) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let start = if agent == Agent::Codex { stem.len().saturating_sub(36) } else { 0 };
     stem.get(start..).unwrap_or(&stem).into()
@@ -310,13 +316,13 @@ fn origin(agent: Agent, started_from: &str, place: Place, ko: bool) -> String {
 
 /// Codex keeps the titles of its sessions in one list, apart from the transcripts.
 #[derive(Default)]
-struct CodexTitles {
+pub struct CodexTitles {
     read: Option<(SystemTime, u64)>,
     by_id: HashMap<String, String>,
 }
 
 impl CodexTitles {
-    fn refresh(&mut self, file: &Path) {
+    pub fn refresh(&mut self, file: &Path) {
         let now = std::fs::metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         if now != self.read {
             self.read = now;
@@ -330,7 +336,7 @@ impl CodexTitles {
         entries.filter_map(|e| Some((e.get("id")?.as_str()?.to_string(), title_text(e.get("thread_name")?.as_str()?)))).collect()
     }
 
-    fn of(&self, path: &Path) -> String {
+    pub fn of(&self, path: &Path) -> String {
         self.by_id.get(&id_of(Agent::Codex, path)).cloned().unwrap_or_default()
     }
 }
@@ -338,11 +344,19 @@ impl CodexTitles {
 /// Which process works on which session of Claude Code, as it notes down itself in "sessions/<pid>.json". It
 /// tidies up when it ends, but not when somebody closes the terminal.
 #[derive(Default)]
-struct Owners(HashMap<String, Owner>);
+struct Owners {
+    known: HashMap<String, Owner>,
+    /// The processes whose notes are there now.
+    noted: HashSet<u32>,
+    /// Sessions in a container, about which nothing is known here.
+    elsewhere: HashSet<String>,
+}
 
 #[derive(Clone, Copy)]
 struct Owner {
     pid: u32,
+    /// When it had started, in unix seconds. A process that began later has only got its number.
+    started: Option<i64>,
     /// It shows a question to the person since then.
     asks_since: Option<DateTime<Utc>>,
 }
@@ -351,9 +365,10 @@ struct Owner {
 const QUESTIONS: [&str; 3] = ["permission prompt", "input needed", "sandbox request"];
 
 impl Owners {
-    fn refresh(&mut self, home: &Path, runs: impl Fn(u32) -> bool) {
+    fn refresh(&mut self, home: &Path, runs: impl Fn(&Owner) -> bool) {
         // Only what a note says now counts, not what one said that is gone.
-        self.0.values_mut().for_each(|o| o.asks_since = None);
+        self.known.values_mut().for_each(|o| o.asks_since = None);
+        self.noted.clear();
         for entry in std::fs::read_dir(home.join(".claude/sessions")).into_iter().flatten().flatten() {
             let path = entry.path();
             let Some(pid) = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".json")?.parse().ok()) else { continue };
@@ -362,27 +377,40 @@ impl Owners {
             if let Some(id) = text("sessionId") {
                 // In a container the same number is another process, about which nothing is known here.
                 if text("pidDomain") != Some(if cfg!(windows) { "win32" } else { "darwin" }) {
-                    self.0.remove(id);
+                    self.known.remove(id);
+                    self.elsewhere.insert(id.into());
                     continue;
                 }
                 // Continued somewhere else, a session has an old note and a new one.
-                if runs(pid) || !self.0.contains_key(id) {
+                let number = |key: &str| named.as_ref().and_then(|v| v.get(key)?.as_i64());
+                let owner = Owner { pid, started: number("startedAt").map(|ms| ms / 1000), asks_since: None };
+                let there = runs(&owner);
+                if there {
+                    self.noted.insert(pid);
+                }
+                if there || !self.known.contains_key(id) {
                     let asks = text("status") == Some("waiting") && text("waitingFor").is_some_and(|w| QUESTIONS.contains(&w));
-                    let since = named.as_ref().and_then(|v| v.get("statusUpdatedAt")?.as_i64()).and_then(DateTime::from_timestamp_millis);
-                    self.0.insert(id.into(), Owner { pid, asks_since: since.filter(|_| asks) });
+                    let since = number("statusUpdatedAt").and_then(DateTime::from_timestamp_millis);
+                    self.known.insert(id.into(), Owner { asks_since: since.filter(|_| asks), ..owner });
                 }
             }
         }
     }
 
     /// The process of this session has gone, for certain.
-    fn has_ended(&self, id: &str, runs: impl Fn(u32) -> bool) -> bool {
-        self.0.get(id).is_some_and(|o| !runs(o.pid))
+    fn has_ended(&self, id: &str, runs: impl Fn(&Owner) -> bool) -> bool {
+        self.known.get(id).is_some_and(|o| !runs(o))
+    }
+
+    /// Every agent in the folder says which session it works on, and none names this one: it had been closed before
+    /// DotCrew was started. A note follows its process to another session, also after `/clear`.
+    fn is_left(&self, id: &str, agents: &[u32]) -> bool {
+        !agents.is_empty() && agents.iter().all(|a| self.noted.contains(a)) && !self.known.contains_key(id) && !self.elsewhere.contains(id)
     }
 
     /// The process that shows a question of this session right now, and since when.
-    fn asking(&self, id: &str, runs: impl Fn(u32) -> bool) -> Option<(u32, DateTime<Utc>)> {
-        self.0.get(id).filter(|o| runs(o.pid)).and_then(|o| Some((o.pid, o.asks_since?)))
+    fn asking(&self, id: &str, runs: impl Fn(&Owner) -> bool) -> Option<(u32, DateTime<Utc>)> {
+        self.known.get(id).filter(|o| runs(o)).and_then(|o| Some((o.pid, o.asks_since?)))
     }
 }
 
@@ -429,9 +457,11 @@ impl Monitor {
 
     fn processes(&mut self) -> Processes {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
-        let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet);
+        // A script that ends with "exec claude" becomes the agent and keeps its number. Windows has no such thing.
+        let how = if cfg!(windows) { UpdateKind::OnlyIfNotSet } else { UpdateKind::Always };
+        let what = ProcessRefreshKind::nothing().with_cwd(how).with_cmd(how);
         #[cfg(windows)]
-        let what = what.with_exe(UpdateKind::OnlyIfNotSet);
+        let what = what.with_exe(how);
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
         let mut found = Processes::default();
         let mut agents = HashMap::new();
@@ -537,7 +567,10 @@ impl Monitor {
         for (distro, known) in linux.iter().filter(|(_, k)| k.awake) {
             processes.add_linux(distro, &known.look.processes);
         }
-        let runs = |pid: u32| self.sys.process(sysinfo::Pid::from_u32(pid)).and_then(agent_of) == Some(Agent::Claude);
+        let runs = |o: &Owner| {
+            let Some(p) = self.sys.process(sysinfo::Pid::from_u32(o.pid)) else { return false };
+            o.started.map_or_else(|| agent_of(p) == Some(Agent::Claude), |at| p.start_time() as i64 <= at)
+        };
         self.owners.refresh(home, runs);
         let mut left = processes.count.clone();
         let mut sessions = Vec::new();
@@ -566,7 +599,11 @@ impl Monitor {
             let boss = boss_of(path, t);
             let asks = asking.get(boss.as_deref().unwrap_or(&id_of(*agent, path))).filter(|(_, p, _)| *p == path).map(|(.., pid)| *pid);
             let helper = t.is_helper || boss.is_some();
-            let ended = *agent == Agent::Claude && distro.is_empty() && self.owners.has_ended(boss.as_deref().unwrap_or(&id_of(*agent, path)), runs);
+            let ended = *agent == Agent::Claude && distro.is_empty() && {
+                let id = boss.clone().unwrap_or_else(|| id_of(*agent, path));
+                let there = [&t.first_folder, &t.project_folder, &t.folder].into_iter().flat_map(|f| processes.pids.get(&(*agent, folder_key("", f)))).flatten();
+                self.owners.has_ended(&id, runs) || *place == Place::Usual && self.owners.is_left(&id, &there.copied().collect::<Vec<_>>())
+            };
             // The process stays in the folder it was started in, whatever folder the agent works in.
             let home_folder = [&t.first_folder, &t.project_folder, &t.folder].into_iter().filter(|_| !ended).find(|f| left.get(&(*agent, folder_key(distro, f))).is_some_and(|n| *n > 0));
             let open = home_folder.is_some();
@@ -637,6 +674,8 @@ impl Monitor {
                 moment: moment(t, status),
                 turn_secs: t.turn_began.zip(t.last_at).map_or(0.0, |(a, b)| (b - a).num_seconds() as f64),
                 stopped: t.stopped,
+                finished: t.turn_began.filter(|_| matches!(status, Status::Done | Status::Resting) && t.ball == Ball::Person && !t.stopped).map(|at| at.timestamp_millis()),
+                unseen: false,
                 pulse: t.pulse(),
                 helpers: vec![],
             };
@@ -653,7 +692,8 @@ impl Monitor {
             }
         }
         self.find_hosts(&mut sessions);
-        sessions.retain(|s| show_resting || s.status != Status::Resting);
+        // What the person has not looked at yet stays; `Seen` decides that.
+        sessions.retain(|s| show_resting || s.status != Status::Resting || s.finished.is_some());
         sessions.sort_by_key(|s| (s.status.order(), std::cmp::Reverse(s.modified)));
         let codex_limits = self.files.values().filter_map(|t| t.limits.as_ref()).max_by_key(|l| l.at).cloned();
         let claude_limits = Limits::load_claude();
@@ -682,6 +722,7 @@ impl Monitor {
         let mut out = Stats::default();
         let mut projects: HashMap<String, ProjectStat> = HashMap::new();
         let mut days: HashMap<i64, u64> = HashMap::new();
+        let mut done: HashMap<i64, u32> = HashMap::new();
         let mut work: HashMap<String, Worked> = HashMap::new();
         let mut models: HashMap<(Agent, &str), Tally> = HashMap::new();
         for Found { agent, place, path, .. } in found {
@@ -694,6 +735,7 @@ impl Monitor {
             if !t.is_helper && boss_of(path, t).is_none() && t.last_at.is_some_and(|at| in_range(day(at))) {
                 project.sessions += 1;
                 out.sessions += 1;
+                t.done.iter().filter(|(d, _)| in_range(**d)).for_each(|(d, n)| *done.entry(*d).or_default() += n);
                 if t.today.day == today && (t.today.done > 0 || t.today.secs > 0.0) {
                     let name = project.name.clone();
                     let w = work.entry(name.clone()).or_insert_with(|| Worked { name, ..Default::default() });
@@ -719,6 +761,7 @@ impl Monitor {
         for usage in [&mut out.claude, &mut out.codex] {
             usage.models.sort_by(|a, b| b.1.tokens().cmp(&a.1.tokens()).then(a.0.cmp(&b.0)));
         }
+        out.done = done.into_iter().collect();
         out.day = work.into_values().collect();
         out.day.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(a.name.cmp(&b.name)));
         out.projects = projects.into_values().filter(|p| p.spent.tokens() > 0).collect();
@@ -761,10 +804,12 @@ fn take_in(s: &mut Session, list: Vec<Session>, ko: bool) {
         s.waiting_since = asks.waiting_since;
         s.pid = s.pid.or(asks.pid);
         s.moment = asks.moment.clone();
+        s.finished = None;
     } else if matches!(s.status, Status::Done | Status::Resting) {
         s.status = Status::Working;
         s.activity = turn::Kind::Helper.doing(ko);
         s.moment.clear();
+        s.finished = None;
     }
     s.helpers = list;
 }
@@ -843,6 +888,8 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
             moment: String::new(),
             turn_secs: 0.0,
             stopped: false,
+            finished: None,
+            unseen: false,
             pulse: std::array::from_fn(|i| if seed == 0 { 0 } else { ((i as u16 * 7 + seed * 5) % 11).saturating_sub(4) }),
             helpers: vec![],
         }
@@ -851,6 +898,7 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
     app.helpers = vec![make("helper", Status::Working, Kind::Look.doing(ko), 6, 0, 0.0, "", "", 2)];
     let failed = if ko { "에러로 멈췄어요" } else { "Stopped by an error" };
     let mut blog = make("blog", Status::Done, String::new(), 95, 2_500_000, 1.38, if ko { "**글 초안**을 `draft.md`에 다 썼어요. 제목 후보 세 개 중 하나를 골라 주세요." } else { "The **draft** is in `draft.md`. Please pick one of the three titles." }, "", 9);
+    (blog.finished, blog.unseen, blog.turn_secs) = (Some(Utc::now().timestamp_millis()), true, 240.0);
     blog.changed = Changes::demo(&[("draft.md", 86, 0), ("images/cover.svg", 34, 0), ("index.md", 3, 12)]);
     vec![
         make("payment-server", Status::YourTurn, Kind::Command.asking(ko), 130, 18_400_000, 28.46, "", "npm run migrate -- --env staging", 3),
@@ -1020,6 +1068,29 @@ mod tests {
         assert_eq!(after(Ball::Person, "Bash", 9), None);
     }
 
+    /// Looks again and again with the same eyes, as the running app does.
+    #[cfg(unix)]
+    #[test]
+    fn a_script_can_become_the_agent() {
+        let home = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("dotcrew-exec-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink("/bin/sleep", home.join("claude")).unwrap();
+        let mut script = std::process::Command::new("/bin/sh");
+        let mut child = script.args(["-c", "read x; exec ./claude 30"]).current_dir(&home).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut mon = Monitor::new();
+        let key = (Agent::Claude, home.to_string_lossy().to_string());
+        assert!(!mon.processes().count.contains_key(&key));
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"\n").unwrap();
+        let seen = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            mon.processes().count.contains_key(&key)
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(seen);
+    }
+
     #[test]
     fn a_closed_terminal_asks_nothing() {
         let home = std::env::temp_dir().join(format!("dotcrew-closed-{}", std::process::id()));
@@ -1036,6 +1107,9 @@ mod tests {
             std::fs::write(notes.join(format!("{}.json", std::process::id())), note_of(id)).unwrap();
         }
         std::fs::write(notes.join("4000000.json"), note_of("one")).unwrap();
+        // Its number is used again, by a process that began later.
+        std::fs::write(project.join("three.jsonl"), &asks).unwrap();
+        std::fs::write(notes.join(format!("{}.json", std::process::id())), note_of("three").replace('}', ",\"startedAt\":1000}")).unwrap();
         // From inside of a container.
         std::fs::write(notes.join("12.json"), "{\"sessionId\":\"two\",\"pidDomain\":\"linux\"}").unwrap();
         let mut mon = Monitor::new();
@@ -1061,10 +1135,14 @@ mod tests {
         }
         std::fs::write(notes.join("7.abc.key"), "x").unwrap();
         let mut owners = Owners::default();
-        owners.refresh(&home, |pid| pid == 8);
+        owners.refresh(&home, |o| o.pid == 8);
         std::fs::remove_dir_all(&home).unwrap();
-        assert!(!owners.has_ended("one", |pid| pid == 8) && !owners.has_ended("two", |_| false));
+        assert!(!owners.has_ended("one", |o| o.pid == 8) && !owners.has_ended("two", |_| false));
         assert!(owners.has_ended("one", |_| false));
+
+        assert!(owners.is_left("two", &[8]), "the only agent there works on something else");
+        assert!(!owners.is_left("two", &[8, 9]), "the second one says nothing");
+        assert!(!owners.is_left("one", &[8]) && !owners.is_left("two", &[]));
     }
 
     #[test]

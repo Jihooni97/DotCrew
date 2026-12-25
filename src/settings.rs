@@ -71,6 +71,12 @@ pub struct Settings {
     pub day_names: bool,
     /// The room looks like the time of the year.
     pub seasons: bool,
+    /// Finished work brings things into the room.
+    pub grows: bool,
+    /// Finished work stays marked until the person has looked at it.
+    pub keep_finished: bool,
+    /// Opens the card from anywhere.
+    pub shortcut: crate::hotkey::Shortcut,
     /// Before a limit runs out, and when it starts anew.
     pub tell_limits: bool,
     /// Shorter turns end without a notice: the person is still looking.
@@ -116,6 +122,9 @@ impl Default for Settings {
             day_hour: 20,
             day_names: true,
             seasons: true,
+            grows: true,
+            keep_finished: true,
+            shortcut: Default::default(),
             tell_limits: true,
             done_after_secs: 30,
             sound_turn: "knock".into(),
@@ -247,6 +256,10 @@ pub struct Store {
     /// How long the agents have waited today, and the day whose evening notice was sent.
     pub waited: crate::day::Waited,
     pub day_told: i64,
+    /// The finished work that the person has looked at.
+    pub seen: crate::seen::Seen,
+    /// All the work that got done.
+    pub grown: crate::grown::Grown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

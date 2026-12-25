@@ -6,7 +6,7 @@ use crate::card::{BG, DIM, FAINT, GOLD, TEXT, TRACK};
 use crate::monitor::Snapshot;
 use crate::notify::Note;
 use crate::pixels::Image;
-use crate::room::{self, Guest, Place, Season};
+use crate::room::{self, Decor, Guest, Place};
 use crate::settings::{tr, Lang};
 use crate::transcript;
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
@@ -154,10 +154,10 @@ impl Day {
 
     /// The room in the evening with everyone who worked today, and the numbers below it. `None` for a
     /// name leaves it out, for a picture that others will see.
-    pub fn picture(&self, lang: Lang, names: bool, season: Season, figure: impl Fn(&str) -> u32) -> Image {
+    pub fn picture(&self, lang: Lang, names: bool, decor: Decor, figure: impl Fn(&str) -> u32) -> Image {
         let guests: Vec<Guest> = self.projects.iter().map(|p| Guest { figure: figure(&p.name), place: if p.done > 0 { Place::Done } else { Place::Rests } }).collect();
         // The first is the busiest and sits in the middle, by the fire's side of the window.
-        let room = room::draw(&guests, CELLS, season, 1);
+        let room = room::draw(&guests, CELLS, decor, 1);
         let picture = Board::new().paint(WIDE, HIGH, 2.0, |p| self.paint(p, &room, lang, names));
         // Nothing of it is see-through, so the colors are as they should be.
         Image { rgba: picture.rgba.into_iter().flatten().collect(), w: picture.w, h: picture.h }
@@ -305,13 +305,13 @@ mod tests {
 
     #[test]
     fn the_picture_is_full_and_sharp() {
-        let img = day().picture(Lang::Ko, true, Season::Plain, |_| 7);
+        let img = day().picture(Lang::Ko, true, Decor::default(), |_| 7);
         assert_eq!((img.w, img.h), (1600, 764));
         assert!(img.rgba.chunks(4).all(|c| c[3] == 255));
         // One cell of the room is ten pixels wide, all of the same color.
         let at = |x: usize, y: usize| &img.rgba[(y * img.w + x) * 4..][..4];
         assert!((0..160).all(|cx| (1..10).all(|k| at(cx * 10, 100) == at(cx * 10 + k, 100))));
-        let other = day().picture(Lang::Ko, false, Season::Plain, |_| 7);
+        let other = day().picture(Lang::Ko, false, Decor::default(), |_| 7);
         assert!(other.rgba != img.rgba);
     }
 }

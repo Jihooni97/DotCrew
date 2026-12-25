@@ -244,6 +244,13 @@ pub fn is_hidden() -> bool {
     false
 }
 
+/// The key that works everywhere was pressed.
+pub fn by_key() {
+    if !panel::by_key() {
+        show_app();
+    }
+}
+
 /// Hide the app like Cmd-H. The Dock, Spotlight and `open` bring the window back by themselves.
 pub fn hide_app() {
     if let Some(mtm) = MainThreadMarker::new() {

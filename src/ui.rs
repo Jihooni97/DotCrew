@@ -1,6 +1,7 @@
 //! Main window: navigation rail, header, sessions page and drawing helpers.
 
 use crate::app::{ArtKey, DeckApp, Tab};
+use crate::ask::Said;
 use crate::icons::{self, icon_button, Icon};
 use crate::menubar;
 use crate::accounts::{Accounts, Login};
@@ -8,7 +9,8 @@ use crate::crew::{self, Pose};
 use crate::install::{Step, Trouble};
 use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
 use crate::notify;
-use crate::room::{self, Guest, Place, Season};
+use crate::past::{Finding, Past};
+use crate::room::{self, Decor, Guest, Place, Season};
 use crate::services;
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle};
 use crate::signed::Offer;
@@ -191,6 +193,7 @@ impl eframe::App for DeckApp {
                         self.top_bar(ui, &snap, accounts);
                         ui.add_space(4.0);
                         self.update_line(ui);
+                        self.grown_line(ui);
                         self.sessions_tab(ui, &snap);
                     });
                 });
@@ -200,7 +203,12 @@ impl eframe::App for DeckApp {
                 self.top_bar(ui, &snap, accounts);
                 ui.add_space(4.0);
                 self.update_line(ui);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
+                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                // Pictures can show the lower part of a page.
+                if let Some(y) = std::env::var("DOTCREW_SCROLL").ok().filter(|_| cfg!(debug_assertions)).and_then(|y| y.parse().ok()) {
+                    area = area.vertical_scroll_offset(y);
+                }
+                area.show(ui, |ui| match self.tab {
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
                     Tab::Stats => self.stats_tab(ui, &snap),
                     Tab::Tools => self.tools_tab(ui, &metrics),
@@ -242,7 +250,7 @@ impl DeckApp {
         let size = Vec2::new(wide as f32, room::HIGH as f32) * cell;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
 
-        let now = (guests, wide, self.season(), tick);
+        let now = (guests, wide, self.decor(), tick);
         if self.room.as_ref().is_none_or(|(was, _)| *was != now) {
             let img = room::draw(&now.0, wide, now.2, tick);
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
@@ -272,14 +280,30 @@ impl DeckApp {
         }
     }
 
-    pub fn season(&self) -> Season {
-        if self.settings.seasons { Season::now() } else { Season::Plain }
+    /// What is in the room and outside of its window.
+    pub fn decor(&self) -> Decor {
+        // For pictures of another stage. Only for development.
+        let wanted = std::env::var("DOTCREW_STAGE").ok().filter(|_| cfg!(debug_assertions)).and_then(|s| s.parse().ok());
+        let stage = wanted.unwrap_or_else(|| if self.settings.grows { self.store.grown.stage() } else { 0 });
+        Decor { season: if self.settings.seasons { Season::now() } else { Season::Plain }, stage }
+    }
+
+    /// Something new stands in the room, until the person closes the line about it.
+    fn grown_line(&mut self, ui: &mut egui::Ui) {
+        let news = self.store.grown.news(self.settings.language).filter(|_| self.settings.grows && self.settings.show_room);
+        if news.is_some_and(|text| self.note_line(ui, &text, None).1) {
+            self.store.grown.told = self.store.grown.stage();
+            if self.shot_path.is_none() {
+                self.store.save();
+            }
+        }
     }
 
     /// What a session does, in a few words.
     fn state_text(&self, s: &Session) -> String {
         match s.status {
             Status::Failed => self.t("에러로 멈췄어요", "Stopped by an error").into(),
+            Status::Done if s.unseen => self.t("새로 끝났어요", "New result").into(),
             Status::Done => self.t("다 했어요", "Finished").into(),
             Status::Resting => self.t("쉬는 중", "Resting").into(),
             Status::YourTurn | Status::Working => s.activity.clone(),
@@ -289,7 +313,10 @@ impl DeckApp {
     /// The title of the sessions page.
     fn headline(&self, snap: &Snapshot) -> String {
         let count = |f: fn(Status) -> bool| snap.sessions.iter().filter(|s| f(s.status)).count();
+        let new = snap.sessions.iter().filter(|s| s.unseen).count();
         match (count(Status::needs_you), self.ko()) {
+            (0, true) if new > 0 => format!("새로 끝난 일이 {new}개 있어요"),
+            (0, false) if new > 0 => format!("{new} new {}", if new == 1 { "result" } else { "results" }),
             (0, _) if count(|s| s == Status::Working) > 0 => self.t("다들 알아서 일하고 있어요", "Everyone works on their own").into(),
             (0, _) => self.t("모두 쉬는 중이에요", "The crew is off duty").into(),
             (n, true) => match n {
@@ -516,6 +543,7 @@ impl DeckApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
         ui.horizontal(|ui| {
             let title: String = match self.tab {
+                Tab::Sessions if self.finding.is_some() => self.t("지난 세션 찾기", "Find a past session").into(),
                 Tab::Sessions => self.headline(snap),
                 Tab::Usage => self.t("사용량", "Usage").into(),
                 Tab::Stats => self.t("오늘과 최근 7일", "Today and the last 7 days").into(),
@@ -591,6 +619,10 @@ impl DeckApp {
 
     /// Sessions that wait for the person come first and large; everything else is a quiet list.
     fn sessions_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        if self.finding.is_some() {
+            self.find_page(ui, snap);
+            return;
+        }
         if snap.sessions.is_empty() {
             self.empty_state(ui, snap);
             return;
@@ -608,8 +640,17 @@ impl DeckApp {
                 let order: Vec<String> = list.iter().map(|s| s.project_name.clone()).collect();
                 list.sort_by_key(|s| order.iter().position(|n| *n == s.project_name));
             }
+            let new: Vec<Session> = list.iter().filter(|s| s.unseen).map(|s| (*s).clone()).collect();
             for s in list {
                 self.session_row(ui, s);
+            }
+            // One is quickly opened; several get a button of their own.
+            if new.len() > 1 {
+                let seen = ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, self.t("모두 확인했어요", "I have seen them all"))).inner).inner;
+                if seen {
+                    self.look_at(&new);
+                }
+                ui.add_space(6.0);
             }
         }
         ui.add_space(16.0);
@@ -706,6 +747,9 @@ impl DeckApp {
 
     /// Everything that would be allowed, word for word, and the two answers.
     fn request(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask) {
+        if let Some(choice) = ask.choice() {
+            return self.choice(ui, ask, &choice);
+        }
         let full = ask.full();
         let lines = full.lines().count();
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
@@ -724,11 +768,11 @@ impl DeckApp {
                     let size = Vec2::new(76.0, 30.0);
                     let allow = egui::Button::new(RichText::new(self.t("허락", "Allow")).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(size);
                     if ui.add_enabled(calm, allow).clicked() {
-                        said = Some(true);
+                        said = Some(Said::Allow);
                     }
                     let deny = egui::Button::new(RichText::new(self.t("거절", "Deny")).font(bold(13.0)).color(TEXT)).min_size(size);
                     if ui.add(deny).clicked() {
-                        said = Some(false);
+                        said = Some(Said::Deny);
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -748,8 +792,38 @@ impl DeckApp {
                 });
             });
         });
-        if let Some(allow) = said {
-            self.answer(&ask.id, allow);
+        if let Some(said) = said {
+            self.answer(&ask.id, &said);
+        }
+        if !calm {
+            ui.ctx().request_repaint_after(crate::ask::CALM);
+        }
+    }
+
+    /// A question of Claude with its answers. A click on one sends it.
+    fn choice(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, choice: &crate::ask::Choice) {
+        let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
+        let mut picked = None;
+        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add(egui::Label::new(RichText::new(&choice.question).size(14.0).color(TEXT)).wrap());
+            for (i, (label, more)) in choice.options.iter().enumerate() {
+                let mut text = egui::text::LayoutJob::default();
+                let format = |font_id, color| egui::TextFormat { font_id, color, ..Default::default() };
+                text.append(label, 0.0, format(bold(13.0), TEXT));
+                if !more.is_empty() {
+                    text.append(&format!("\n{more}"), 0.0, format(FontId::proportional(12.0), DIM));
+                }
+                let button = egui::Button::new(text).wrap().right_text("").min_size(Vec2::new(ui.available_width(), 32.0));
+                if ui.add_enabled(calm, button).clicked() {
+                    picked = Some(i);
+                }
+            }
+            ui.label(RichText::new(self.t("다른 답을 적으려면 Claude Code에서 답해 주세요", "To write another answer, use Claude Code itself")).size(12.0).color(FAINT));
+        });
+        if let Some(i) = picked {
+            self.answer(&ask.id, &Said::Pick(i));
         }
         if !calm {
             ui.ctx().request_repaint_after(crate::ask::CALM);
@@ -833,6 +907,9 @@ impl DeckApp {
         }
         put(below(right - 244.0, right - 60.0), &changed, FontId::proportional(13.0), DIM, Align2::LEFT_CENTER);
         self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
+        if s.unseen {
+            icons::paint(ui.painter(), Icon::New, egui::Rect::from_center_size(egui::pos2(left + 43.0, line.top() + 9.0), Vec2::splat(8.0)), ACCENT);
+        }
 
         let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, line.center().y), Vec2::splat(24.0));
         if can_open(s) {
@@ -840,14 +917,23 @@ impl DeckApp {
             // A child of its own, so that the next row does not move up to it.
             let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, DIM, false, &tip);
             if hit.clicked() {
+                self.look_at(std::slice::from_ref(s));
                 services::open_project(&s.project_path, &self.settings.opener);
             }
         }
         let tip = self.t("자세히 보기", "Show more");
         let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
         let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, FAINT, false, tip);
-        if (resp.clicked() || more.clicked()) && !self.details.remove(&s.key) {
-            self.details.insert(s.key.clone());
+        if resp.clicked() || more.clicked() {
+            if self.details.remove(&s.key) {
+                self.reading.remove(&s.key);
+            } else {
+                self.details.insert(s.key.clone());
+                if s.unseen {
+                    self.reading.insert(s.key.clone());
+                    self.look_at(std::slice::from_ref(s));
+                }
+            }
         }
         if open {
             self.session_details(ui, s);
@@ -916,7 +1002,105 @@ impl DeckApp {
         let s = &snap.stats;
         let week = amounts(&s.week(), self.settings.language);
         let text = if self.ko() { format!("최근 7일: {week} · 세션 {}개", s.sessions) } else { format!("Last 7 days: {week} · {} sessions", s.sessions) };
-        ui.label(RichText::new(text).size(12.5).color(DIM));
+        let find = ui.horizontal(|ui| {
+            ui.label(RichText::new(text).size(12.5).color(DIM));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, self.t("지난 세션 찾기", "Find a past session"))).inner
+        });
+        if find.inner {
+            self.finding = Some(Finding::start(self.settings.watch_codex, ui.ctx().clone()));
+        }
+    }
+
+    /// In the place of the list: sessions from before, and a button that goes on with one.
+    fn find_page(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let lang = self.settings.language;
+        let ko = self.ko();
+        let Some(mut finding) = self.finding.take() else { return };
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        ui.horizontal(|ui| {
+            // As high as the field, so that the button stands in the middle of it.
+            ui.set_min_height(31.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                close |= quiet_button(ui, tr(lang, "목록으로", "Back to the list"));
+                ui.add_space(6.0);
+                let hint = tr(lang, "제목, 프로젝트, 처음에 물어본 말", "Title, project or first question");
+                let field = egui::TextEdit::singleline(&mut finding.words).hint_text(hint).desired_width(ui.available_width()).margin(Margin::symmetric(10, 7)).font(FontId::proportional(14.0));
+                let field = ui.add(field);
+                // Ready to type, but another field on the page may take the keys.
+                if ui.memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
+            });
+        });
+        ui.add_space(8.0);
+        match finding.found() {
+            None => {
+                ui.label(RichText::new(tr(lang, "기록을 읽고 있어요", "Reading the transcripts")).size(13.0).color(DIM));
+            }
+            Some(found) if found.is_empty() => {
+                ui.label(RichText::new(tr(lang, "맞는 세션이 없어요", "No session fits")).size(13.0).color(DIM));
+            }
+            Some(found) => {
+                const SHOWN: usize = 60;
+                for p in found.iter().take(SHOWN) {
+                    let open = snap.sessions.iter().find(|s| s.open && s.key == p.key);
+                    self.past_row(ui, p, open, &mut finding.said);
+                }
+                if found.len() > SHOWN {
+                    let more = found.len() - SHOWN;
+                    let text = if ko { format!("{more}개가 더 있어요. 더 적으면 줄어들어요") } else { format!("{more} more. Type more to narrow it down") };
+                    ui.label(RichText::new(text).size(12.5).color(FAINT));
+                }
+            }
+        }
+        ui.add_space(12.0);
+        if !close {
+            self.finding = Some(finding);
+        }
+    }
+
+    fn past_row(&mut self, ui: &mut egui::Ui, p: &Past, open: Option<&Session>, said: &mut Option<(String, String)>) {
+        let lang = self.settings.language;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::hover());
+        if ui.rect_contains_pointer(rect) {
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
+        }
+        let figure = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), Vec2::new(40.0, 20.0));
+        crew::figure(self.figure_of(&p.project)).paint(ui.painter(), figure, if open.is_some() { Pose::Sit } else { Pose::Sleep }, BG);
+        // From the right: the buttons, the time, then the title with what is left.
+        let inner = egui::Rect::from_min_max(egui::pos2(rect.left() + 54.0, rect.top()), rect.max);
+        let row = &mut ui.new_child(egui::UiBuilder::new().id_salt(("past", &p.key)).max_rect(inner).layout(Layout::right_to_left(Align::Center)));
+        row.spacing_mut().item_spacing.x = 10.0;
+        if let Some(s) = open {
+            if row.button(self.t("켜져 있어요", "Is open")).on_hover_text(self.open_tip(s)).clicked() {
+                self.go_to(s);
+            }
+        } else if p.is_there() {
+            let tip = format!("{}\n{}", p.folder, p.command());
+            if row.button(self.t("이어서 하기", "Go on")).on_hover_text(tip).clicked() {
+                let text = match services::run_in_terminal(&p.folder, &p.command()) {
+                    Ok(()) => self.t("터미널을 열었어요", "Opened a terminal").to_string(),
+                    Err(e) => format!("{} {e}", self.t("터미널을 열지 못했어요:", "Could not open a terminal:")),
+                };
+                *said = Some((p.key.clone(), text));
+            }
+            if quiet_button(row, self.t("명령 복사", "Copy command")) {
+                services::copy_text(&p.command());
+                *said = Some((p.key.clone(), self.t("복사했어요", "Copied").into()));
+            }
+        } else {
+            row.label(RichText::new(self.t("폴더가 없어졌어요", "The folder is gone")).size(12.5).color(FAINT)).on_hover_text(&p.folder);
+        }
+        let note = said.as_ref().filter(|(key, _)| *key == p.key).map(|(_, text)| text.clone());
+        row.label(RichText::new(note.clone().unwrap_or_else(|| fmt_ago(p.at, lang == Lang::Ko))).size(12.0).color(if note.is_some() { TEXT } else { FAINT }));
+        row.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let size = Vec2::new(130.0, 20.0);
+            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(size.x);
+                ui.add(egui::Label::new(RichText::new(&p.project).font(bold(13.5)).color(TEXT)).truncate());
+            });
+            ui.add(egui::Label::new(RichText::new(&p.title).size(13.0).color(DIM)).truncate()).on_hover_text(&p.title);
+        });
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {

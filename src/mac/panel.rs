@@ -3,10 +3,10 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
-use crate::card::{self, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, Press, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
 use crate::ask::CALM;
 use crate::crew::{self, Pose};
-use crate::menubar::ID_ALLOW;
+use crate::menubar::lets_go_on;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
@@ -152,6 +152,14 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
             fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
             let wide = width_of(t, 12.5, Weight::Bold);
             text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, TEXT, false);
+        }
+        Part::Pick { text: t, more } => {
+            fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            let line = |y: f64, h: f64| rect(INNER, y, w - 2.0 * INNER, h);
+            text(t, if more.is_empty() { line(0.0, h) } else { line(5.0, LINE) }, 12.5, Weight::Bold, TEXT, false);
+            if !more.is_empty() {
+                text(more, line(21.0, LINE), 11.5, Weight::Regular, DIM, false);
+            }
         }
         Part::Allow { text: t } => {
             fill(all, 6.0, if hot { TEXT } else { GOLD });
@@ -455,7 +463,7 @@ fn pick(id: &str) {
         return;
     }
     // This click may have been meant for what stood here a moment ago.
-    if id.starts_with(ID_ALLOW) && with(|p| p.moved.get()).flatten().is_some_and(|t| t.elapsed() < CALM) {
+    if lets_go_on(id) && with(|p| p.moved.get()).flatten().is_some_and(|t| t.elapsed() < CALM) {
         return;
     }
     let id = id.to_string();
@@ -495,6 +503,23 @@ pub fn toggle() {
             p.open();
         }
     });
+}
+
+/// The key that works everywhere: the first time the card, then whoever waits, and nobody closes it again.
+/// `false` without a menu bar item.
+pub fn by_key() -> bool {
+    if with(|p| p.button.borrow().is_none()).unwrap_or(true) {
+        return false;
+    }
+    match with(|p| card::press(&p.entries.borrow(), p.is_open.get())) {
+        Some(Press::Open(first)) => drop(with(|p| {
+            p.open();
+            p.mark(first.as_deref());
+        })),
+        Some(Press::Go(id)) => pick(&id),
+        Some(Press::Close) | None => close(),
+    }
+    true
 }
 
 /// The mouse button went up on the item, which takes the item's highlight away.

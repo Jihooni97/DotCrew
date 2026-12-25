@@ -36,6 +36,8 @@ const ANSWERED_FOR: Duration = Duration::from_secs(8);
 /// Longer texts are only shown in the window.
 const CARD_LINES: usize = 6;
 const CARD_COLUMNS: usize = 36;
+/// Larger letters than those of a command.
+const LABEL_COLUMNS: usize = 30;
 /// After something on screen has moved, a click may have been meant for what was there before.
 pub const CALM: Duration = Duration::from_millis(800);
 
@@ -53,10 +55,27 @@ pub struct Ask {
     pub call: String,
 }
 
+/// What the person has clicked.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub enum Said {
+    Allow,
+    Deny,
+    /// This option of a question, by its number.
+    Pick(usize),
+}
+
+/// A question with some answers to pick one from.
+#[derive(PartialEq, Eq, Debug)]
+pub struct Choice {
+    pub question: String,
+    /// What each says, and Claude's words about it.
+    pub options: Vec<(String, String)>,
+}
+
 /// What a waiting process answers to Claude Code.
 #[derive(Serialize, Deserialize)]
 struct Answer {
-    allow: bool,
+    said: Said,
     /// The request once more, so that an answer never fits another one.
     to: Ask,
 }
@@ -87,6 +106,32 @@ impl Ask {
             tool => format!("{tool}\n{}", serde_json::to_string_pretty(&self.input).unwrap_or_default()),
         };
         visible(all.trim_end())
+    }
+
+    /// The question, if this is one that a click can answer: a single one, with one answer to pick, and nothing
+    /// about it that DotCrew does not know how to show. The others stay in the terminal.
+    pub fn choice(&self) -> Option<Choice> {
+        let has_only = |v: &Value, keys: &[&str]| v.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
+        if self.tool != "AskUserQuestion" || !has_only(&self.input, &["questions"]) {
+            return None;
+        }
+        let [asked] = self.input.get("questions")?.as_array()?.as_slice() else { return None };
+        if !has_only(asked, &["question", "header", "options", "multiSelect"]) || asked.get("multiSelect").is_some_and(|m| *m != Value::Bool(false)) {
+            return None;
+        }
+        let options = asked.get("options")?.as_array()?;
+        let known = options.iter().all(|o| has_only(o, &["label", "description"]) && !text(o, "label").trim().is_empty());
+        let different = options.iter().map(|o| text(o, "label")).collect::<HashSet<_>>().len() == options.len();
+        let question = visible(text(asked, "question").trim());
+        (known && different && (2..=6).contains(&options.len()) && !question.is_empty())
+            .then(|| Choice { question, options: options.iter().map(|o| (visible(&text(o, "label")), visible(&text(o, "description")).replace('\n', " "))).collect() })
+    }
+
+    /// The question in lines for the small card. `None` if it has too much to read.
+    pub fn short_choice(&self) -> Option<(Vec<String>, Vec<(String, String)>)> {
+        let choice = self.choice()?;
+        let lines = wrap(&choice.question, CARD_COLUMNS);
+        (lines.len() <= CARD_LINES && choice.options.iter().all(|(label, _)| wrap(label, LABEL_COLUMNS).len() == 1)).then_some((lines, choice.options))
     }
 
     /// Claude's own words about it. Not a description to rely on, so it stands apart.
@@ -177,14 +222,16 @@ fn is_attended(attended: Option<&str>, started_from: Option<&str>) -> bool {
 fn read(input: &str, id: String) -> Option<Ask> {
     let v: Value = serde_json::from_str(input).ok()?;
     let tool = text(&v, "tool_name");
-    // These want more than a yes or no.
-    if text(&v, "hook_event_name") != "PermissionRequest" || tool.is_empty() || matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") {
+    if text(&v, "hook_event_name") != "PermissionRequest" || tool.is_empty() {
         return None;
     }
     let session = text(&v, "transcript_path");
     let helper = v.get("agent_id").and_then(Value::as_str).map(|a| Path::new(&session).with_extension("").join("subagents").join(format!("agent-{a}.jsonl")));
     let transcript = helper.filter(|h| h.is_file()).map_or_else(|| session.clone(), |h| h.to_string_lossy().into());
-    Some(Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), at: Utc::now(), call: String::new() })
+    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), at: Utc::now(), call: String::new() };
+    // These want more than a yes or no.
+    let is_plain = !matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
+    (is_plain || ask.choice().is_some()).then_some(ask)
 }
 
 fn age(file: &Path) -> Option<Duration> {
@@ -230,10 +277,20 @@ fn touch(file: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(file)?.set_modified(SystemTime::now())
 }
 
-/// What Claude Code reads as an answer.
-fn reply(allow: bool) -> String {
-    let decision = if allow { json!({"behavior": "allow"}) } else { json!({"behavior": "deny", "message": "The user denied this in DotCrew."}) };
-    json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}).to_string()
+/// What Claude Code reads as an answer. `None` if it does not fit the request.
+fn reply(ask: &Ask, said: &Said) -> Option<String> {
+    let decision = match (said, ask.choice()) {
+        (Said::Pick(i), Some(_)) => {
+            // As Claude wrote it, not as it is shown.
+            let of = |path: &str| ask.input.pointer(path)?.as_str().map(String::from);
+            let answers = json!({of("/questions/0/question")?: of(&format!("/questions/0/options/{i}/label"))?});
+            json!({"behavior": "allow", "updatedInput": {"questions": ask.input.get("questions")?, "answers": answers}})
+        }
+        (Said::Allow, None) => json!({"behavior": "allow"}),
+        (Said::Deny, None) => json!({"behavior": "deny", "message": "The user denied this in DotCrew."}),
+        _ => return None,
+    };
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}).to_string())
 }
 
 /// `DotCrew --ask`: waits for a click in the app. `None` leaves the question to Claude Code.
@@ -272,7 +329,7 @@ fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
     }
     let _ = std::fs::remove_file(&request);
     let _ = std::fs::remove_file(&answer);
-    found.filter(|a| a.to == ask).map(|a| reply(a.allow))
+    found.filter(|a| a.to == ask).and_then(|a| reply(&ask, &a.said))
 }
 
 fn runs(pid: u32) -> bool {
@@ -365,13 +422,13 @@ pub fn close() {
 }
 
 /// The person's click.
-pub fn answer(ask: &Ask, allow: bool) -> std::io::Result<()> {
-    answer_in(&folder(), ask, allow)
+pub fn answer(ask: &Ask, said: &Said) -> std::io::Result<()> {
+    answer_in(&folder(), ask, said)
 }
 
-fn answer_in(dir: &Path, ask: &Ask, allow: bool) -> std::io::Result<()> {
+fn answer_in(dir: &Path, ask: &Ask, said: &Said) -> std::io::Result<()> {
     let to = Ask { call: String::new(), ..ask.clone() };
-    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer { allow, to })?)
+    put(&dir.join(format!("{}.answer", ask.id)), &serde_json::to_string(&Answer { said: said.clone(), to })?)
 }
 
 impl Followed {
@@ -415,7 +472,7 @@ impl Followed {
 #[derive(Default)]
 pub struct Asks {
     pub open: Vec<Ask>,
-    answered: Vec<(Ask, bool, Instant)>,
+    answered: Vec<(Ask, Said, Instant)>,
     moved: Option<Instant>,
 }
 
@@ -435,17 +492,17 @@ impl Asks {
     }
 
     /// Returns whether the answer went out.
-    pub fn answer(&mut self, id: &str, allow: bool) -> bool {
+    pub fn answer(&mut self, id: &str, said: &Said) -> bool {
         let Some(i) = self.open.iter().position(|a| a.id == id) else { return false };
-        if allow && !self.is_calm() {
+        if *said != Said::Deny && !self.is_calm() {
             return false;
         }
-        if let Err(e) = answer(&self.open[i], allow) {
+        if let Err(e) = answer(&self.open[i], said) {
             eprintln!("could not answer: {e}");
             return false;
         }
         let ask = self.open.remove(i);
-        self.answered.push((ask, allow, Instant::now()));
+        self.answered.push((ask, said.clone(), Instant::now()));
         self.moved = Some(Instant::now());
         true
     }
@@ -461,9 +518,9 @@ impl Asks {
                 s.waiting_since = Some(ask.at);
                 s.moment = format!("ask {}", if ask.call.is_empty() { &ask.id } else { &ask.call });
                 s.ask = Some(ask.clone());
-            } else if let Some((ask, allow, _)) = self.answered.iter().find(|(a, ..)| a.session == s.key).filter(|_| s.status == Status::YourTurn) {
+            } else if let Some((ask, said, _)) = self.answered.iter().find(|(a, ..)| a.session == s.key).filter(|_| s.status == Status::YourTurn) {
                 s.status = Status::Working;
-                s.activity = if *allow { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
+                s.activity = if *said == Said::Allow { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
                 s.waiting_since = None;
                 s.moment.clear();
             }
@@ -482,9 +539,11 @@ pub fn demo(session: &str, tool: &str, input: Value) -> Ask {
 #[cfg(debug_assertions)]
 pub fn demo_all(sessions: &mut [Session]) {
     let long = json!({"command": "rm -rf dist && node scripts/build.mjs \\\n  --out dist --minify --sourcemap \\\n  --define NODE_ENV=production\ncp -R public/. dist/", "description": "Build the site from scratch"});
-    let requests = [("Bash", json!({"command": "npm run migrate -- --env staging --only payments,refunds"})), ("Bash", long)];
+    let options = json!([{"label": "PostgreSQL (추천)", "description": "이미 쓰고 있어서 새로 배울 게 없어요"}, {"label": "SQLite", "description": "파일 하나로 끝나지만 동시에 쓰기 어려워요"}, {"label": "나중에 정하기", "description": ""}]);
+    let question = ("AskUserQuestion", json!({"questions": [{"question": "주문 기록은 어디에 저장할까요?", "header": "저장소", "multiSelect": false, "options": options}]}));
+    let requests = [("Bash", json!({"command": "npm run migrate -- --env staging --only payments,refunds"})), ("Bash", long), question];
     let mut left = requests.into_iter();
-    for i in [0, 3] {
+    for i in [0, 3, 2] {
         let (Some(s), Some((tool, input))) = (sessions.get_mut(i), left.next()) else { continue };
         let ask = demo(&s.key, tool, input);
         Asks { open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), true);
@@ -551,9 +610,9 @@ mod tests {
         assert_eq!(all.iter().map(|a| (a.full(), a.call.as_str())).collect::<Vec<_>>(), [("ls".into(), "a"), ("pwd".into(), "b")]);
         // An answer to another request says nothing.
         let wrong = Ask { input: json!({"command": "rm -rf /"}), ..all[0].clone() };
-        answer_in(&desk.dir, &wrong, true).unwrap();
+        answer_in(&desk.dir, &wrong, &Said::Allow).unwrap();
         assert_eq!(first.join().unwrap(), None);
-        answer_in(&desk.dir, &all[1], false).unwrap();
+        answer_in(&desk.dir, &all[1], &Said::Deny).unwrap();
         let said: Value = serde_json::from_str(&second.join().unwrap().unwrap()).unwrap();
         assert_eq!(said.pointer("/hookSpecificOutput/decision/behavior"), Some(&json!("deny")));
         assert!(until(&mut desk, 0).is_empty());
@@ -626,8 +685,39 @@ mod tests {
         assert!(read("no json", "1".into()).is_none());
         assert!(is_attended(Some("1"), Some("cli")) && !is_attended(Some("0"), Some("cli")));
         assert!(is_attended(None, Some("claude-desktop")) && !is_attended(None, Some("sdk-cli")) && !is_attended(None, None));
-        let said = reply(true);
-        assert_eq!(said, r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+        assert_eq!(reply(&bash("ls"), &Said::Allow).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+    }
+
+    #[test]
+    fn a_question_with_answers_to_pick() {
+        let question = json!({"questions": [{"question": "Which\u{200B} one?", "header": "Drink", "multiSelect": false, "options": [{"label": "Tea", "description": "Green"}, {"label": "Coffee\u{200B}", "description": ""}]}]});
+        let ask = demo("s", "AskUserQuestion", question.clone());
+        let choice = ask.choice().unwrap();
+        assert_eq!((choice.question.as_str(), choice.options[1].0.as_str(), choice.options[0].1.as_str()), ("Which<U+200B> one?", "Coffee<U+200B>", "Green"));
+        assert_eq!(ask.short_choice().unwrap().0, ["Which<U+200B> one?"]);
+
+        // The answer has the words that Claude wrote.
+        let said: Value = serde_json::from_str(&reply(&ask, &Said::Pick(1)).unwrap()).unwrap();
+        let input = said.pointer("/hookSpecificOutput/decision/updatedInput").unwrap();
+        assert_eq!((input.get("questions"), input.pointer("/answers/Which\u{200B} one?")), (question.get("questions"), Some(&json!("Coffee\u{200B}"))));
+        assert_eq!((reply(&ask, &Said::Pick(2)), reply(&ask, &Said::Allow), reply(&ask, &Said::Deny), reply(&bash("ls"), &Said::Pick(0))), (None, None, None, None));
+
+        // What one click cannot answer, or what cannot be shown, stays in the terminal.
+        let with = |path: &str, v: Value| {
+            let mut q = question.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            match q.pointer_mut(parent).unwrap() {
+                Value::Array(a) => a.push(v),
+                o => drop(o.as_object_mut().unwrap().insert(key.into(), v)),
+            }
+            demo("s", "AskUserQuestion", q)
+        };
+        let first = question["questions"][0].clone();
+        for (path, v) in [("/questions/1", first), ("/questions/0/multiSelect", json!(true)), ("/questions/0/options/2", json!({"label": "Tea"})), ("/questions/0/options/0/preview", json!("x")), ("/more", json!(1)), ("/questions/0/options", json!([]))] {
+            assert_eq!(with(path, v).choice(), None, "{path}");
+        }
+        let long = with("/questions/0/options/2", json!({"label": "x".repeat(31)}));
+        assert!(long.choice().is_some() && long.short_choice().is_none(), "this needs the window");
     }
 
     #[test]
@@ -668,8 +758,8 @@ mod tests {
         // Something has just moved: a click could have been meant for another question.
         asks.take(vec![]);
         asks.take(vec![ask.clone()]);
-        assert!(!asks.is_calm() && !asks.answer(&ask.id, true));
+        assert!(!asks.is_calm() && !asks.answer(&ask.id, &Said::Allow));
         asks.moved = Some(Instant::now() - CALM);
-        assert!(asks.is_calm() && !asks.answer("unknown", true));
+        assert!(asks.is_calm() && !asks.answer("unknown", &Said::Allow));
     }
 }

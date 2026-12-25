@@ -194,6 +194,18 @@ pub fn hide_app() {
     }
 }
 
+/// The key that works everywhere was pressed.
+pub fn by_key() {
+    let at = TRAY.with(|t| t.try_borrow().ok()?.as_ref()?.item.rect());
+    match at {
+        Some(rect) => {
+            let (left, top) = (rect.position.x as i32, rect.position.y as i32);
+            panel::by_key(RECT { left, top, right: left + rect.size.width as i32, bottom: top + rect.size.height as i32 });
+        }
+        None => show_app(),
+    }
+}
+
 /// Like "Quit" on the card. For the setup program, from another thread.
 pub fn quit_app() {
     QUIT.store(true, Ordering::Relaxed);

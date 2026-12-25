@@ -135,6 +135,13 @@ fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
             pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
             pen.middle(text, all, TEXT);
         }
+        Part::Pick { text, more } => {
+            pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            pen.text(text, if more.is_empty() { line } else { area(INNER, 5.0, line.w, LINE) }, 12.5, true, TEXT, false);
+            if !more.is_empty() {
+                pen.text(more, area(INNER, 21.0, line.w, LINE), 11.5, false, DIM, false);
+            }
+        }
         Part::Allow { text } => {
             pen.fill(all, 6.0, if hot { TEXT } else { GOLD });
             pen.middle(text, all, ON_GOLD);

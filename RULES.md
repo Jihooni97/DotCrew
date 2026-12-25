@@ -43,6 +43,11 @@ When the terminal of a session is closed, it stops working and asking at once. C
 process works on which session (`~/.claude/sessions`), so that is certain. Notes from another system, such as a
 container, are left alone.
 
+- A shell can turn into Claude Code (`exec claude`) and keeps its process number. So the command of a process is
+  read again each time, not only when it is new.
+- A session whose terminal was closed before DotCrew started has no note any more. It counts as ended if every
+  agent process in its folder has a note and none of them names it.
+
 Known limits:
 
 - A tool that is slower than its limit looks like a question until its result arrives.
@@ -59,6 +64,23 @@ Known limits:
 - Files in folders for temporary files and in `.claude` do not count, unless the project is there.
 - If nothing is known, nothing is shown, never "no changes". Codex writes its patches in the middle of
   scripts, so its sessions show none.
+
+## Finished work that nobody has looked at (`src/seen.rs`)
+
+- A finished turn gets a star until the person opens its session or its project, clicks its notification, or
+  writes the next request. Such a session stays in the list as long as its process runs, for seven days at most.
+- Only turns that took longer than the chosen time for notifications count, not those that the person stopped,
+  and nothing from before the version that has brought this.
+- "Mark until I have looked" in the settings turns it off.
+
+## Past sessions (`src/past.rs`)
+
+- The newest 600 transcripts are read when the search opens, of each only the start and the end. Sessions of
+  helpers and of programs (`claude -p`, `codex exec`) are left out.
+- The search looks at the title, the project and the first request, and needs every word.
+- "Go on" opens a terminal in the folder of the session and runs `claude --resume <id>` or `codex resume <id>`.
+  On a Mac this goes through a small script in DotCrew's own folder, which deletes itself. For a session that is
+  still open there is no such button. If the folder is gone, only the command can be copied.
 
 ## Cowork (`src/cowork.rs`)
 
@@ -110,7 +132,11 @@ A session with working helpers is working. When a helper asks something, its ses
 - Tried with Claude Code 2.1.357 on 2026-12-24: the hook `PermissionRequest` runs while the terminal asks as
   well. Its answer counts like a key there. If the person answers in the terminal first, the hook goes on
   running, so DotCrew looks into the transcript for the result and takes its question back.
-- Questions with several answers and plans to review stay in the terminal.
+- A question with answers to pick from (`AskUserQuestion`) can be answered as well: the hook sends the questions
+  back with the picked answer, as Claude Code's documentation describes. Tried with a real one on 2026-12-25. Only
+  if it is a single question with one answer to pick, and nothing in it that DotCrew cannot show, such as a
+  preview. Several questions at once, several answers, answers in one's own words and plans to review stay in
+  Claude Code. DotCrew never picks an answer itself.
 - The hook says nothing, and Claude Code asks as always, if the app does not run, if nobody sits in front of the
   terminal (`claude -p`), or after 55 minutes.
 - An answer belongs to one request with its whole content. If that has changed or gone, the click does nothing.
@@ -118,7 +144,7 @@ A session with working helpers is working. When a helper asks something, its ses
   neither can. After a gap of 5 s or more, each gives the other time again, so the question stays. Claude Code
   itself ends the wait after an hour; whether sleep counts for that is not known. Then the session still
   shows as waiting, and only the buttons are gone.
-- "Allow" does nothing in the first 0.8 s after a question appears or moves, so a click meant for something else
+- "Allow" and the answers to a question do nothing in the first 0.8 s after a question appears or moves, so a click meant for something else
   cannot hit it.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
 
@@ -209,6 +235,9 @@ more agents. It stands still when macOS is set to reduce motion.
 - It opens without bringing the window to the front, also while the window is hidden.
 - While the item is in the menu bar, closing the window and Command-Q only hide the app. "Quit" on the card,
   in the app's menu or in the Dock ends it. Without the item, Command-Q quits.
+- A shortcut for the whole computer can open it (`src/hotkey.rs`), off at first. Pressed again, it goes to the
+  first session that waits, or closes the card if none does. If another program has the shortcut, the settings
+  say so.
 - `DotCrew --screenshot-card card.png` draws it into a file.
 - On Windows a right click on the icon opens the same card, and a left click the window (`src/board.rs`,
   `src/win/panel.rs`). It stands next to the icon, inside of the screen, and gets smaller if many sessions
@@ -233,6 +262,9 @@ works or is done, closed eyes rest.
   reduce motion. "Show the room" in the settings turns it off.
 - Outside the window it is spring from March, summer from June, autumn from September and winter from
   December, as in the north. From 15 to 26 December there is a tree. "Seasons" in the settings turns this off.
+- Finished work brings things into the room (`src/grown.rs`): a plant at 10 pieces of work, a shelf at 40, a rug
+  at 120, a cat at 300, a big plant at 700 and a clock at 1500. A piece of work is the same as for the day. The
+  count goes back seven days at first and never goes down. "The room grows" in the settings turns this off.
 - A click on a figure in the room opens its project; a click on one in the list changes how it looks.
 - The state never shows as a filled background. Fire red is for "your turn" only: the button, the question
   mark, the number on the left and the time on the card.

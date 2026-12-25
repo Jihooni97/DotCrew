@@ -218,6 +218,13 @@ fn for_address(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// Opens a new terminal window in this folder and runs the command there. It stays open afterwards.
+pub fn run_in_terminal(folder: &str, command: &str) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    Command::new("cmd.exe").arg("/k").args(command.split(' ')).current_dir(folder).creation_flags(CREATE_NEW_CONSOLE).spawn().map(drop)
+}
+
 /// Show a file in Explorer.
 pub fn show_file(file: &Path) {
     use std::os::windows::process::CommandExt;

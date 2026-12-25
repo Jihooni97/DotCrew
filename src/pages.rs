@@ -7,6 +7,7 @@ use crate::crew;
 use crate::day::{self, Day};
 use crate::budget;
 use crate::limits::{Asked, Limits};
+use crate::hotkey::Shortcut;
 use crate::monitor::{fmt_tokens, span, Agent, Snapshot};
 use crate::notify;
 use crate::pixels::{self, Counts, Lights, Pixel};
@@ -265,15 +266,15 @@ impl DeckApp {
     /// The day as a picture, just as it is saved.
     fn day_part(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let lang = self.settings.language;
-        let season = self.season();
-        let now = (self.day(snap), lang, self.settings.day_names, season);
+        let decor = self.decor();
+        let now = (self.day(snap), lang, self.settings.day_names, decor);
         // Whole minutes are enough: every new look at the sessions moves the seconds a little.
         let same = |a: &Day, b: &Day| {
             let short = |d: &Day| (d.date, d.done(), d.asked, (d.waited / 60.0) as u64, d.projects.iter().map(|p| (p.name.clone(), (p.secs / 60.0) as u64)).collect::<Vec<_>>());
             short(a) == short(b)
         };
         if self.day_shown.as_ref().is_none_or(|((d, l, n, s), _)| !same(d, &now.0) || (*l, *n, *s) != (now.1, now.2, now.3)) {
-            let img = now.0.picture(lang, now.2, season, |p| self.figure_of(p));
+            let img = now.0.picture(lang, now.2, decor, |p| self.figure_of(p));
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
             let tex = ui.ctx().load_texture("day", image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)));
             self.day_shown = Some((now, tex));
@@ -288,7 +289,7 @@ impl DeckApp {
         let mut names = self.settings.day_names;
         ui.horizontal(|ui| {
             if ui.button(tr(lang, "그림으로 저장", "Save as a picture")).clicked() {
-                let saved = day::save(&day.picture(lang, names, season, |p| self.figure_of(p)), day.date);
+                let saved = day::save(&day.picture(lang, names, decor, |p| self.figure_of(p)), day.date);
                 if let Ok(file) = &saved {
                     services::show_file(file);
                 }
@@ -313,6 +314,10 @@ impl DeckApp {
     pub fn stats_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         self.day_part(ui, snap);
         let lang = self.settings.language;
+        if self.settings.grows {
+            ui.label(RichText::new(self.store.grown.text(lang)).size(12.5).color(DIM));
+            ui.add_space(8.0);
+        }
         let s = &snap.stats;
         let week = s.week();
         ui.columns(3, |cols| {
@@ -669,6 +674,7 @@ impl DeckApp {
         let asks_before = self.settings.answer_here;
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
+        let key_taken = self.keys.is_taken();
         let s = &mut self.settings;
         let switch = |ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str| row(ui, title, sub, |ui| ui.checkbox(value, "").changed());
         ui.columns(2, |cols| {
@@ -676,6 +682,8 @@ impl DeckApp {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
                 changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
                 changed |= switch(ui, &mut s.seasons, tr(lang, "계절 꾸미기", "Seasons"), tr(lang, "난롯가 방 창밖에 눈이 오고 꽃잎이 날려요. 성탄절 무렵엔 트리도 놓여요", "Snow, petals and leaves outside the window of the room, and a tree around Christmas"));
+                changed |= switch(ui, &mut s.grows, tr(lang, "함께 크는 방", "The room grows"), tr(lang, "끝낸 일이 쌓이면 방에 화분, 선반, 고양이가 생겨요", "Finished work brings plants, a shelf and a cat into the room"));
+                changed |= switch(ui, &mut s.keep_finished, tr(lang, "확인할 때까지 표시해 두기", "Mark until I have looked"), tr(lang, "새로 끝난 일은 열어 볼 때까지 목록에 남아 있어요", "Finished work stays in the list until you open it"));
                 changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
                 changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
                 if self.has_wsl {
@@ -708,10 +716,22 @@ impl DeckApp {
                     here("누르면 물어보는 바로 그 탭이 앞으로 와요 (Terminal, iTerm). 다른 앱은 앱만 앞으로 와요. macOS가 한 번 허락을 물어요", "누르면 물어보는 창이 앞으로 와요. 끄면 프로젝트를 열어요"),
                     here("A click brings the very tab to the front (Terminal, iTerm), or else its app. macOS asks once whether it may", "A click brings its window to the front. Off: it opens the project"),
                 ));
+                changed |= row(ui, tr(lang, "카드 여는 단축키", "Key for the card"), tr(lang, "어디서나 카드를 열어요. 한 번 더 누르면 기다리는 세션으로 가요", "Opens the card from anywhere. Press it again to go to whoever waits"), |ui| {
+                    let mut c = false;
+                    egui::ComboBox::from_id_salt("shortcut").selected_text(s.shortcut.name(lang)).show_ui(ui, |ui| {
+                        for k in Shortcut::ALL {
+                            c |= ui.selectable_value(&mut s.shortcut, k, k.name(lang)).changed();
+                        }
+                    });
+                    c
+                });
+                if key_taken {
+                    ui.label(RichText::new(tr(lang, "다른 프로그램이 이 단축키를 쓰고 있어요. 다른 것을 골라 주세요", "Another program uses this key. Please choose another one")).size(11.0).color(WARN));
+                }
                 changed |= switch(ui, &mut s.answer_here, tr(lang, "여기서 허락, 거절하기", "Allow and deny here"), tr(
                     lang,
-                    "Claude Code의 허락 질문에 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
-                    "Answer Claude Code's permission questions on the card and in the window. The terminal goes on asking as well",
+                    "Claude Code가 허락을 묻거나 고를 답을 주면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
+                    "Answer Claude Code's permission questions, and questions with answers to pick, on the card and in the window. The terminal goes on asking as well",
                 ));
                 if s.answer_here {
                     let text = tr(

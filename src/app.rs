@@ -61,9 +61,13 @@ pub struct DeckApp {
     pub tab: Tab,
     /// Sessions that show more than one line.
     pub details: HashSet<String>,
+    /// Sessions whose mark went because the person opened them in the list. They stay in place until they are closed.
+    pub reading: HashSet<String>,
     /// The room as it was drawn last: its guests, width and moment.
-    pub room: Option<((Vec<crate::room::Guest>, usize, crate::room::Season, u64), egui::TextureHandle)>,
+    pub room: Option<((Vec<crate::room::Guest>, usize, crate::room::Decor, u64), egui::TextureHandle)>,
     pub news: News,
+    /// The search for past sessions, while it stands in the place of the list.
+    pub finding: Option<crate::past::Finding>,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
     /// There is a Linux in this Windows.
@@ -74,7 +78,7 @@ pub struct DeckApp {
     pub next_link_check: f64,
     pub waited_saved: Instant,
     /// The picture of the day as it was drawn last, and what came of saving it.
-    pub day_shown: Option<((Day, Lang, bool, crate::room::Season), egui::TextureHandle)>,
+    pub day_shown: Option<((Day, Lang, bool, crate::room::Decor), egui::TextureHandle)>,
     pub day_saved: Option<Result<PathBuf, String>>,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
@@ -90,6 +94,7 @@ pub struct DeckApp {
     pub applied_on_top: Option<bool>,
     pub last_title: String,
     pub menu_bar: MenuBar,
+    pub keys: crate::hotkey::Keys,
     /// Drawn characters, kept as textures.
     pub art: HashMap<ArtKey, egui::TextureHandle>,
     pub quitting: bool,
@@ -180,6 +185,8 @@ impl DeckApp {
             },
             // Pictures of the sample sessions can show one of them open.
             details: std::env::var("DOTCREW_DETAILS").ok().filter(|_| cfg!(debug_assertions)).into_iter().collect(),
+            reading: HashSet::new(),
+            finding: demo_finding(),
             room: None,
             news: News::default(),
             openers: services::openers(),
@@ -201,6 +208,7 @@ impl DeckApp {
             applied_on_top: None,
             last_title: String::new(),
             menu_bar: MenuBar::new(&cc.egui_ctx),
+            keys: Default::default(),
             art: HashMap::new(),
             quitting: false,
             updated,
@@ -265,16 +273,30 @@ impl DeckApp {
         if !self.settings.go_to_terminal {
             snap.sessions.iter_mut().for_each(|s| s.host = None);
         }
+        // Sample sessions have their marks already.
+        if !cfg!(debug_assertions) || std::env::var_os("DOTCREW_DEMO").is_none() {
+            self.store.seen.apply(&mut snap.sessions, &self.settings, |key| self.reading.contains(key), Utc::now().timestamp_millis());
+        }
         snap
     }
 
-    /// The person allows or denies a request. Only a click gets here.
-    pub fn answer(&self, id: &str, allow: bool) {
-        self.shared.lock().unwrap().asks.answer(id, allow);
+    /// The person allows or denies a request, or answers a question. Only a click gets here.
+    pub fn answer(&self, id: &str, said: &crate::ask::Said) {
+        self.shared.lock().unwrap().asks.answer(id, said);
+    }
+
+    /// The person has seen what these sessions have done.
+    pub fn look_at(&mut self, sessions: &[monitor::Session]) {
+        let now = Utc::now().timestamp_millis();
+        let marked = sessions.iter().filter(|s| self.store.seen.look(s, now)).count();
+        if marked > 0 && self.shot_path.is_none() {
+            self.store.save();
+        }
     }
 
     /// Where the session waits for the person, or else its project.
-    pub fn go_to(&self, s: &monitor::Session) {
+    pub fn go_to(&mut self, s: &monitor::Session) {
+        self.look_at(std::slice::from_ref(s));
         match &s.host {
             Some(host) => crate::jump::go(host.pid, s.project_path.clone()),
             None => services::open_project(&s.project_path, &self.settings.opener),
@@ -359,6 +381,15 @@ impl DeckApp {
             return;
         }
         self.announce_update();
+        if self.store.seen.begin(Utc::now().timestamp_millis()) {
+            self.store.save();
+        }
+        if self.store.grown.look(&snap.stats.done, crate::transcript::day(Utc::now())) {
+            self.store.save();
+        }
+        for key in crate::seen::take_clicked() {
+            self.look_at(&snap.sessions.iter().filter(|s| s.key == key).cloned().collect::<Vec<_>>());
+        }
         if snap.scanned_at.is_some() {
             self.announce_limits(&snap);
             self.announce_day(&snap);
@@ -392,6 +423,7 @@ impl DeckApp {
         });
         self.menu_bar.update(model);
         self.menu_bar.update_quit_key(self.settings.language);
+        self.keys.set(self.settings.shortcut);
         for a in self.menu_bar.take_actions() {
             match a {
                 menubar::Action::ShowWindow => menubar::show_app(),
@@ -410,7 +442,7 @@ impl DeckApp {
                         self.go_to(s);
                     }
                 }
-                menubar::Action::Answer(id, allow) => self.answer(&id, allow),
+                menubar::Action::Answer(id, said) => self.answer(&id, &said),
                 menubar::Action::ShowAsk => {
                     self.tab = Tab::Sessions;
                     menubar::show_app();
@@ -531,6 +563,15 @@ impl DeckApp {
             std::process::exit(2);
         }
     }
+}
+
+/// The search, to look at in a debug build with DOTCREW_FIND=1 or some words.
+fn demo_finding() -> Option<crate::past::Finding> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("DOTCREW_FIND").is_some() {
+        return Some(crate::past::demo(std::env::var("DOTCREW_LANG").is_ok_and(|l| l == "ko")));
+    }
+    None
 }
 
 /// A step of an update to look at in a debug build: open, loading, placing, network, signature, place or start.
