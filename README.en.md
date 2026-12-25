@@ -19,11 +19,16 @@
   waiting terminal or app to the front.
 - **Titles** tell the sessions of one project apart.
 - **What came of it**: when Claude Code is done, how many files and lines changed, and how the answer starts.
+  A star stays on finished work until you have looked at it.
+- **Past sessions**: find one by its title, project or first question, and go on with it in a terminal.
+- **A shortcut** for the card, if you choose one: it opens from anywhere, and goes to the session that waits.
 - **Limits** of your subscription, in percent, for Codex and Claude Code, and around when they run out at this
   pace. A notice comes at 80% and 95% and when they are free again.
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 - **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
+  When Claude asks a question with answers to pick from, you pick one there too.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
+  Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day by the fire**: what got done, the busiest project and how long the agents waited for you, as one
   picture. One notice in the evening tells about it, and you can save it without the project names.
 
@@ -65,7 +70,7 @@ Download the setup program from the [web page](https://jihooni97.github.io/DotCr
 needs no administrator. The trial is not signed, so Windows may say that it protected your PC: click **More
 info**, then **Run anyway**. To remove DotCrew, use the list of installed apps in the Windows settings. There
 is also a zip for those who do not want to install anything. Sessions inside of WSL show up too; the limits,
-answers from the card and going to the terminal only work for sessions on Windows itself.
+answers from the card, going to the terminal and past sessions only work for sessions on Windows itself.
 
 ### Claude limits
 
