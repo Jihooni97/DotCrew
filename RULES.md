@@ -47,6 +47,9 @@ container, are left alone.
   each scan reads the names of all processes, and the command and folder of those that are new, less than 10 s old,
   agents, or different from the last time. About once a minute it reads all of them. Reading every command every two
   seconds took most of the work of the whole app.
+- In a terminal of an administrator, Windows hides the folder and the command of a process from DotCrew. There the
+  note of Claude Code names the folder. Codex writes no such note, so nobody knows whether its session is still open.
+  `scripts/windows/admin.ps1` tries this on GitHub's computer.
 - A session whose terminal was closed before DotCrew started has no note any more. It counts as ended if every
   agent process in its folder has a note and none of them names it.
 
@@ -161,6 +164,8 @@ A session with working helpers is working. When a helper asks something, its ses
 - It stands above the list, so a question of an agent can be answered while it is open.
 - macOS is asked for notifications only at the second scene or at the end, not at the start of the app. macOS asks
   a person only once.
+- On Windows the first scene also tells how to take the icon out from behind the "^", until Windows 11 has written
+  down that the person did (`Control Panel\NotifyIconSettings`). DotCrew only reads this: the choice is theirs.
 - `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
 

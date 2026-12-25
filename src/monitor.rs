@@ -346,8 +346,8 @@ impl CodexTitles {
 #[derive(Default)]
 struct Owners {
     known: HashMap<String, Owner>,
-    /// The processes whose notes are there now.
-    noted: HashSet<u32>,
+    /// The processes whose notes are there now, and the folder in each note.
+    noted: HashMap<u32, String>,
     /// Sessions in a container, about which nothing is known here.
     elsewhere: HashSet<String>,
 }
@@ -386,7 +386,7 @@ impl Owners {
                 let owner = Owner { pid, started: number("startedAt").map(|ms| ms / 1000), asks_since: None };
                 let there = runs(&owner);
                 if there {
-                    self.noted.insert(pid);
+                    self.noted.insert(pid, text("cwd").unwrap_or_default().into());
                 }
                 if there || !self.known.contains_key(id) {
                     let asks = text("status") == Some("waiting") && text("waitingFor").is_some_and(|w| QUESTIONS.contains(&w));
@@ -405,13 +405,19 @@ impl Owners {
     /// Every agent in the folder says which session it works on, and none names this one: it had been closed before
     /// DotCrew was started. A note follows its process to another session, also after `/clear`.
     fn is_left(&self, id: &str, agents: &[u32]) -> bool {
-        !agents.is_empty() && agents.iter().all(|a| self.noted.contains(a)) && !self.known.contains_key(id) && !self.elsewhere.contains(id)
+        !agents.is_empty() && agents.iter().all(|a| self.noted.contains_key(a)) && !self.known.contains_key(id) && !self.elsewhere.contains(id)
     }
 
     /// The process that shows a question of this session right now, and since when.
     fn asking(&self, id: &str, runs: impl Fn(&Owner) -> bool) -> Option<(u32, DateTime<Utc>)> {
         self.known.get(id).filter(|o| runs(o)).and_then(|o| Some((o.pid, o.asks_since?)))
     }
+}
+
+/// Whether the process of this note is still there.
+fn runs(sys: &sysinfo::System, o: &Owner) -> bool {
+    let Some(p) = sys.process(sysinfo::Pid::from_u32(o.pid)) else { return false };
+    o.started.map_or_else(|| agent_of(p) == Some(Agent::Claude), |at| p.start_time() as i64 <= at)
 }
 
 /// How long after a call the question came up, if the call can be what the question is about.
@@ -503,8 +509,14 @@ impl Monitor {
         &self.agents
     }
 
+    #[cfg(all(test, unix))]
     fn processes(&mut self) -> Processes {
         self.look_at_processes();
+        self.sort_processes()
+    }
+
+    /// Finds the agents among the processes. The notes of Claude Code have to be read before.
+    fn sort_processes(&mut self) -> Processes {
         // Codex starts helpers with names like "codex-linux-sandbox".
         let helps = |p: &sysinfo::Process| p.name().to_string_lossy().to_lowercase().starts_with("codex-");
         self.agents = self.sys.processes().iter().filter(|(_, p)| agent_of(p).is_some() || helps(p)).map(|(pid, _)| pid.as_u32()).collect();
@@ -516,6 +528,17 @@ impl Monitor {
             let asks_login = p.cmd().iter().any(|a| a == "auth" || a == "login");
             if let (Some(folder), false) = (p.cwd(), asks_login) {
                 agents.insert(*pid, (agent, folder_key("", &folder.to_string_lossy())));
+            }
+        }
+        // In a terminal of an administrator a process hides its folder and its command from us, but it can still
+        // write a note about itself. This goes for Claude Code only.
+        for (pid, folder) in self.owners.noted.iter().filter(|(_, f)| !f.is_empty()) {
+            let hides = self.sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| p.cwd().is_none());
+            if hides {
+                agents.insert(sysinfo::Pid::from_u32(*pid), (Agent::Claude, folder_key("", folder)));
+                if !self.agents.contains(pid) {
+                    self.agents.push(*pid);
+                }
             }
         }
         for (pid, key) in &agents {
@@ -607,16 +630,15 @@ impl Monitor {
             self.codex_titles.refresh(&home.join(".codex/session_index.jsonl"));
         }
 
+        self.look_at_processes();
+        let sys = &self.sys;
+        self.owners.refresh(home, |o| runs(sys, o));
         // Newest first: of the sessions in one folder, as many are open as agents run there.
-        let mut processes = self.processes();
+        let mut processes = self.sort_processes();
         for (distro, known) in linux.iter().filter(|(_, k)| k.awake) {
             processes.add_linux(distro, &known.look.processes);
         }
-        let runs = |o: &Owner| {
-            let Some(p) = self.sys.process(sysinfo::Pid::from_u32(o.pid)) else { return false };
-            o.started.map_or_else(|| agent_of(p) == Some(Agent::Claude), |at| p.start_time() as i64 <= at)
-        };
-        self.owners.refresh(home, runs);
+        let runs = |o: &Owner| runs(&self.sys, o);
         let mut left = processes.count.clone();
         let mut sessions = Vec::new();
         let mut helpers: HashMap<String, Vec<Session>> = HashMap::new();
@@ -1199,6 +1221,58 @@ mod tests {
         // It is remembered when the note is tidied away.
         std::fs::remove_dir_all(&notes).unwrap();
         assert_eq!(names(&mon.scan_in(&home, &HashMap::new(), true, true, true)), ["done", "two"]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Claude Code in a terminal of an administrator. The first process of the system hides its folder from us too.
+    #[test]
+    fn a_process_that_hides_its_folder_says_it_in_a_note() {
+        let home = std::env::temp_dir().join(format!("dotcrew-hides-{}", std::process::id()));
+        let (project, notes) = (home.join(".claude/projects/-u-App"), home.join(".claude/sessions"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(project.join("one.jsonl"), answer("a", "/u/App")).unwrap();
+        let pid = if cfg!(windows) { 4 } else { 1 };
+        let mut mon = Monitor::new();
+        mon.look_at_processes();
+        assert!(mon.sys.process(sysinfo::Pid::from_u32(pid)).is_some_and(|p| p.cwd().is_none()));
+        let mut open = || {
+            let snap = mon.scan_in(&home, &HashMap::new(), true, true, true);
+            (snap.sessions.iter().filter(|s| s.open).count(), mon.agents().contains(&pid))
+        };
+        assert_eq!(open(), (0, false));
+        let note = |more: &str| std::fs::write(notes.join(format!("{pid}.json")), note_of("one").replace('}', &format!(",\"startedAt\":{}{more}}}", Utc::now().timestamp_millis()))).unwrap();
+        note("");
+        assert_eq!(open(), (0, false), "the note does not name a folder");
+        note(",\"cwd\":\"/u/App\"");
+        assert_eq!(open(), (1, true));
+        std::fs::remove_file(notes.join(format!("{pid}.json"))).unwrap();
+        assert_eq!(open(), (0, false), "it has ended");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// scripts/windows/admin.ps1 starts "claude.exe" as an administrator, and this without the rights of one.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn an_agent_of_an_administrator_is_seen() {
+        let folder = std::env::var("DOTCREW_ADMIN").unwrap();
+        let home = std::env::temp_dir().join(format!("dotcrew-admin-{}", std::process::id()));
+        let (project, notes) = (home.join(".claude/projects/-u-App"), home.join(".claude/sessions"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(project.join("one.jsonl"), answer("a", &folder.replace('\\', "\\\\"))).unwrap();
+        let mut mon = Monitor::new();
+        mon.look_at_processes();
+        let agent = mon.sys.processes().values().find(|p| agent_of(p) == Some(Agent::Claude)).expect("the agent");
+        let pid = agent.pid().as_u32();
+        println!("agent {pid} folder {:?} command {:?} started {}", agent.cwd(), agent.cmd(), agent.start_time());
+        assert!(agent.cwd().is_none(), "it hides nothing, so this proves nothing");
+        let mut open = || mon.scan_in(&home, &HashMap::new(), true, true, true).sessions.iter().any(|s| s.open);
+        assert!(!open(), "without a note nobody can know");
+        let cwd = serde_json::to_string(&folder).unwrap();
+        std::fs::write(notes.join(format!("{pid}.json")), note_of("one").replace('}', &format!(",\"startedAt\":{},\"cwd\":{cwd}}}", Utc::now().timestamp_millis()))).unwrap();
+        assert!(open());
         std::fs::remove_dir_all(&home).unwrap();
     }
 

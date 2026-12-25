@@ -1,21 +1,23 @@
 {
-  "version": "0.1.10",
+  "version": "0.1.11",
   "mac": {
     "ko": [
-      "CPU를 훨씬 적게 써요. 메뉴 막대 반짝임을 끄면 전의 3분의 1쯤이에요",
-      "화면이 꺼져 있으면 메뉴 막대의 반짝임도 쉬어요"
+      "이번에는 Windows에서 고친 것뿐이라 Mac에서 달라지는 것은 없어요"
     ],
     "en": [
-      "Uses much less of the processor: without the glitter in the menu bar, about a third of before",
-      "While the screen is off, the glitter in the menu bar rests too"
+      "Only Windows has changes this time; nothing is different on a Mac"
     ]
   },
   "windows": {
     "ko": [
-      "프로그램 목록을 두 번 읽던 것을 한 번만 읽어서 CPU를 덜 써요"
+      "관리자 권한 터미널에서 켠 Claude Code도 켜진 세션으로 알아봐요",
+      "처음 안내에서 시계 옆 ^ 안에 숨은 아이콘을 꺼내는 방법을 알려 줘요",
+      "처음 안내의 틀린 설명을 고쳤어요: 아이콘을 왼쪽 클릭하면 창, 오른쪽 클릭하면 카드가 열려요"
     ],
     "en": [
-      "Uses less of the processor, as it reads the list of programs once instead of twice"
+      "Knows that Claude Code is open in a terminal of an administrator, too",
+      "The first steps show how to take the icon out from behind the ^ next to the clock",
+      "Fixed a mistake in the first steps: click the icon for the window, right-click it for the card"
     ]
   }
 }

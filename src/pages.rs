@@ -749,8 +749,8 @@ impl DeckApp {
                 });
                 changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, here("메뉴 막대에 두기", "작업 표시줄에 두기"), here("Keep in the menu bar", "Keep in the taskbar")), tr(
                     lang,
-                    here("창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 끌 때는 그 아이콘을 오른쪽 클릭하고 종료를 눌러요"),
-                    here("Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit", "Goes on watching next to the clock after you close the window. To quit, right-click that icon, then Quit"),
+                    here("창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 안 보이면 ^ 안에 있으니 밖으로 끌어다 놓으세요. 끌 때는 오른쪽 클릭하고 종료를 눌러요"),
+                    here("Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit", "Goes on watching next to the clock after you close the window. If the icon is not there, drag it out from behind the ^. To quit, right-click it, then Quit"),
                 ));
                 changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
                 changed |= switch(ui, &mut s.look_for_updates, tr(lang, "새 버전 알려 주기", "Tell me about new versions"), tr(

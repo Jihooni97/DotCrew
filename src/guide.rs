@@ -4,6 +4,7 @@
 use crate::app::{DeckApp, Tab};
 use crate::claude_link;
 use crate::hotkey::Shortcut;
+use crate::menubar;
 use crate::monitor::Snapshot;
 use crate::notify;
 use crate::settings::{here, tr, Lang};
@@ -175,10 +176,23 @@ impl DeckApp {
         says(ui, &found(snap.scanned_at.map(|_| snap.sessions.len()), lang));
         let stays = tr(
             lang,
-            here("창을 닫아도 메뉴 막대에서 계속 지켜봐요. 거기 있는 그림을 누르면 카드가 열려요.", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 아이콘을 누르면 카드가 열려요."),
-            here("After you close the window I go on watching from the menu bar. A click on the figure there opens the card.", "After you close the window I go on watching next to the clock. A click on the icon there opens the card."),
+            here("창을 닫아도 메뉴 막대에서 계속 지켜봐요. 거기 있는 그림을 누르면 카드가 열려요.", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 왼쪽 클릭하면 이 창이, 오른쪽 클릭하면 카드가 열려요."),
+            here("After you close the window I go on watching from the menu bar. A click on the figure there opens the card.", "After you close the window I go on watching next to the clock. Click the icon there for this window, right-click it for the card."),
         );
         says(ui, stays);
+        // Windows puts a new icon there, and an app cannot take it out.
+        if menubar::is_tucked_away() {
+            ui.add_space(6.0);
+            says(ui, tr(
+                lang,
+                "Windows는 새 아이콘을 시계 옆 ^ 안에 숨겨요. ^를 누르고 아이콘을 작업 표시줄로 끌어다 놓으면, 몇이 기다리는지 늘 보여요.",
+                "Windows hides a new icon behind the ^ next to the clock. Click the ^ and drag the icon to the taskbar, and you always see how many wait for you.",
+            ));
+            ui.add_space(4.0);
+            if ui.button(tr(lang, "작업 표시줄 설정 열기", "Open the taskbar settings")).clicked() {
+                crate::services::open_page("ms-settings:taskbar");
+            }
+        }
     }
 
     fn guide_notes(&mut self, ui: &mut egui::Ui) {
