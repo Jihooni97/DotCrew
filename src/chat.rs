@@ -26,6 +26,9 @@ const MINE_CHARS: usize = 1200;
 /// So long a new terminal needs at most, if there is no question in it.
 const STARTS_WITHIN: Duration = Duration::from_secs(12);
 
+/// So long the button says that it has copied something.
+const COPIED_FOR: Duration = Duration::from_secs(3);
+
 pub struct Chat {
     pub key: String,
     /// The session as it was last seen: it leaves the list some time after it was closed.
@@ -44,6 +47,8 @@ pub struct Chat {
     ready_to_type: bool,
     /// A terminal was opened for a closed session, or could not be.
     again: Option<(Instant, Option<String>)>,
+    /// The command that connects a session was copied.
+    copied: Option<Instant>,
 }
 
 /// A new conversation: first its folder is chosen, then a terminal opens.
@@ -77,6 +82,7 @@ impl Chat {
             fresh: None,
             ready_to_type: true,
             again: None,
+            copied: None,
         }
     }
 
@@ -588,6 +594,22 @@ impl DeckApp {
         }
     }
 
+    /// What the person does so that a session takes words that was open before the switch was turned on.
+    pub fn how_to_connect(&self, s: &Session) -> String {
+        let command = send::CONNECT;
+        let (ko, en) = match s.started_from.as_str() {
+            "claude-desktop" => ("Claude 앱을 열고 이 세션에", "in this session in the Claude app"),
+            "claude-vscode" => ("VS Code에서 이 세션에", "in this session in VS Code"),
+            "cli" => ("이 세션이 열린 터미널에", "in the terminal of this session"),
+            _ => ("이 세션이 열려 있는 곳에", "where this session is open"),
+        };
+        if self.ko() {
+            format!("보내기를 켜기 전에 열린 세션이에요. {ko} {command}를 한 번 입력하면 여기에 글 적는 칸이 생겨요. Claude Code 2.1.287부터 돼요")
+        } else {
+            format!("It was open before you switched on sending. Enter {command} once {en}, and the field appears here. Needs Claude Code 2.1.287 or newer")
+        }
+    }
+
     /// The field for the next words, or why there is none.
     fn composer(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         let key = chat.key.clone();
@@ -605,7 +627,7 @@ impl DeckApp {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         ui.add(Label::new(RichText::new(text).size(13.0).color(TEXT)).wrap());
                         if !below.is_empty() {
-                            ui.add(Label::new(RichText::new(below).size(12.0).color(FAINT)).wrap());
+                            ui.add(Label::new(RichText::new(below).size(12.0).color(DIM)).wrap());
                         }
                     });
                 });
@@ -648,12 +670,12 @@ impl DeckApp {
             return;
         }
         if !self.outbox.is_here(&key) && !draft {
-            note(
-                ui,
-                self.t("이 세션은 아직 말을 받을 수 없어요", "This session cannot take words yet"),
-                self.t("세션을 다시 열거나, 터미널에 /reload-plugins를 입력해 주세요. Claude Code 2.1.287부터 돼요", "Open it again, or type /reload-plugins in its terminal. Needs Claude Code 2.1.287 or newer"),
-                None,
-            );
+            let copied = chat.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
+            let label = if copied { self.t("복사했어요", "Copied") } else { self.t("명령 복사", "Copy command") };
+            if note(ui, self.t("이 세션은 아직 말을 받을 수 없어요", "This session cannot take words yet"), &self.how_to_connect(s), Some(label)) {
+                services::copy_text(send::CONNECT);
+                chat.copied = Some(Instant::now());
+            }
             return;
         }
         if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) {
@@ -719,7 +741,7 @@ impl DeckApp {
         let trouble = Outbox::trouble(&draft);
         let (text, color) = match trouble {
             _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
-            Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 터미널에서만 할 수 있어요", "Commands that start with / only work in the terminal"), WARN),
+            Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
             _ if waits => (self.t("앞에 보낸 말이 시작되면 또 보낼 수 있어요", "You can send this once your last words have begun"), FAINT),
             _ if status == Some(Status::YourTurn) => (self.t("질문에 답하면 그다음에 시작해요", "It begins once you have answered the question"), FAINT),
             _ if status == Some(Status::Working) => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), FAINT),

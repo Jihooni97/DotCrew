@@ -1263,7 +1263,7 @@ impl DeckApp {
     pub fn why_text(&self, why: &Why) -> String {
         match why {
             Why::NotTaken => self.t("세션이 받지 않아서 글을 되돌려 놓았어요", "The session did not take this, so here it is again").to_string(),
-            Why::Stopped => self.t("직접 멈춘 세션이에요. 터미널에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something in its terminal first, then send this again").to_string(),
+            Why::Stopped => self.t("직접 멈춘 세션이에요. 세션이 열린 곳에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something where it is open first, then send this again").to_string(),
             Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
             Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
             Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
@@ -1291,7 +1291,7 @@ impl DeckApp {
                     let text = match step {
                         send::Step::Sent => self.t("보내는 중", "Sending"),
                         send::Step::Begun => self.t("시작했어요", "It has begun"),
-                        send::Step::Taken if s.status == Status::YourTurn => self.t("받았어요. 터미널의 질문에 답하면 그다음에 시작해요", "It has this. It begins once you have answered the question in the terminal"),
+                        send::Step::Taken if s.status == Status::YourTurn => self.t("받았어요. 질문에 답하면 그다음에 시작해요", "It has this and begins once you have answered the question"),
                         send::Step::Taken if busy => self.t("받았어요. 지금 일이 끝나면 시작해요", "It has this and begins when the current work is done"),
                         send::Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
                     };
@@ -1310,10 +1310,7 @@ impl DeckApp {
         let mut draft = self.outbox.drafts.get(&s.key).cloned().unwrap_or_default();
         let faint = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
         if !here && draft.is_empty() {
-            faint(ui, self.t(
-                "이 세션을 다시 열면 여기서 다음 할 일을 보낼 수 있어요. 터미널에 /reload-plugins를 입력해도 돼요",
-                "Open this session again to send it its next task from here. Or type /reload-plugins in its terminal",
-            ), FAINT);
+            faint(ui, &self.how_to_connect(s), FAINT);
             return;
         }
         if let Some(why) = self.outbox.returned.get(&s.key) {
@@ -1346,7 +1343,7 @@ impl DeckApp {
                 send |= button.clicked();
                 let (text, color) = match trouble {
                     _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
-                    Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 터미널에서만 할 수 있어요", "Commands that start with / only work in the terminal"), WARN),
+                    Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
                     _ if s.status == Status::YourTurn => (self.t("터미널의 질문에 답하면 그다음에 시작해요", "It begins once you have answered the question in the terminal"), DIM),
                     _ if busy => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), DIM),
                     _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), DIM),

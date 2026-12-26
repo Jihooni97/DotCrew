@@ -829,8 +829,8 @@ impl DeckApp {
                 if s.send_tasks {
                     ui.label(RichText::new(tr(
                         lang,
-                        "이미 열려 있는 세션은 다시 열거나, 터미널에 /reload-plugins를 입력해 주세요. Claude Code 2.1.287부터 돼요.",
-                        "Open sessions again that are open already, or type /reload-plugins in the terminal. Needs Claude Code 2.1.287 or newer.",
+                        "이미 열려 있는 세션은 그 세션에 /reload-plugins를 한 번 입력하거나 다시 열어 주세요. 터미널과 Claude 앱 모두 같아요. Claude Code 2.1.287부터 돼요.",
+                        "In sessions that are open already, in a terminal or in the Claude app, enter /reload-plugins once, or open them again. Needs Claude Code 2.1.287 or newer.",
                     )).size(11.0).color(WARN));
                     ui.label(RichText::new(tr(
                         lang,

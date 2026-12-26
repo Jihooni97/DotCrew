@@ -257,7 +257,11 @@ quiet, not that it hangs, because nobody can know that from outside.
   `CLAUDE_CODE_ENTRYPOINT` names them. `CLAUDE_CODE_SESSION_ATTENDED` is only there for hooks, not for a mod.
 - Tried with Claude Code 2.1.358 in a terminal, and started as the Claude app does it, with a stand-in for the model. `scripts/windows/send.js` tries it on
   GitHub's Windows computer. Codex has no such way in.
-- `DOTCREW_SEND=1` to `4` shows the states of the field in the pictures of a debug build.
+- A session that was open before the switch was turned on gets the mod with `/reload-plugins`. This was tried in a terminal
+  and with the Claude Code of the Claude app, started as the app does it. The hint names the place by the `entrypoint` of
+  the transcript.
+- `DOTCREW_SEND=1` to `5` shows the states of the field in the pictures of a debug build, and
+  `DOTCREW_FROM=claude-desktop` makes the samples come from the Claude app.
 
 ## First steps (`src/guide.rs`)
 
