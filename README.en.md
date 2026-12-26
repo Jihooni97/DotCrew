@@ -21,7 +21,8 @@
   A click opens a card with all sessions and your limits.
 - **Notifications** for questions, errors and finished work, each told once. A click on a question brings the
   waiting terminal or app to the front. You also hear about it when a working agent has been silent for 10 minutes.
-  Each project can have sound, no sound, or no notifications at all.
+  Each project can have sound, no sound, or no notifications at all. For a meeting, one click on the card
+  keeps it quiet for an hour; then one notification says what waits for you.
 - **How full a conversation is**: when it is full, the agent sums up what was said before. A notice comes at 85%,
   so you can have it write down what must not get lost.
 - **Titles** tell the sessions of one project apart.

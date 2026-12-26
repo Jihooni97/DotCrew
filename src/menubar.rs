@@ -6,6 +6,7 @@
 use crate::accounts::{Accounts, Login};
 use crate::ask::Said;
 use crate::card::{Entry, Gauge, Part, Tone};
+use crate::hush::Hush;
 use crate::monitor::{fmt_still, fmt_waited, Session, Snapshot};
 use crate::pixels::{Counts, Inks, Lights, Pixel};
 use crate::settings::{tr, Lang};
@@ -50,6 +51,8 @@ pub enum Action {
     ShowAsk,
     /// Open the page of the new version.
     GetUpdate,
+    /// No notifications for an hour, or again from now on.
+    Hush(bool),
     Quit,
 }
 
@@ -58,6 +61,8 @@ const ID_USAGE: &str = "usage";
 const ID_QUIT: &str = "quit";
 const ID_UPDATE: &str = "update";
 const ID_MORE: &str = "more";
+const ID_HUSH: &str = "hush";
+const ID_HEAR: &str = "hear";
 /// Followed by the session, since two of them can be in one project, and by what to open.
 const ID_PROJECT: &str = "project:";
 /// Followed by the session.
@@ -96,6 +101,8 @@ pub fn action(id: &str) -> Option<Action> {
         _ if id.starts_with(ID_USAGE) => Some(Action::ShowUsage),
         ID_UPDATE => Some(Action::GetUpdate),
         ID_QUIT => Some(Action::Quit),
+        ID_HUSH => Some(Action::Hush(true)),
+        ID_HEAR => Some(Action::Hush(false)),
         _ if id.starts_with(ID_GO) => Some(Action::GoTo(id[ID_GO.len()..].into())),
         _ if id.starts_with(ID_LOOK) => Some(Action::ShowAsk),
         _ if id.starts_with(ID_ALLOW) => Some(Action::Answer(id[ID_ALLOW.len()..].into(), Said::Allow)),
@@ -116,7 +123,7 @@ pub fn action(id: &str) -> Option<Action> {
     }
 }
 
-pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, lang: Lang, update: Option<&Update>, figure: impl Fn(&str) -> u32) -> Model {
+pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, lang: Lang, update: Option<&Update>, hush: Hush, figure: impl Fn(&str) -> u32) -> Model {
     let of = |f: &dyn Fn(&Session) -> bool| -> Vec<&Session> { snap.sessions.iter().filter(|s| f(s)).collect() };
     let mine = of(&|s| s.status.needs_you());
     let working = of(&|s| s.status == Status::Working);
@@ -153,6 +160,9 @@ pub fn model(pixel: Pixel, lights: Lights, snap: &Snapshot, accounts: Accounts, 
         let all = [("Claude", snap.claude_limits.as_ref()), ("Codex", snap.codex_limits.as_ref())];
         entries.extend(crate::budget::soonest(all, &snap.pace, now, lang).map(|text| entry("", Part::Note { text })));
     }
+    // The card stays, so that the person sees that it worked.
+    let (id, text) = if hush.is_on() { (ID_HEAR, format!("{} · {}", hush.text(lang), tr(lang, "풀기", "End"))) } else { (ID_HUSH, tr(lang, "1시간 조용히", "Quiet for 1 hour").into()) };
+    entries.push(entry(&format!("{ID_STAYS}{id}"), Part::Line { text }));
     entries.push(entry(ID_SHOW, Part::Open { text: tr(lang, "DotCrew 열기", "Open DotCrew").into() }));
     entries.push(entry(ID_QUIT, Part::Quit { text: tr(lang, "종료", "Quit").into() }));
     Model {
@@ -286,7 +296,9 @@ pub fn current() -> Model {
     let mut snap = crate::monitor::Monitor::new().scan(settings.show_resting, settings.watch_codex, false, ko);
     #[allow(unused_mut)]
     let mut update: Option<Update> = None;
-    crate::settings::Store::load().seen.apply(&mut snap.sessions, &settings, |_| false, chrono::Utc::now().timestamp_millis());
+    #[allow(unused_mut)]
+    let mut store = crate::settings::Store::load();
+    store.seen.apply(&mut snap.sessions, &settings, |_| false, chrono::Utc::now().timestamp_millis());
     #[cfg(debug_assertions)]
     if let Some(demo) = std::env::var_os("DOTCREW_DEMO") {
         snap.sessions = crate::monitor::demo_sessions(ko);
@@ -301,9 +313,12 @@ pub fn current() -> Model {
             snap.sessions = crate::monitor::demo_story(moment, ko);
         }
         update = (demo == "update").then(Update::demo);
+        if demo == "hush" {
+            store.hush = Hush::start(chrono::Utc::now().timestamp());
+        }
     }
     let figure = |p: &str| crate::monitor::figure_of(&settings.figures, p);
-    model(settings.pixel, settings.lights, &snap, Accounts::default(), settings.language, update.as_ref(), figure)
+    model(settings.pixel, settings.lights, &snap, Accounts::default(), settings.language, update.as_ref(), store.hush, figure)
 }
 
 /// Colors on a light or dark menu bar.
@@ -320,7 +335,7 @@ mod tests {
     use crate::monitor::demo_sessions;
 
     fn show(snap: &Snapshot, accounts: Accounts, lang: Lang) -> Model {
-        model(Pixel::Cat, Lights::Inside, snap, accounts, lang, None, |_| 7)
+        model(Pixel::Cat, Lights::Inside, snap, accounts, lang, None, Hush::default(), |_| 7)
     }
 
     /// Each part as text: the lines of a card and what stands on its right.
@@ -344,7 +359,7 @@ mod tests {
         let t = texts(&m);
         assert_eq!(t[0], "이 명령, 돌려도 될까요? / payment-server, 결제 테이블 마이그레이션 [2분째]");
         assert_eq!(t[1], "에러로 멈췄어요 / docs, 설치 문서 정리 []");
-        assert_eq!(t[4..], ["출시 소식 글 초안 / blog, 파일 3개 +123 −12 / 글 초안을 draft.md에 다 썼어요. [새로 끝났어요]", "runcat-snowfall [쉬는 중]", "DotCrew 열기", "종료"]);
+        assert_eq!(t[4..], ["출시 소식 글 초안 / blog, 파일 3개 +123 −12 / 글 초안을 draft.md에 다 썼어요. [새로 끝났어요]", "runcat-snowfall [쉬는 중]", "1시간 조용히", "DotCrew 열기", "종료"]);
         let mut closed = snap.clone();
         closed.sessions.iter_mut().for_each(|s| s.open = false);
         assert_eq!(show(&closed, Accounts::default(), Lang::Ko).face.counts.sleeping, 0, "a closed session has no light");
@@ -352,6 +367,19 @@ mod tests {
         assert_eq!(m, show(&snap, Accounts::default(), Lang::Ko));
         let ids: std::collections::HashSet<_> = m.entries.iter().map(|e| &e.id).collect();
         assert_eq!(ids.len(), m.entries.len(), "two sessions of one project are apart");
+    }
+
+    #[test]
+    fn an_hour_of_quiet_starts_and_ends_on_the_card() {
+        let of = |hush| {
+            let m = model(Pixel::Cat, Lights::Inside, &Snapshot::default(), Accounts::default(), Lang::Ko, None, hush, |_| 7);
+            let e = m.entries[1].clone();
+            (texts(&m)[1].clone(), action(&e.id), stays(&e.id))
+        };
+        assert_eq!(of(Hush::default()), ("1시간 조용히".into(), Some(Action::Hush(true)), true));
+        let (text, does, stays) = of(Hush::start(1_800_000_000));
+        assert!(text.ends_with("까지 조용해요 · 풀기") && stays, "{text}");
+        assert_eq!(does, Some(Action::Hush(false)));
     }
 
     #[test]
@@ -426,7 +454,7 @@ mod tests {
         let mut sessions = demo_sessions(false);
         sessions.extend(demo_sessions(false));
         let t = texts(&show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::En));
-        assert_eq!((t.len(), t[MAX_CARDS].as_str()), (MAX_CARDS + 3, "Show 4 more"));
+        assert_eq!((t.len(), t[MAX_CARDS].as_str()), (MAX_CARDS + 4, "Show 4 more"));
     }
 
     #[test]
@@ -437,7 +465,7 @@ mod tests {
         assert_eq!((m.face.counts, m.title.as_str()), (Counts { working: 2, ..Default::default() }, ""));
         let m = show(&Snapshot::default(), Accounts { claude: Login::Out, codex: Login::Missing }, Lang::En);
         assert_eq!(m.face.counts, Counts::default());
-        assert_eq!(texts(&m), ["The crew is off duty", "Claude: log in", "Open DotCrew", "Quit"]);
+        assert_eq!(texts(&m), ["The crew is off duty", "Claude: log in", "Quiet for 1 hour", "Open DotCrew", "Quit"]);
     }
 
     #[test]
@@ -451,8 +479,8 @@ mod tests {
 
     #[test]
     fn a_new_version_has_a_line() {
-        let m = model(Pixel::Cat, Lights::Inside, &Snapshot::default(), Accounts::default(), Lang::Ko, Some(&Update::demo()), |_| 7);
-        assert_eq!(texts(&m), ["모두 쉬는 중이에요", "새 버전 9.0.0 받기", "DotCrew 열기", "종료"]);
+        let m = model(Pixel::Cat, Lights::Inside, &Snapshot::default(), Accounts::default(), Lang::Ko, Some(&Update::demo()), Hush::default(), |_| 7);
+        assert_eq!(texts(&m), ["모두 쉬는 중이에요", "새 버전 9.0.0 받기", "1시간 조용히", "DotCrew 열기", "종료"]);
         assert_eq!(action(&m.entries[1].id), Some(Action::GetUpdate));
     }
 

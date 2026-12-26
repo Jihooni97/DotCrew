@@ -4,6 +4,7 @@ use crate::accounts::Accounts;
 use crate::ask::{self, Asks};
 use crate::budget;
 use crate::day::{self, Day};
+use crate::hush::Hush;
 use crate::install::{self, Step};
 use crate::limits::{self, Asked};
 use crate::menubar::{self, MenuBar};
@@ -146,6 +147,9 @@ impl DeckApp {
         if shot_path.is_some() && std::env::var_os("DOTCREW_DEMO").is_some() {
             store.waited = day::demo().1;
             day::demo_week(&mut Default::default(), &mut store.waited);
+            if std::env::var_os("DOTCREW_DEMO").is_some_and(|d| d == "hush") {
+                store.hush = Hush::start(Utc::now().timestamp());
+            }
         }
         let offline = shot_path.is_some();
         if !offline && settings.answer_here {
@@ -317,6 +321,31 @@ impl DeckApp {
         }
     }
 
+    /// At night, or because the person asked for it.
+    fn is_quiet(&self) -> bool {
+        self.store.hush.is_on() || self.settings.is_quiet(Local::now().hour())
+    }
+
+    /// Quiet for an hour, or not any more. Whoever ends it by hand sees by themselves what waits.
+    pub fn set_hush(&mut self, on: bool) {
+        self.store.hush = if on { Hush::start(Utc::now().timestamp()) } else { Hush::default() };
+        if self.shot_path.is_none() {
+            self.store.save();
+        }
+    }
+
+    /// After an hour: what came together, in one notification.
+    fn end_hush(&mut self, snap: &Snapshot) {
+        let hush = self.store.hush;
+        if !hush.is_over(Utc::now().timestamp()) {
+            return;
+        }
+        self.set_hush(false);
+        if let Some((note, sound)) = hush.note(&snap.sessions, &self.settings).filter(|_| !self.is_quiet()) {
+            notify::send(note, sound);
+        }
+    }
+
     /// The new version, if there is one and the person wants to know.
     pub fn update(&self) -> Option<Update> {
         self.shared.lock().unwrap().update.clone().filter(|_| self.settings.look_for_updates)
@@ -325,7 +354,7 @@ impl DeckApp {
     /// Each new version is announced once.
     fn announce_update(&mut self) {
         let Some(update) = self.update() else { return };
-        if self.store.update_told == update.name() || self.settings.is_quiet(Local::now().hour()) {
+        if self.store.update_told == update.name() || self.is_quiet() {
             return;
         }
         let note = notify::Note {
@@ -346,7 +375,7 @@ impl DeckApp {
 
     /// Warnings wait for the end of the quiet hours: then only what still matters is told.
     fn announce_limits(&mut self, snap: &Snapshot) {
-        if !self.settings.tell_limits || self.settings.is_quiet(Local::now().hour()) {
+        if !self.settings.tell_limits || self.is_quiet() {
             return;
         }
         let before = self.store.limits_told.clone();
@@ -374,7 +403,7 @@ impl DeckApp {
             self.store.save();
         }
         let (hour, today) = (Local::now().hour(), crate::transcript::day(Utc::now()));
-        if !self.settings.tell_day || hour < self.settings.day_hour || self.store.day_told == today || self.settings.is_quiet(hour) {
+        if !self.settings.tell_day || hour < self.settings.day_hour || self.store.day_told == today || self.is_quiet() {
             return;
         }
         let sunday = Local::now().weekday() == Weekday::Sun;
@@ -411,6 +440,7 @@ impl DeckApp {
             self.look_at(&snap.sessions.iter().filter(|s| s.key == key).cloned().collect::<Vec<_>>());
         }
         if snap.scanned_at.is_some() {
+            self.end_hush(&snap);
             self.announce_limits(&snap);
             self.announce_day(&snap);
         }
@@ -439,7 +469,7 @@ impl DeckApp {
             self.quit(ctx);
         }
         let model = self.settings.show_in_menu_bar.then(|| {
-            menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, update.as_ref(), |p| self.figure_of(p))
+            menubar::model(self.settings.pixel, self.settings.lights, &snap, accounts, self.settings.language, update.as_ref(), self.store.hush, |p| self.figure_of(p))
         });
         self.menu_bar.update(model);
         self.menu_bar.update_quit_key(self.settings.language);
@@ -477,6 +507,11 @@ impl DeckApp {
                     self.tab = Tab::Sessions;
                     menubar::show_app();
                 }
+                menubar::Action::Hush(on) => {
+                    self.set_hush(on);
+                    // The line on the card changes.
+                    ctx.request_repaint();
+                }
                 menubar::Action::Quit => self.quit(ctx),
             }
         }
@@ -502,7 +537,7 @@ impl DeckApp {
     pub fn react_to_snapshot(&mut self, ctx: &egui::Context, snap: &Snapshot) {
         let offline = self.shot_path.is_some();
         let notes = self.news.collect(&snap.sessions, &self.settings);
-        if !offline && !self.settings.is_quiet(Local::now().hour()) {
+        if !offline && !self.is_quiet() {
             for (note, sound) in notes {
                 notify::send(note, sound);
             }

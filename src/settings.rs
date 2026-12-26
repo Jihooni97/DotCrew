@@ -298,6 +298,8 @@ pub struct Store {
     pub day_told: i64,
     /// The finished work that the person has looked at.
     pub seen: crate::seen::Seen,
+    /// Quiet for a while, by hand.
+    pub hush: crate::hush::Hush,
     /// All the work that got done.
     pub grown: crate::grown::Grown,
     /// The first steps are still to be shown. Only somebody new gets this.

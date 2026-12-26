@@ -269,6 +269,12 @@ A project can have its notifications with sound, without sound, or not at all; o
 without a choice of their own. What was held back counts as told. The list, the menu bar and the card show
 every project either way, and notices about limits, the day and new versions do not belong to a project.
 
+"Quiet for 1 hour" (`src/hush.rs`) holds back every notification, also those about limits, the day and new
+versions. It outlives a new start of the app and ends early if the clock is set back. At its end one
+notification counts the questions and errors that began since and still wait, and the results that nobody has
+looked at. There is none if nothing is left, if the person ended it by hand, or if the night's quiet hours
+have begun. Projects that are silent or off stay so in it.
+
 - A click opens the project with the chosen program, or the Claude app for Cowork. If the folder has gone,
   DotCrew itself comes to the front.
 

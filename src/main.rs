@@ -18,6 +18,7 @@ mod full;
 mod grown;
 mod guide;
 mod hotkey;
+mod hush;
 mod icons;
 mod install;
 mod jump;

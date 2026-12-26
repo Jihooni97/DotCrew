@@ -1,23 +1,23 @@
 {
-  "version": "0.1.14",
+  "version": "0.1.15",
   "mac": {
     "ko": [
-      "프로젝트마다 알림을 소리까지, 소리 없이, 안 함 중에 골라요",
-      "최근 7일을 난롯가 그림 한 장으로 돌아보고, 일요일 저녁에 알려줘요"
+      "카드에서 1시간 조용히를 누르면 회의하는 동안 알림이 오지 않아요",
+      "끝나면 쌓인 내 차례와 끝난 일을 한 번에 알려줘요"
     ],
     "en": [
-      "Choose for each project: notifications with sound, without sound, or none",
-      "Look back at the last 7 days in one picture, with a notice on Sunday evening"
+      "Click “Quiet for 1 hour” on the card, and no notifications come during a meeting",
+      "After the hour, one notification says what waits for you and what got done"
     ]
   },
   "windows": {
     "ko": [
-      "프로젝트마다 알림을 소리까지, 소리 없이, 안 함 중에 골라요",
-      "최근 7일을 난롯가 그림 한 장으로 돌아보고, 일요일 저녁에 알려줘요"
+      "카드에서 1시간 조용히를 누르면 회의하는 동안 알림이 오지 않아요",
+      "끝나면 쌓인 내 차례와 끝난 일을 한 번에 알려줘요"
     ],
     "en": [
-      "Choose for each project: notifications with sound, without sound, or none",
-      "Look back at the last 7 days in one picture, with a notice on Sunday evening"
+      "Click “Quiet for 1 hour” on the card, and no notifications come during a meeting",
+      "After the hour, one notification says what waits for you and what got done"
     ]
   }
 }

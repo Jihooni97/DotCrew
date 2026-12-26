@@ -710,6 +710,8 @@ impl DeckApp {
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
         let key_taken = self.keys.is_taken();
+        let hush = self.store.hush;
+        let mut set_hush = None;
         let mut show_guide = false;
         let projects = projects(&self.settings, snap);
         let s = &mut self.settings;
@@ -859,6 +861,13 @@ impl DeckApp {
                         c
                     });
                 }
+                let (title, about) = if hush.is_on() { (hush.text(lang), "") } else { (tr(lang, "잠깐 조용히", "Quiet for now").into(), tr(lang, "회의할 때. 끝나면 쌓인 내 차례를 한 번에 알려 줘요", "For a meeting. Then one notification says what waits for you")) };
+                row(ui, &title, about, |ui| {
+                    if ui.button(if hush.is_on() { tr(lang, "풀기", "End") } else { tr(lang, "1시간", "1 hour") }).clicked() {
+                        set_hush = Some(!hush.is_on());
+                    }
+                    false
+                });
                 changed |= switch(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), tr(lang, here("정한 시간에는 알리지 않아요. macOS 집중 모드는 저절로 지켜져요", "정한 시간에는 알리지 않아요"), here("No notifications in these hours. macOS Focus works by itself", "No notifications in these hours")));
                 if s.quiet_on {
                     ui.horizontal(|ui| {
@@ -907,6 +916,9 @@ impl DeckApp {
         if answer_here != asks_before {
             self.settings.answer_here = asks_before;
             self.set_answer_here(answer_here);
+        }
+        if let Some(on) = set_hush {
+            self.set_hush(on);
         }
         if show_guide {
             self.show_guide();

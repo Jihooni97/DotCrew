@@ -75,6 +75,7 @@ h3+ol,.open ol{margin-top:20px}
 .gauge u{height:8px;border-radius:2px;background:var(--card-hi)}
 .gauge u.on{background:var(--gold)}
 .gauge.warn u.on{background:#ffc27a}
+.hush{color:var(--dim);padding:0 10px 14px}
 .end{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin:0 10px;padding:11px 0 4px;font-weight:700}
 .end span{font-weight:500;color:var(--dim)}
 

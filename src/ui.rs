@@ -208,6 +208,7 @@ impl eframe::App for DeckApp {
                         self.top_bar(ui, &snap, accounts);
                         ui.add_space(4.0);
                         self.update_line(ui);
+                        self.hush_line(ui);
                         // One thing at a time.
                         if self.guide.is_none() {
                             self.grown_line(ui);
@@ -313,7 +314,7 @@ impl DeckApp {
     /// Something new stands in the room, until the person closes the line about it.
     fn grown_line(&mut self, ui: &mut egui::Ui) {
         let news = self.store.grown.news(self.settings.language).filter(|_| self.settings.grows && self.settings.show_room);
-        if news.is_some_and(|text| self.note_line(ui, &text, None).1) {
+        if news.is_some_and(|text| self.note_line(ui, &text, None, self.t("닫기", "Close")).1) {
             self.store.grown.told = self.store.grown.stage();
             if self.shot_path.is_none() {
                 self.store.save();
@@ -366,7 +367,7 @@ impl DeckApp {
         }
         let text = if self.ko() { format!("DotCrew {} 버전이 나왔어요", update.name()) } else { format!("DotCrew {} is out", update.name()) };
         let label = if update.offer.is_some() { self.t("업데이트", "Update") } else { self.t("받으러 가기", "Get it") };
-        let (go, close) = self.note_line(ui, &text, Some(label));
+        let (go, close) = self.note_line(ui, &text, Some(label), self.t("닫기", "Close"));
         if go {
             crate::updates::open(&update.opens());
         }
@@ -384,23 +385,30 @@ impl DeckApp {
         }
     }
 
+    /// While it is quiet by hand.
+    fn hush_line(&mut self, ui: &mut egui::Ui) {
+        if self.store.hush.is_on() && self.note_line(ui, &self.store.hush.text(self.settings.language), None, self.t("풀기", "End")).1 {
+            self.set_hush(false);
+        }
+    }
+
     /// Right after an update.
     fn updated_line(&mut self, ui: &mut egui::Ui) {
         if self.updated {
             let own = env!("CARGO_PKG_VERSION");
             let text = if self.ko() { format!("DotCrew {own} 버전으로 업데이트했어요") } else { format!("DotCrew is now version {own}") };
-            self.updated = !self.note_line(ui, &text, None).1;
+            self.updated = !self.note_line(ui, &text, None, self.t("닫기", "Close")).1;
         }
     }
 
     /// Says whether its button and "close" were clicked.
-    fn note_line(&self, ui: &mut egui::Ui, text: &str, button: Option<&str>) -> (bool, bool) {
+    fn note_line(&self, ui: &mut egui::Ui, text: &str, button: Option<&str>, away: &str) -> (bool, bool) {
         let (mut go, mut close) = (false, false);
         Frame::NONE.fill(CARD_HI).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(text).size(13.5).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = quiet_button(ui, self.t("닫기", "Close"));
+                    close = quiet_button(ui, away);
                     ui.add_space(6.0);
                     go = button.is_some_and(|b| ui.button(b).clicked());
                 });

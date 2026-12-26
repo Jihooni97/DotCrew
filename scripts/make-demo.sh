@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v cargo >/dev/null || . "$HOME/.cargo/env"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-RATE=12 SECONDS_LONG=10 SHEET=10 SCALE=1.5 WIDE=1440 HIGH=810
+RATE=30 SECONDS_LONG=10 SHEET=10 SCALE=1.5 WIDE=1440 HIGH=810
 FRAMES=$((RATE * SECONDS_LONG))
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

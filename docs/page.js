@@ -140,7 +140,7 @@ function card() {
   });
   const gauge = v => `<span class="gauge${v >= 70 ? ' warn' : ''}">${Array.from({ length: 10 }, (_, i) => `<u class="${i < Math.ceil(v / 10) ? 'on' : ''}"></u>`).join('')}</span><b class="percent">${v}%</b>`;
   const limits = LIMITS.map(([who, day, week]) => `<b>${who}</b><span>${t('5시간', '5 hours')}</span>${gauge(day)}<b></b><span>${t('주간', 'Week')}</span>${gauge(week)}`);
-  $('#card').innerHTML = `${rows.join('')}<div class="limits">${limits.join('')}</div><div class="end">${t('DotCrew 열기', 'Open DotCrew')}<span>${t('종료', 'Quit')}</span></div>`;
+  $('#card').innerHTML = `${rows.join('')}<div class="limits">${limits.join('')}</div><div class="hush">${t('1시간 조용히', 'Quiet for 1 hour')}</div><div class="end">${t('DotCrew 열기', 'Open DotCrew')}<span>${t('종료', 'Quit')}</span></div>`;
   all('[data-project]').forEach(c => drawPose(c.getContext('2d'), figure(c.dataset.project), c.dataset.tone));
   $('#count').textContent = state === 'turn' ? '1' : '';
 }
