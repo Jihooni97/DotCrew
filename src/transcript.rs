@@ -157,7 +157,7 @@ fn number(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn time(v: &Value) -> Option<DateTime<Utc>> {
+pub fn time(v: &Value) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text(v, "timestamp")?).ok().map(|d| d.with_timezone(&Utc))
 }
 

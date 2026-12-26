@@ -6,17 +6,20 @@
 
 use crate::ask::Change;
 use crate::turn::Kind;
+use chrono::{DateTime, Local};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 
-/// How much of the end is read at first. Each wish for more reads four times as much.
+/// How much of the end is read at first. For more it is read again, four times as much each time.
 const FIRST: u64 = 2 * 1024 * 1024;
 /// At first it goes on by itself until so many words are there, but not further back than this.
 const ENOUGH: usize = 12;
 const FAR: u64 = 32 * 1024 * 1024;
+/// So many words more each wish for more brings, however much has to be read for them.
+const MORE: usize = 24;
 /// What is older falls away, until the person asks for it.
 const AT_MOST: usize = 600;
 const LONGEST: usize = 40_000;
@@ -58,6 +61,8 @@ pub enum What {
 pub struct Piece {
     /// Where it stands in the file. It stays the same when more is read.
     pub id: u64,
+    /// When it was said, if that is known.
+    pub when: Option<DateTime<Local>>,
     pub what: What,
 }
 
@@ -81,6 +86,8 @@ pub struct Talk {
     pub ready: bool,
     /// The person wants to see what was before.
     wants_more: bool,
+    /// What was before is being read.
+    pub reads_more: bool,
     /// Grows with every change.
     pub version: u64,
     /// Changes when it was read anew from further back.
@@ -114,7 +121,8 @@ impl Open {
     }
 
     pub fn want_more(&self) {
-        self.talk().wants_more = true;
+        let mut talk = self.talk();
+        (talk.wants_more, talk.reads_more) = (true, true);
     }
 
     /// When the session was changed last, as the list knows it.
@@ -134,8 +142,10 @@ fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Opti
         let stamp = *changed.lock().unwrap();
         let Some(talk) = to.upgrade() else { return };
         let more = std::mem::take(&mut talk.lock().unwrap().wants_more);
+        let (mut enough, mut far) = (ENOUGH, FAR);
         if more && (reader.from > 0 || reader.cut) {
-            span *= 4;
+            (enough, far) = (reader.words() + MORE, u64::MAX);
+            span = span.saturating_mul(4);
             keep = usize::MAX;
             reader = Reader::new(len().saturating_sub(span), codex);
             first = true;
@@ -149,8 +159,8 @@ fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Opti
             }
             let new = reader.read(path);
             // Mostly results of tools: go on until there is something to read.
-            while first && !more && reader.from > 0 && span < FAR && reader.words() < ENOUGH {
-                span *= 4;
+            while first && reader.from > 0 && span < far && reader.words() < enough {
+                span = span.saturating_mul(4);
                 reader = Reader::new(len().saturating_sub(span), codex);
                 reader.read(path);
             }
@@ -165,6 +175,7 @@ fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Opti
                 talk.pieces.clone_from(&reader.pieces);
                 talk.more = reader.from > 0 || reader.cut;
                 (talk.ready, talk.version) = (true, talk.version + 1);
+                talk.reads_more = false;
                 first = false;
                 // From here on only that much more may come.
                 keep = keep.min(reader.pieces.len().max(AT_MOST) + AT_MOST);
@@ -270,20 +281,21 @@ impl Reader {
         let mut found = Vec::new();
         if self.codex { self.codex(&v, &mut found) } else { self.claude(&v, &mut found) }
         let new = !found.is_empty();
+        let when = if new { crate::transcript::time(&v).map(|t| t.with_timezone(&Local)) } else { None };
         for (i, what) in found.into_iter().enumerate() {
-            self.add(at * PARTS + (i as u64).min(PARTS - 1), what);
+            self.add(at * PARTS + (i as u64).min(PARTS - 1), when, what);
         }
         new
     }
 
-    fn add(&mut self, id: u64, what: What) {
+    fn add(&mut self, id: u64, when: Option<DateTime<Local>>, what: What) {
         match (self.pieces.last_mut().map(|p| &mut p.what), what) {
             (Some(What::Did(all)), What::Did(more)) => {
                 let full = all.iter().filter(|d| d.change.is_some()).count() >= CHANGES;
                 all.extend(more.into_iter().map(|d| if full { Deed { change: None, ..d } } else { d }));
             }
             (Some(What::Agents(last)), What::Agents(again)) if self.codex && *last == again => {}
-            (_, what) => self.pieces.push(Piece { id, what }),
+            (_, what) => self.pieces.push(Piece { id, when, what }),
         }
     }
 
@@ -473,7 +485,8 @@ fn demo(lang: crate::settings::Lang, key: &str) -> Talk {
             )),
         ];
     }
-    let pieces = all.into_iter().enumerate().map(|(i, what)| Piece { id: i as u64, what }).collect();
+    let today = Local::now().date_naive();
+    let pieces = all.into_iter().enumerate().map(|(i, what)| Piece { id: i as u64, when: today.and_hms_opt(14, 2 + i as u32 * 2, 0).and_then(|t| t.and_local_timezone(Local).earliest()), what }).collect();
     Talk { pieces, more: true, ready: true, version: 1, ..Default::default() }
 }
 
@@ -574,6 +587,42 @@ mod tests {
         let What::Did(deeds) = &talk[1] else { panic!("{talk:?}") };
         assert_eq!((deeds[0].about.as_str(), deeds[1].change.as_ref().unwrap().lines.len()), ("ls -l", 2));
         assert_eq!((&talk[0], &talk[2..]), (&mine("fix it"), &[What::Agents("Fixed".into()), What::Note(Note::Stopped)][..]));
+    }
+
+    /// Results of tools can take megabytes, and what was said stands between them.
+    #[test]
+    fn more_goes_back_to_what_was_said() {
+        let big = "x".repeat(700_000);
+        let lines: Vec<Value> = (0..80).flat_map(|i| [user(json!(format!("word {i}"))), json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": big}]}})]).collect();
+        let path = file("back", &lines);
+        let open = Open::new(&path.to_string_lossy(), false, egui::Context::default());
+        let wait = |start: u64| {
+            for _ in 0..600 {
+                if open.talk().start > start {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let talk = open.talk();
+            assert!(talk.start > start && !talk.reads_more);
+            (talk.start, talk.pieces.len(), talk.more)
+        };
+        let (start, few, more) = wait(0);
+        assert!(few >= ENOUGH && more, "{few}");
+        open.want_more();
+        let (_, many, _) = wait(start);
+        assert!(many >= few + MORE, "{few} {many}");
+        drop(open);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn it_knows_when_something_was_said() {
+        let path = file("when", &[json!({"type": "user", "timestamp": "2026-12-23T01:00:00Z", "message": {"content": "hi"}}), user(json!("no time"))]);
+        let mut reader = Reader::new(0, false);
+        reader.read(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reader.pieces.iter().map(|p| p.when.map(|w| w.timestamp())).collect::<Vec<_>>(), [Some(1_797_987_600), None]);
     }
 
     #[test]
