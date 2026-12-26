@@ -286,7 +286,8 @@ quiet, not that it hangs, because nobody can know that from outside.
 - `<session>.state` says what became of it: `taken` (it may still wait for the end of a turn), `begun` or `refused`.
   Words that were refused, or that nobody took for 15 s, go back into the field. The mod takes none older than a minute,
   and DotCrew throws away what is left from an earlier run.
-- Nothing is sent without a click on "Send", Enter in the chat, or Command (Ctrl) and Enter in the list, and only one text at a time for a session.
+- Nothing is sent that the person has not sent or queued with a click, Enter in the chat, or Command (Ctrl) and Enter in the list,
+  and only one text at a time for a session.
 - Text that starts with "/" stays here, because Claude Code refuses it. After Esc it takes nothing until the person has
   said something in the terminal.
 - Scripts (`claude -p`, the Agent SDK) take no words. In the Claude app and VS Code there is no terminal either, but
@@ -298,6 +299,20 @@ quiet, not that it hangs, because nobody can know that from outside.
   the transcript.
 - `DOTCREW_SEND=1` to `5` shows the states of the field in the pictures of a debug build, and
   `DOTCREW_FROM=claude-desktop` makes the samples come from the Claude app.
+
+### The queue (`src/line.rs`)
+
+- What the person writes while the session works, has a question open or has something in the queue goes to its end. While the queue is
+  halted and the session is free, "Send" sends at once.
+- The next one goes out when the last turn has ended well and began after the last text was sent. Transcripts are read every two seconds,
+  so the turn that is over in the window can still be the one before.
+- It halts after an error, a stop by the person, 90% of a limit (only known if Claude's limits are on), a closed session, or when
+  the session does not take the words, which then are the first again. Only "Go on" starts it, for one turn that has ended badly and
+  for the limits until the next halt. Questions of an agent are never answered: the queue waits.
+- `store.json` keeps it, and with it a text that is on its way until the session has it. After a new start of DotCrew everything is halted, so
+  that no tokens are used without the person.
+- It moves in `background_tick`, so also with the window closed or covered. Both were tried with the real Claude Code.
+- `DOTCREW_LINE=runs`, `paused`, `failed` or `limit` fills it in the pictures of a debug build, together with `DOTCREW_SEND=1`.
 
 ## First steps (`src/guide.rs`)
 

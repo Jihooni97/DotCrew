@@ -179,6 +179,8 @@ pub struct Message {
     since: Instant,
     /// How long the transcript was by then. What stands after this may be these words.
     from: u64,
+    /// It stood in the line of the session, and goes back there if it is refused.
+    in_line: bool,
 }
 
 impl Message {
@@ -199,6 +201,10 @@ pub struct Outbox {
     pub drafts: HashMap<String, String>,
     pub sent: HashMap<String, Message>,
     pub returned: HashMap<String, Why>,
+    /// What came back from the lines: the session, the words, and why. Without a reason the person took it back.
+    pub to_line: Vec<(String, String, Option<Why>)>,
+    /// When something was sent last, by session. Milliseconds.
+    sent_at: HashMap<String, i64>,
     looked: Option<Instant>,
     count: u32,
 }
@@ -273,24 +279,50 @@ impl Outbox {
 
     /// Sends the draft of this session.
     pub fn send(&mut self, key: &str) {
-        let Some(id) = id_of(key).map(String::from) else { return };
-        let Some(draft) = self.drafts.get(key) else { return };
-        if self.waits(key) || Outbox::trouble(draft).is_some() || !self.here.contains_key(&id) {
+        let Some(draft) = self.drafts.get(key).cloned() else { return };
+        self.post(key, &draft, false);
+    }
+
+    /// When something was sent to this session last, in milliseconds.
+    pub fn sent_at(&self, key: &str) -> Option<i64> {
+        self.sent_at.get(key).copied()
+    }
+
+    /// What came from a line and is not in the hands of its session yet.
+    pub fn not_taken(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sent.iter().filter(|(_, m)| m.in_line && m.step == Step::Sent).map(|(key, m)| (key.as_str(), m.text.as_str()))
+    }
+
+    /// Sends the next one of a line. The draft stays as it is.
+    pub fn send_next(&mut self, key: &str, text: &str) {
+        self.post(key, text, true);
+    }
+
+    fn post(&mut self, key: &str, text: &str, in_line: bool) {
+        let id = id_of(key).map(String::from).filter(|id| self.here.contains_key(id));
+        let Some(id) = id.filter(|_| !self.waits(key) && Outbox::trouble(text).is_none()) else {
+            if in_line {
+                self.to_line.push((key.into(), text.into(), Some(Why::NotTaken)));
+            }
             return;
-        }
-        let text: String = draft.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+        };
+        let text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
         self.count += 1;
         let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let from = std::fs::metadata(key).map_or(0, |m| m.len());
-        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from };
+        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from, in_line };
         self.returned.remove(key);
         let _ = std::fs::remove_file(self.file(&id, "state"));
         let content = json!({"id": message.id, "at": at, "text": message.text}).to_string();
         match crate::ask::put(&self.file(&id, "json"), &content) {
             Ok(()) => {
-                self.drafts.remove(key);
+                if !in_line {
+                    self.drafts.remove(key);
+                }
+                self.sent_at.insert(key.into(), at as i64);
                 self.sent.insert(key.into(), message);
             }
+            Err(e) if in_line => self.to_line.push((key.into(), message.text, Some(Why::Other(e.to_string())))),
             Err(e) => {
                 self.returned.insert(key.into(), Why::Other(e.to_string()));
             }
@@ -299,7 +331,7 @@ impl Outbox {
     }
 
     /// Takes the words back, if the session has not got them yet.
-    pub fn take_back(&mut self, key: &str) -> bool {
+    pub fn take_back(&mut self, key: &str, why: Option<Why>) -> bool {
         let Some(id) = id_of(key).map(String::from) else { return false };
         // Whoever moves the file first has the words.
         let mine = self.file(&id, "back");
@@ -307,12 +339,16 @@ impl Outbox {
             return false;
         }
         let _ = std::fs::remove_file(mine);
-        self.give_back(key, None);
+        self.give_back(key, why);
         true
     }
 
     fn give_back(&mut self, key: &str, why: Option<Why>) {
         let Some(message) = self.sent.remove(key) else { return };
+        if message.in_line {
+            self.to_line.push((key.into(), message.text, why));
+            return;
+        }
         let draft = self.drafts.entry(key.into()).or_default();
         // The person may have written something else in the meantime.
         *draft = if draft.trim().is_empty() { message.text } else { format!("{}\n\n{draft}", message.text) };
@@ -379,8 +415,8 @@ impl Outbox {
                 let _ = std::fs::remove_file(file);
             }
             Step::Sent if message.since.elapsed() > TAKEN_WITHIN => {
-                if self.take_back(key) {
-                    self.returned.insert(key.into(), Why::NotTaken);
+                if self.take_back(key, Some(Why::NotTaken)) {
+                    // The session did not look in time.
                 } else if !there {
                     self.give_back(key, Some(Why::NotTaken));
                 }
@@ -400,7 +436,7 @@ impl Outbox {
             match which {
                 5 => outbox.here.clear(),
                 2 => drop(outbox.drafts.insert(key.clone(), text.into())),
-                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0 })),
+                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0, in_line: false })),
                 4 => {
                     outbox.drafts.insert(key.clone(), text.into());
                     outbox.returned.insert(key.clone(), Why::Stopped);
@@ -536,7 +572,7 @@ mod tests {
         session(&o, "taken", "");
         look(&mut o);
         assert_eq!(o.sent[KEY].step, Step::Taken);
-        assert!(!o.take_back(KEY), "the session has them");
+        assert!(!o.take_back(KEY, None), "the session has them");
         session(&o, "begun", "");
         look(&mut o);
         assert_eq!(o.sent[KEY].step, Step::Begun);
@@ -555,7 +591,7 @@ mod tests {
             o.send(KEY);
         };
         write(&mut o);
-        assert!(o.take_back(KEY));
+        assert!(o.take_back(KEY, None));
         assert_eq!((o.drafts[KEY].as_str(), o.returned.get(KEY)), ("do it", None));
         assert!(!o.file("3a8b-01", "json").exists());
         // Nobody looks.

@@ -4,6 +4,7 @@
 use crate::app::DeckApp;
 use crate::crew::{self, Pose};
 use crate::icons::{self, Icon};
+use crate::line::Halt;
 use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
 use crate::past::Finding;
 use crate::reading;
@@ -69,6 +70,8 @@ pub struct Chat {
     copied: Option<Instant>,
     /// The person takes words away that were kept.
     trims: bool,
+    /// The person has clicked "Empty" once. The second click does it.
+    empties: bool,
     /// What the session has changed, and whether that is on the screen in place of the talk.
     pub review: Option<Review>,
     pub reviews: bool,
@@ -123,6 +126,7 @@ impl Chat {
             again: None,
             copied: None,
             trims: false,
+            empties: false,
             review: None,
             reviews: false,
         }
@@ -871,7 +875,7 @@ impl DeckApp {
                 ui.add_space(4.0);
                 let back = ui.with_layout(Layout::right_to_left(Align::Min), |ui| quiet_button(ui, self.t("되돌리기", "Take it back"))).inner;
                 if back {
-                    self.outbox.take_back(&s.key);
+                    self.outbox.take_back(&s.key, None);
                 }
             }
         }
@@ -896,6 +900,7 @@ impl DeckApp {
     /// The field for the next words, or why there is none.
     fn composer(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         let key = chat.key.clone();
+        self.next_up(ui, &key, chat);
         let draft = self.outbox.drafts.get(&key).is_some_and(|d| !d.is_empty());
         let note = |ui: &mut Ui, text: &str, below: &str, label: Option<&str>| {
             let mut clicked = false;
@@ -961,7 +966,7 @@ impl DeckApp {
             }
             return;
         }
-        let sent = self.sayings(ui, &key, &mut chat.trims);
+        let sent = self.sayings(ui, &key, s.status, &mut chat.trims);
         if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) || sent {
             // The person wants to see where the words have gone.
             chat.jump = Some(chat.end);
@@ -969,13 +974,132 @@ impl DeckApp {
         }
     }
 
+    /// What the session is to do next, above the field, and why it has halted.
+    fn next_up(&mut self, ui: &mut Ui, key: &str, chat: &mut Chat) {
+        enum Click {
+            Swap(usize, usize),
+            Edit(usize),
+            Remove(usize),
+            Pause,
+            Empty,
+            GoOn,
+        }
+        let Some(line) = self.lines.get(key).cloned() else {
+            chat.empties = false;
+            return;
+        };
+        let empties = &mut chat.empties;
+        let (ko, n, mut click) = (self.ko(), line.items.len(), None);
+        let is_loud = line.halt.as_ref().is_some_and(|h| !h.is_calm());
+        let edge = if is_loud { Stroke::new(1.0, BRAND) } else { Stroke::NONE };
+        let frame = Frame::NONE.fill(if is_loud { BG } else { CARD }).stroke(edge).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 8, bottom: 6 });
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let left = match n {
+                n if ko => format!("다음 할 일 {n}개"),
+                1 => "1 task is next".into(),
+                n => format!("{n} tasks are next"),
+            };
+            if let Some(halt) = &line.halt {
+                Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 4 }).show(ui, |ui| {
+                    if is_loud {
+                        ui.label(RichText::new(self.t("줄을 멈췄어요", "The next tasks have halted")).font(bold(12.0)).color(BRAND));
+                    }
+                    ui.add(Label::new(RichText::new(self.halt_text(halt)).size(if is_loud { 14.0 } else { 12.5 }).color(if is_loud { TEXT } else { DIM })).wrap());
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if button(ui, self.t("이어서 보내기", "Go on"), true, self.outbox.is_here(key)).clicked() {
+                                click = Some(Click::GoOn);
+                            }
+                            if quiet_button(ui, if *empties { self.t("모두 지워요", "Remove them all") } else { self.t("비우기", "Empty") }) {
+                                click = Some(Click::Empty);
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(&left).size(12.0).color(FAINT)).truncate()));
+                        });
+                    });
+                });
+            } else {
+                Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 2 }).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if quiet_button(ui, self.t("잠깐 멈추기", "Pause")) {
+                                click = Some(Click::Pause);
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(&left).size(12.0).color(FAINT)).truncate()));
+                        });
+                    });
+                });
+            }
+            let most = (ui.ctx().content_rect().height() * 0.22).max(88.0);
+            egui::ScrollArea::vertical().id_salt(("next up", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, text) in line.items.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+                    let is_over = ui.rect_contains_pointer(rect);
+                    if is_over {
+                        ui.painter().rect_filled(rect, 8.0, CARD_HI);
+                    }
+                    let mut row = ui.new_child(egui::UiBuilder::new().id_salt(("task", i)).max_rect(rect.shrink2(Vec2::new(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+                    row.spacing_mut().item_spacing.x = 12.0;
+                    if is_over {
+                        let mut put = |ui: &mut Ui, text: &str, what: Click| {
+                            if quiet_button(ui, text) {
+                                click = Some(what);
+                            }
+                        };
+                        put(&mut row, self.t("빼기", "Remove"), Click::Remove(i));
+                        put(&mut row, self.t("고치기", "Edit"), Click::Edit(i));
+                        if i + 1 < n {
+                            put(&mut row, self.t("아래로", "Down"), Click::Swap(i, i + 1));
+                        }
+                        if i > 0 {
+                            put(&mut row, self.t("위로", "Up"), Click::Swap(i, i - 1));
+                        }
+                    }
+                    row.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let is_next = i == 0 && line.halt.is_none();
+                        let (place, _) = ui.allocate_exact_size(Vec2::new(if n > 9 { 16.0 } else { 9.0 }, 20.0), Sense::hover());
+                        ui.painter().text(place.left_center(), Align2::LEFT_CENTER, i + 1, FontId::proportional(12.5), if is_next { ACCENT } else { FAINT });
+                        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        ui.add(Label::new(RichText::new(one_line).size(13.0).color(TEXT)).selectable(false).truncate());
+                    });
+                    resp.on_hover_text(start_of(text).as_deref().unwrap_or(text));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        match click {
+            Some(Click::Swap(a, b)) => self.lines.swap(key, a, b),
+            Some(Click::Remove(i)) => drop(self.lines.take(key, i)),
+            Some(Click::Edit(i)) => {
+                if let Some(text) = self.lines.take(key, i) {
+                    let draft = self.outbox.drafts.entry(key.into()).or_default();
+                    // What the person has begun to write stays there as well.
+                    *draft = if draft.trim().is_empty() { text } else { format!("{text}\n\n{draft}") };
+                    chat.ready_to_type = true;
+                }
+            }
+            Some(Click::Pause) => self.lines.halt(key, Halt::Paused),
+            Some(Click::Empty) if *empties => self.lines.clear(key),
+            Some(Click::GoOn) => self.lines.go_on(key),
+            _ => {}
+        }
+        if let Some(click) = click {
+            *empties = matches!(click, Click::Empty) && !*empties;
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Words that the person sends often. A click sends them, or adds them to what is in the field.
-    fn sayings(&mut self, ui: &mut Ui, key: &str, trims: &mut bool) -> bool {
+    fn sayings(&mut self, ui: &mut Ui, key: &str, status: Status, trims: &mut bool) -> bool {
         if self.store.sayings.is_empty() {
             *trims = false;
             return false;
         }
-        let ready = self.outbox.is_here(key) && !self.outbox.waits(key);
+        let ready = self.outbox.is_here(key);
+        let in_line = self.stands_in_line(key, Some(status));
         let is_new = self.outbox.drafts.get(key).is_none_or(|d| d.trim().is_empty());
         let (mut used, mut gone) = (None, None);
         ui.horizontal_wrapped(|ui| {
@@ -983,6 +1107,7 @@ impl DeckApp {
             for (i, text) in self.store.sayings.iter().enumerate() {
                 let tip = match (*trims, is_new) {
                     (true, _) => self.t("누르면 지워요", "A click takes this away"),
+                    (_, true) if in_line => self.t("누르면 다음 할 일에 넣어요", "A click puts this among the next tasks"),
                     (_, true) => self.t("누르면 바로 보내요", "A click sends this at once"),
                     _ => self.t("누르면 적던 말 뒤에 붙여요", "A click adds this to what you write"),
                 };
@@ -1007,9 +1132,8 @@ impl DeckApp {
         }
         *draft = text;
         self.outbox.returned.remove(key);
-        self.outbox.send(key);
         ui.ctx().request_repaint();
-        true
+        self.say(key, Some(status))
     }
 
     /// Where the person writes. Enter sends, Shift+Enter begins a new line. Says whether something was sent.
@@ -1034,7 +1158,9 @@ impl DeckApp {
         }
         let mut changed = false;
         let mut clicked = false;
-        let waits = self.outbox.waits(key);
+        let in_line = self.stands_in_line(key, status);
+        // A new session is not known well enough for a line of its own.
+        let waits = !in_line && self.outbox.waits(key) || self.lines.is_full(key);
         Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 5, bottom: 5 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let most = (ui.ctx().content_rect().height() * 0.3).max(80.0);
@@ -1042,13 +1168,18 @@ impl DeckApp {
             let field = ui.allocate_ui(Vec2::new(whole - 86.0, 32.0), |ui| {
                 ui.set_min_height(32.0);
                 egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
-                    let hint = self.t("이어서 할 말을 적어 주세요", "Write what to do next");
+                    let hint = if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
                     let new_line = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
                     let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(1).char_limit(send::LONGEST).return_key(new_line);
                     let field = ui.add(field.desired_width(f32::INFINITY).frame(Frame::NONE.inner_margin(Margin::symmetric(8, 7))).font(FontId::proportional(13.5)));
                     changed = field.changed();
                     if std::mem::take(ready_to_type) && self.shot_path.is_none() {
                         field.request_focus();
+                        // Whoever goes on with a text writes at its end.
+                        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                        let end = egui::text::CCursor::new(draft.chars().count());
+                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                        state.store(ui.ctx(), id);
                     }
                 });
             });
@@ -1057,7 +1188,7 @@ impl DeckApp {
             let row = field.response.rect;
             let at = Rect::from_min_size(Pos2::new(row.left() + whole - 78.0, row.bottom() - 32.0), Vec2::new(78.0, 32.0));
             let place = egui::UiBuilder::new().id_salt("send").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight));
-            clicked = button(&mut ui.new_child(place), self.t("보내기", "Send"), true, ready).clicked();
+            clicked = button(&mut ui.new_child(place), if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }, true, ready).clicked();
         });
         if changed {
             self.outbox.returned.remove(key);
@@ -1071,9 +1202,11 @@ impl DeckApp {
         let (text, color) = match trouble {
             _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
             Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
+            _ if self.lines.is_full(key) => (self.t("다음 할 일은 50개까지 넣을 수 있어요", "There is room for 50 tasks"), WARN),
             _ if waits => (self.t("앞에 보낸 말이 시작되면 또 보낼 수 있어요", "You can send this once your last words have begun"), FAINT),
-            _ if status == Some(Status::YourTurn) => (self.t("질문에 답하면 그다음에 시작해요", "It begins once you have answered the question"), FAINT),
-            _ if status == Some(Status::Working) => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), FAINT),
+            _ if in_line && !self.lines.runs(key) && self.lines.get(key).is_some() => (self.t("멈춰 있어요. 이어서 보내기를 누르면 차례대로 시작해요", "They have halted. Click Go on to let them begin"), FAINT),
+            _ if status == Some(Status::YourTurn) => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), FAINT),
+            _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), FAINT),
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), FAINT),
         };
         ui.add_space(4.0);
@@ -1088,10 +1221,9 @@ impl DeckApp {
             });
         });
         if (wanted || clicked) && trouble.is_none() && here && !waits {
-            self.outbox.send(key);
             *ready_to_type = true;
             ui.ctx().request_repaint();
-            return true;
+            return self.say(key, status);
         }
         false
     }

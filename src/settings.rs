@@ -4,7 +4,7 @@ use crate::pixels::{Lights, Pixel};
 use crate::services;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -314,6 +314,8 @@ pub struct Store {
     pub seen: crate::seen::Seen,
     /// Words that the person sends often.
     pub sayings: Vec<String>,
+    /// What sessions are to do next, by their transcript.
+    pub lines: BTreeMap<String, Vec<String>>,
     /// Quiet for a while, by hand.
     pub hush: crate::hush::Hush,
     /// All the work that got done.
