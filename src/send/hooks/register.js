@@ -10,6 +10,8 @@ const TOO_OLD = 60_000
 let session = ''
 let looks = 0
 let isLooking = false
+// DotCrew finds a session that it has just started by its folder.
+let folder = ''
 
 const place = (id, kind) => FOLDER + '/' + id + '.' + kind
 
@@ -41,7 +43,7 @@ async function look($) {
       // After /clear the same process goes on with another session.
       if (session && id !== session) await $.fs.remove(place(session, 'here')).catch(() => {})
       session = id
-      await $.fs.write(place(id, 'here'), '')
+      await $.fs.write(place(id, 'here'), folder)
     }
     looks += 1
     if (!(await $.fs.exists(place(id, 'json')))) return
@@ -71,6 +73,7 @@ export function register(on) {
   on('session.start', async ($, e, next) => {
     // Without this folder there is no DotCrew any more.
     if ((e.isInteractive || (await isInApp($))) && (await $.fs.exists(FOLDER).catch(() => false))) {
+      folder = e.cwd || ''
       $.clock.every(LOOK_EVERY, () => look($))
     }
     return next(e)

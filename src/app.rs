@@ -71,6 +71,8 @@ pub struct DeckApp {
     pub news: News,
     /// The search for past sessions, while it stands in the place of the list.
     pub finding: Option<crate::past::Finding>,
+    /// The talk with one session, in the place of the list.
+    pub chat: Option<crate::chat::Chat>,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
     /// There is a Linux in this Windows.
@@ -232,6 +234,7 @@ impl DeckApp {
             details: std::env::var("DOTCREW_DETAILS").ok().filter(|_| cfg!(debug_assertions)).into_iter().collect(),
             reading: HashSet::new(),
             finding: demo_finding(),
+            chat: crate::chat::demo(),
             room: None,
             lesson: None,
             news: News::default(),
@@ -353,6 +356,15 @@ impl DeckApp {
         match &s.host {
             Some(host) => crate::jump::go(host.pid, s.project_path.clone()),
             None => services::open_project(&s.project_path, &self.settings.opener),
+        }
+    }
+
+    /// The list has every question. The talk stays if it is the one that is meant.
+    fn show_ask(&mut self, snap: &Snapshot, id: Option<&str>) {
+        let key = self.chat.as_ref().map(|c| c.key.as_str());
+        let is_open = |s: &&monitor::Session| Some(s.key.as_str()) == key && s.ask.as_ref().is_some_and(|a| id.is_none_or(|id| a.id == id));
+        if snap.sessions.iter().find(is_open).is_none() {
+            self.chat = None;
         }
     }
 
@@ -541,11 +553,13 @@ impl DeckApp {
                 menubar::Action::Write(id) => {
                     self.tab = Tab::Sessions;
                     self.finding = None;
+                    self.show_ask(&snap, Some(&id));
                     self.write_to = Some(id);
                     menubar::show_app();
                 }
                 menubar::Action::ShowAsk => {
                     self.tab = Tab::Sessions;
+                    self.show_ask(&snap, None);
                     menubar::show_app();
                 }
                 menubar::Action::Hush(on) => {

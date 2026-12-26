@@ -1,10 +1,11 @@
-//! Draws what the person reads before they decide: a plan with its headings and lists, and a change line by line.
+//! Draws what the person reads: the words of an agent with their headings, lists and program text, and a change line
+//! by line.
 
 use crate::ask::Change;
 use crate::theme::*;
 use crate::ui::bold;
 use egui::text::LayoutJob;
-use egui::{Color32, FontId, Label, RichText, TextFormat, Vec2};
+use egui::{Color32, FontId, Frame, Label, Margin, RichText, TextFormat, Vec2};
 
 #[derive(PartialEq, Debug)]
 enum Line<'a> {
@@ -79,11 +80,43 @@ fn job(line: &str, size: f32, color: Color32) -> LayoutJob {
     job
 }
 
-pub fn plan(ui: &mut egui::Ui, plan: &str) {
+/// Program text in a box of its own. New lines and those that go away have their colours if it is a change.
+fn code(ui: &mut egui::Ui, about: &str, lines: &[&str]) {
+    let mut job = LayoutJob::default();
+    for (i, line) in lines.iter().enumerate() {
+        let color = match line.as_bytes().first() {
+            Some(b'+') if about == "diff" => ADDED,
+            Some(b'-') if about == "diff" => REMOVED,
+            _ => DIM,
+        };
+        let format = TextFormat { font_id: FontId::monospace(12.0), color, ..Default::default() };
+        job.append(&format!("{}{line}", if i == 0 { "" } else { "\n" }), 0.0, format);
+    }
+    Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if !matches!(about, "" | "diff") {
+            ui.add(Label::new(RichText::new(about).size(11.0).color(FAINT)).wrap());
+        }
+        ui.add(Label::new(job).wrap());
+    });
+}
+
+/// Words of an agent, with headings, lists and program text.
+pub fn words(ui: &mut egui::Ui, text: &str) {
     ui.spacing_mut().item_spacing.y = 4.0;
     let mut in_code = false;
-    for (i, line) in plan.split('\n').enumerate() {
-        match read(line, &mut in_code) {
+    let (mut block, mut about): (Vec<&str>, &str) = (vec![], "");
+    for (i, line) in text.split('\n').enumerate() {
+        let line = read(line, &mut in_code);
+        if let Line::Code(line) = line {
+            block.push(line);
+            continue;
+        }
+        if !block.is_empty() {
+            code(ui, about, &std::mem::take(&mut block));
+            about = "";
+        }
+        match line {
             Line::Empty => ui.add_space(3.0),
             Line::Heading(level, words) => {
                 if i > 0 {
@@ -105,22 +138,30 @@ pub fn plan(ui: &mut egui::Ui, plan: &str) {
                     ui.add(Label::new(job(words, 13.5, TEXT)).wrap());
                 });
             }
-            Line::Fence("") => ui.add_space(2.0),
-            Line::Fence(about) => drop(ui.add(Label::new(RichText::new(about).size(11.5).color(FAINT)).wrap())),
-            Line::Code(line) => drop(ui.add(Label::new(RichText::new(line).font(FontId::monospace(12.0)).color(DIM)).wrap())),
+            Line::Fence(what) => about = what,
+            Line::Code(_) => {}
             Line::Text(line) => drop(ui.add(Label::new(job(line, 13.5, TEXT)).wrap())),
         }
+    }
+    // Also when the end of it is missing.
+    if !block.is_empty() {
+        code(ui, about, &block);
     }
 }
 
 /// New lines and those that go away have a sign and a colour of their own.
 pub fn change(ui: &mut egui::Ui, change: &Change) {
-    ui.spacing_mut().item_spacing.y = 1.0;
-    let mono = |text: &str, color| RichText::new(text).font(FontId::monospace(12.5)).color(color);
     if !change.file.is_empty() {
-        ui.add(Label::new(mono(&change.file, DIM)).wrap());
+        ui.add(Label::new(RichText::new(&change.file).font(FontId::monospace(12.5)).color(DIM)).wrap());
         ui.add_space(5.0);
     }
+    lines(ui, change);
+}
+
+/// Without the name of the file.
+pub fn lines(ui: &mut egui::Ui, change: &Change) {
+    ui.spacing_mut().item_spacing.y = 1.0;
+    let mono = |text: &str, color| RichText::new(text).font(FontId::monospace(12.5)).color(color);
     for (sign, line) in &change.lines {
         let color = match sign {
             '+' => ADDED,

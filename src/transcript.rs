@@ -507,7 +507,7 @@ impl Transcript {
     }
 
     /// Codex writes the arguments of a call as text, sometimes with the command as a list of words.
-    fn codex_input(p: &Value) -> Value {
+    pub fn codex_input(p: &Value) -> Value {
         let mut input = text(p, "arguments").and_then(|a| serde_json::from_str::<Value>(a).ok()).unwrap_or_default();
         let command = input.get("command").or_else(|| input.get("cmd")).cloned();
         if let (Some(c), Some(fields)) = (command, input.as_object_mut()) {

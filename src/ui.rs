@@ -82,12 +82,12 @@ pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// Whether there is something to open. The samples show the button as well.
-fn can_open(s: &Session) -> bool {
+pub fn can_open(s: &Session) -> bool {
     !s.project_path.is_empty() || cfg!(debug_assertions) && s.key.starts_with("demo-")
 }
 
 /// Two texts in one line, which is cut where it does not fit.
-fn two_tones(ui: &mut egui::Ui, first: &str, a: Color32, then: &str, b: Color32, size: f32) {
+pub fn two_tones(ui: &mut egui::Ui, first: &str, a: Color32, then: &str, b: Color32, size: f32) {
     let format = |color| egui::text::TextFormat::simple(FontId::proportional(size), color);
     let mut job = egui::text::LayoutJob::default();
     job.append(first, 0.0, format(a));
@@ -168,6 +168,9 @@ impl eframe::App for DeckApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if crate::menubar::is_hidden() {
+            if let Some(chat) = &mut self.chat {
+                chat.rest();
+            }
             // `logic` goes on, woken by every new look at the sessions.
             return ctx.request_repaint_after(Duration::from_millis(1000));
         }
@@ -196,6 +199,10 @@ impl eframe::App for DeckApp {
         // Above the title when there is no room above it.
         const ALONE: i8 = 18;
         egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
+            if self.tab == Tab::Sessions && self.chat.is_some() {
+                self.chat_page(ui, &snap);
+                return;
+            }
             if self.tab == Tab::Sessions {
                 // The room goes away with the list, so that a long one has all the space.
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -239,7 +246,7 @@ impl eframe::App for DeckApp {
         });
 
         // The room moves a few times a second, but only while somebody may look at it.
-        let moves = self.tab == Tab::Sessions && (self.settings.show_room || self.guide.is_some()) && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
+        let moves = self.tab == Tab::Sessions && self.chat.is_none() && (self.settings.show_room || self.guide.is_some()) && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
         ctx.request_repaint_after(Duration::from_secs_f64(if moves { 1.0 / room::PACE } else { 1.0 }));
         self.screenshot_step(&ctx);
     }
@@ -324,7 +331,7 @@ impl DeckApp {
     }
 
     /// What a session does, in a few words.
-    fn state_text(&self, s: &Session) -> String {
+    pub fn state_text(&self, s: &Session) -> String {
         match s.status {
             Status::Failed => self.t("에러로 멈췄어요", "Stopped by an error").into(),
             Status::Done if s.unseen => self.t("새로 끝났어요", "New result").into(),
@@ -541,6 +548,10 @@ impl DeckApp {
                     p.text(bc, Align2::CENTER_CENTER, badge.to_string(), bold(11.0), ON_BRAND);
                 }
                 if resp.clicked() {
+                    // From a talk back to everyone.
+                    if sel && tab == Tab::Sessions {
+                        self.chat = None;
+                    }
                     self.tab = tab;
                 }
                 ui.add_space(4.0);
@@ -690,7 +701,7 @@ impl DeckApp {
     }
 
     /// What the button for opening does.
-    fn open_tip(&self, s: &Session) -> String {
+    pub fn open_tip(&self, s: &Session) -> String {
         if let Some(host) = &s.host {
             return host.name.clone();
         }
@@ -716,7 +727,8 @@ impl DeckApp {
         let failed = s.status == Status::Failed;
         let r = ui.available_rect_before_wrap();
         ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
-        Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 13, bottom: 6 }).show(ui, |ui| {
+        // A click next to the buttons opens the talk.
+        let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("talk", &s.key)).sense(Sense::click()), |ui| Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 13, bottom: 6 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
@@ -772,9 +784,14 @@ impl DeckApp {
                     });
                 });
             });
-        });
+        }));
+        let name = format!("{}, {}", self.t("대화 열기", "Open the chat"), s.project_name);
+        row.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if row.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.open_chat(s);
+        }
         if let Some(ask) = &s.ask {
-            self.request(ui, ask);
+            self.request(ui, ask, 54);
         } else if failed || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
             Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
@@ -784,12 +801,12 @@ impl DeckApp {
     }
 
     /// Everything that would be allowed, word for word, and the two answers.
-    fn request(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask) {
+    pub fn request(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, left: i8) {
         if let Some(all) = ask.questions() {
-            return self.questions(ui, ask, &all);
+            return self.questions(ui, ask, &all, left);
         }
         if let Some(plan) = ask.plan() {
-            return self.plan(ui, ask, &plan);
+            return self.plan(ui, ask, &plan, left);
         }
         // Worked out once and not for every picture.
         type Text = std::sync::Arc<(String, Option<crate::ask::Change>)>;
@@ -799,7 +816,7 @@ impl DeckApp {
         let lines = full.lines().count();
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
         let mut said = None;
-        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+        Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -880,15 +897,15 @@ impl DeckApp {
     }
 
     /// The whole plan, and the two ways on: go ahead, or say what should be different.
-    fn plan(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, plan: &str) {
+    fn plan(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, plan: &str, left: i8) {
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
         let mut said = Vec::new();
-        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+        Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(14, 11)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let height = (ui.ctx().content_rect().height() - 330.0).clamp(200.0, 460.0);
-                egui::ScrollArea::vertical().id_salt(("plan", &ask.id)).max_height(height).auto_shrink([false, true]).show(ui, |ui| crate::reading::plan(ui, plan));
+                egui::ScrollArea::vertical().id_salt(("plan", &ask.id)).max_height(height).auto_shrink([false, true]).show(ui, |ui| crate::reading::words(ui, plan));
             });
             ui.add_space(4.0);
             let mut own = ask.draft.given(0).own;
@@ -935,13 +952,13 @@ impl DeckApp {
     }
 
     /// The question that the person is at, with its answers, or all of the answers before they go out.
-    fn questions(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, all: &[Question]) {
+    fn questions(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, all: &[Question], left: i8) {
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
         let (at, of) = (ask.draft.at, all.len());
         let mut said = Vec::new();
         let gold = |text: &str, ready: bool| egui::Button::new(RichText::new(text).font(bold(13.0)).color(if ready { BG } else { FAINT })).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
         let plain = |text: &str| egui::Button::new(RichText::new(text).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0));
-        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+        Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
             if of > 1 {
@@ -1087,7 +1104,7 @@ impl DeckApp {
         ui.add_space(6.0);
     }
 
-    /// A session that needs nothing: one line. A click shows more about it.
+    /// A session that needs nothing: one line. A click opens the talk with it, and the plus shows more about it.
     fn session_row(&mut self, ui: &mut egui::Ui, s: &Session) {
         let ko = self.ko();
         let quiet = s.status == Status::Resting;
@@ -1156,7 +1173,10 @@ impl DeckApp {
         let tip = self.t("자세히 보기", "Show more");
         let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
         let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, FAINT, false, tip);
-        if resp.clicked() || more.clicked() {
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.open_chat(s);
+        }
+        if more.clicked() {
             if self.details.remove(&s.key) {
                 self.reading.remove(&s.key);
             } else {
@@ -1168,17 +1188,19 @@ impl DeckApp {
             }
         }
         if open {
-            self.session_details(ui, s);
+            self.session_facts(ui, s, 54);
+            Frame::NONE.inner_margin(Margin { left: 54, right: 60, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
             self.figure_picker(ui, &s.project_name);
         }
     }
 
-    fn session_details(&mut self, ui: &mut egui::Ui, s: &Session) {
+    /// The model, what it has used and what it has changed.
+    pub fn session_facts(&self, ui: &mut egui::Ui, s: &Session, left: i8) {
         let lang = self.settings.language;
         let ko = self.ko();
-        Frame::NONE.inner_margin(Margin { left: 54, right: 60, top: 4, bottom: 12 }).show(ui, |ui| {
+        Frame::NONE.inner_margin(Margin { left, right: 60, top: 4, bottom: 8 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
             if !s.title.is_empty() {
@@ -1234,8 +1256,18 @@ impl DeckApp {
             for sub in &s.helpers {
                 two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), DIM, &fmt_ago(sub.modified, ko), FAINT, 12.5);
             }
-            self.next_task(ui, s);
         });
+    }
+
+    /// Why words came back.
+    pub fn why_text(&self, why: &Why) -> String {
+        match why {
+            Why::NotTaken => self.t("세션이 받지 않아서 글을 되돌려 놓았어요", "The session did not take this, so here it is again").to_string(),
+            Why::Stopped => self.t("직접 멈춘 세션이에요. 터미널에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something in its terminal first, then send this again").to_string(),
+            Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
+            Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
+            Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
+        }
     }
 
     /// A field for what this session is to do next, or what became of it. Nothing if the session cannot take it.
@@ -1285,14 +1317,7 @@ impl DeckApp {
             return;
         }
         if let Some(why) = self.outbox.returned.get(&s.key) {
-            let text = match why {
-                Why::NotTaken => self.t("세션이 받지 않아서 글을 되돌려 놓았어요", "The session did not take this, so here it is again").to_string(),
-                Why::Stopped => self.t("직접 멈춘 세션이에요. 터미널에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something in its terminal first, then send this again").to_string(),
-                Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
-                Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
-                Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
-            };
-            faint(ui, &text, WARN);
+            faint(ui, &self.why_text(why), WARN);
         }
         let id = ui.scope_id().with(("next", &s.key));
         let send_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);

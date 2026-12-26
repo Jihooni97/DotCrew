@@ -84,6 +84,23 @@ impl Kind {
     }
 
     /// What the agent is doing.
+    /// In a list of what was done.
+    pub fn name(&self, ko: bool) -> &str {
+        let (k, e) = match self {
+            Kind::Command => ("명령", "Command"),
+            Kind::Look => ("살펴봄", "Look"),
+            Kind::Change => ("고침", "Change"),
+            Kind::Web => ("웹", "Web"),
+            Kind::Plan => ("할 일", "To-dos"),
+            Kind::Helper => ("도우미", "Helper"),
+            Kind::Wait => ("기다림", "Wait"),
+            Kind::Question => ("질문", "Question"),
+            Kind::Review => ("계획", "Plan"),
+            Kind::Connector(name) | Kind::Other(name) => return name,
+        };
+        if ko { k } else { e }
+    }
+
     pub fn doing(&self, ko: bool) -> String {
         let (k, e) = match self {
             Kind::Command => ("명령 돌리는 중", "Running a command"),

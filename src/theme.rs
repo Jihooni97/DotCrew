@@ -24,6 +24,8 @@ pub const CARD_HI: Color32 = Color32::from_rgb(0x48, 0x32, 0x2B);
 /// The chosen option or a switched-on button.
 pub const SELECTED: Color32 = Color32::from_rgb(0x63, 0x44, 0x36);
 /// Empty part of bars, rings and grids.
+/// Behind program text.
+pub const CODE: Color32 = Color32::from_rgb(0x1D, 0x13, 0x11);
 pub const TRACK: Color32 = Color32::from_rgb(0x48, 0x32, 0x2B);
 pub const BORDER: Color32 = Color32::from_rgb(0x4F, 0x38, 0x2F);
 pub const TEXT: Color32 = Color32::from_rgb(0xFF, 0xEF, 0xD8);

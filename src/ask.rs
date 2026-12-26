@@ -308,26 +308,13 @@ impl Ask {
 
     /// What would change in a file, line by line. Like `full`, it leaves nothing out.
     pub fn change(&self) -> Option<Change> {
-        let part = |key: &str| text(&self.input, key);
-        let (file, lines) = match self.tool.as_str() {
-            "Edit" if self.has_only(&["file_path", "old_string", "new_string", "replace_all"]) => {
-                let every = if self.input.get("replace_all") == Some(&Value::Bool(true)) { " (replace_all)" } else { "" };
-                (part("file_path") + every, compare(&part("old_string"), &part("new_string")))
-            }
-            "Write" if self.has_only(&["file_path", "content"]) => {
-                let content = part("content");
-                (part("file_path"), content.strip_suffix('\n').unwrap_or(&content).split('\n').map(|l| ('+', l.to_string())).collect())
-            }
-            "apply_patch" if self.has_only(&["command", "description"]) && !part("command").is_empty() => {
-                let line = |l: &str| match l.chars().next() {
-                    Some(sign @ ('+' | '-' | ' ')) => (sign, l[1..].to_string()),
-                    _ => ('*', l.to_string()),
-                };
-                (String::new(), part("command").trim_end().split('\n').map(line).collect())
-            }
+        let known: &[&str] = match self.tool.as_str() {
+            "Edit" => &["file_path", "old_string", "new_string", "replace_all"],
+            "Write" => &["file_path", "content"],
+            "apply_patch" => &["command", "description"],
             _ => return None,
         };
-        Some(Change { file: visible(&file), lines: lines.into_iter().map(|(sign, l)| (sign, visible(&l))).collect() })
+        if self.has_only(known) { Change::of(&self.tool, &self.input) } else { None }
     }
 
     /// The plan that Claude Code wants a word on, if there is nothing else in the request.
@@ -484,6 +471,30 @@ pub struct Change {
 }
 
 impl Change {
+    /// What a call changes, if it is one that DotCrew can show line by line.
+    pub fn of(tool: &str, input: &Value) -> Option<Change> {
+        let part = |key: &str| text(input, key);
+        let (file, lines) = match tool {
+            "Edit" => {
+                let every = if input.get("replace_all") == Some(&Value::Bool(true)) { " (replace_all)" } else { "" };
+                (part("file_path") + every, compare(&part("old_string"), &part("new_string")))
+            }
+            "Write" => {
+                let content = part("content");
+                (part("file_path"), content.strip_suffix('\n').unwrap_or(&content).split('\n').map(|l| ('+', l.to_string())).collect())
+            }
+            "apply_patch" if !part("command").is_empty() => {
+                let line = |l: &str| match l.chars().next() {
+                    Some(sign @ ('+' | '-' | ' ')) => (sign, l[1..].to_string()),
+                    _ => ('*', l.to_string()),
+                };
+                (String::new(), part("command").trim_end().split('\n').map(line).collect())
+            }
+            _ => return None,
+        };
+        Some(Change { file: visible(&file), lines: lines.into_iter().map(|(sign, l)| (sign, visible(&l))).collect() })
+    }
+
     /// How many lines come and go.
     pub fn count(&self) -> (usize, usize) {
         let of = |sign| self.lines.iter().filter(|l| l.0 == sign).count();

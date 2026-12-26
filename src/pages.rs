@@ -823,8 +823,8 @@ impl DeckApp {
                 ui.add_space(8.0);
                 changed |= switch(ui, &mut s.send_tasks, tr(lang, "여기서 다음 할 일 보내기", "Send the next task from here"), tr(
                     lang,
-                    "목록에서 Claude Code 세션을 펼치고 할 일을 적으면 그 세션이 시작해요. 일하는 중이면 끝난 다음에 시작해요",
-                    "Open a Claude Code session in the list and write what to do. It begins at once, or when the current work is done",
+                    "세션을 눌러 대화를 열고 할 말을 적으면 그 Claude Code 세션이 시작해요. 일하는 중이면 끝난 다음에 시작해요",
+                    "Click a Claude Code session and write to it. It begins at once, or when the current work is done",
                 ));
                 if s.send_tasks {
                     ui.label(RichText::new(tr(

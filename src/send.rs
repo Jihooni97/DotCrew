@@ -131,7 +131,7 @@ pub fn keep() {
 }
 
 /// The name of the session that belongs to a transcript.
-fn id_of(key: &str) -> Option<&str> {
+pub fn id_of(key: &str) -> Option<&str> {
     let id = Path::new(key).file_stem()?.to_str()?;
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
 }
@@ -175,13 +175,25 @@ pub struct Message {
     pub text: String,
     pub step: Step,
     since: Instant,
+    /// How long the transcript was by then. What stands after this may be these words.
+    from: u64,
+}
+
+impl Message {
+    /// These words of the transcript, which begin there, are the ones that were sent.
+    pub fn is(&self, at: u64, words: &str) -> bool {
+        at >= self.from && words.trim() == self.text
+    }
 }
 
 /// What is written and what is on its way, by session.
 #[derive(Default)]
 pub struct Outbox {
     folder: PathBuf,
-    here: HashSet<String>,
+    /// The sessions that take words, and their folders.
+    here: HashMap<String, String>,
+    /// A new session is on its way: look often.
+    pub expects: bool,
     pub drafts: HashMap<String, String>,
     pub sent: HashMap<String, Message>,
     pub returned: HashMap<String, Why>,
@@ -212,7 +224,32 @@ impl Outbox {
 
     /// Whether this session takes words.
     pub fn is_here(&self, key: &str) -> bool {
-        id_of(key).is_some_and(|id| self.here.contains(id))
+        id_of(key).is_some_and(|id| self.here.contains_key(id))
+    }
+
+    /// The sessions that take words now.
+    pub fn all_here(&self) -> HashSet<String> {
+        self.here.keys().cloned().collect()
+    }
+
+    /// A session in this folder that was not there before.
+    pub fn newcomer(&self, before: &HashSet<String>, folder: &str) -> Option<String> {
+        let real = |f: &str| std::fs::canonicalize(f).unwrap_or_else(|_| f.into());
+        let wanted = real(folder);
+        self.here.iter().find(|(id, at)| !before.contains(*id) && !at.is_empty() && real(at) == wanted).map(|(id, _)| id.clone())
+    }
+
+    /// The list knows this session under another name than the one that was made up for it.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        if let Some(m) = self.sent.remove(old) {
+            self.sent.insert(new.into(), m);
+        }
+        if let Some(d) = self.drafts.remove(old) {
+            self.drafts.insert(new.into(), d);
+        }
+        if let Some(w) = self.returned.remove(old) {
+            self.returned.insert(new.into(), w);
+        }
     }
 
     /// What keeps these words from being sent.
@@ -227,17 +264,23 @@ impl Outbox {
         }
     }
 
+    /// Something is on its way to this session and has not begun, so nothing else can go.
+    pub fn waits(&self, key: &str) -> bool {
+        self.sent.get(key).is_some_and(|m| m.step != Step::Begun)
+    }
+
     /// Sends the draft of this session.
     pub fn send(&mut self, key: &str) {
         let Some(id) = id_of(key).map(String::from) else { return };
         let Some(draft) = self.drafts.get(key) else { return };
-        if self.sent.contains_key(key) || Outbox::trouble(draft).is_some() || !self.here.contains(&id) {
+        if self.waits(key) || Outbox::trouble(draft).is_some() || !self.here.contains_key(&id) {
             return;
         }
         let text: String = draft.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
         self.count += 1;
         let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now() };
+        let from = std::fs::metadata(key).map_or(0, |m| m.len());
+        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from };
         self.returned.remove(key);
         let _ = std::fs::remove_file(self.file(&id, "state"));
         let content = json!({"id": message.id, "at": at, "text": message.text}).to_string();
@@ -278,7 +321,7 @@ impl Outbox {
 
     /// Something is on its way, so it is worth to look often.
     pub fn is_busy(&self) -> bool {
-        !self.sent.is_empty()
+        !self.sent.is_empty() || self.expects
     }
 
     /// Looks who is there and what became of the words.
@@ -295,7 +338,7 @@ impl Outbox {
             // A clock that was set back must not hide a session.
             let fresh = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |age| age < HERE_FOR));
             if fresh {
-                self.here.insert(id.into());
+                self.here.insert(id.into(), std::fs::read_to_string(entry.path()).unwrap_or_default());
             }
         }
         for key in self.sent.keys().cloned().collect::<Vec<_>>() {
@@ -307,7 +350,7 @@ impl Outbox {
         let Some(id) = id_of(key).map(String::from) else { return };
         let file = self.file(&id, "state");
         let said = std::fs::read(&file).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok());
-        let is_here = self.here.contains(&id);
+        let is_here = self.here.contains_key(&id);
         let there = self.file(&id, "json").exists();
         let Some(message) = self.sent.get_mut(key) else { return };
         let text = |key: &str| said.as_ref().and_then(|v| v.get(key)?.as_str()).unwrap_or_default();
@@ -348,12 +391,12 @@ impl Outbox {
     /// Sample sessions that take words, for pictures. 1: nothing written, 2: words, 3: they wait, 4: they came back.
     #[cfg(debug_assertions)]
     pub fn demo(which: usize, keys: &[String], ko: bool) -> Outbox {
-        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(String::from).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
+        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), String::new())).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
         let text = if ko { "좋아. 이제 환불 화면에도 같은 테스트를 추가하고, 다 통과하면 바뀐 점을 짧게 정리해 줘." } else { "Good. Now add the same tests for the refund page, and when they all pass, sum up briefly what has changed." };
         for key in keys {
             match which {
                 2 => drop(outbox.drafts.insert(key.clone(), text.into())),
-                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now() })),
+                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0 })),
                 4 => {
                     outbox.drafts.insert(key.clone(), text.into());
                     outbox.returned.insert(key.clone(), Why::Stopped);
@@ -562,6 +605,48 @@ mod tests {
         o.drafts.insert(KEY.into(), "hello".into());
         o.send(KEY);
         assert!(!o.is_here(KEY) && o.sent.is_empty() && o.drafts[KEY] == "hello");
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn a_new_session_is_found_by_its_folder() {
+        let mut o = outbox("new");
+        let (work, other) = (o.folder.join("work"), o.folder.join("other"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let work = work.to_string_lossy().into_owned();
+        std::fs::write(o.file("old-1", "here"), &work).unwrap();
+        look(&mut o);
+        let before = o.all_here();
+        assert_eq!(before.len(), 2);
+        assert_eq!(o.newcomer(&before, &work), None, "it was there before");
+        // One in another folder, and one from an older mod that does not say where it is.
+        std::fs::write(o.file("new-1", "here"), other.to_string_lossy().as_bytes()).unwrap();
+        std::fs::write(o.file("new-2", "here"), "").unwrap();
+        look(&mut o);
+        assert_eq!(o.newcomer(&before, &work), None);
+        std::fs::write(o.file("new-3", "here"), &work).unwrap();
+        look(&mut o);
+        assert_eq!(o.newcomer(&before, &work).as_deref(), Some("new-3"));
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn words_follow_a_session_to_its_name_in_the_list() {
+        let mut o = outbox("name");
+        o.drafts.insert("3a8b-01.jsonl".into(), "one".into());
+        o.send("3a8b-01.jsonl");
+        assert!(o.waits("3a8b-01.jsonl"));
+        o.drafts.insert("3a8b-01.jsonl".into(), "two".into());
+        o.rename("3a8b-01.jsonl", KEY);
+        assert!(o.waits(KEY) && !o.waits("3a8b-01.jsonl"));
+        assert_eq!(o.drafts.get(KEY).map(String::as_str), Some("two"));
+        session(&o, "begun", "");
+        look(&mut o);
+        assert!(!o.waits(KEY), "the next words can go");
+        // The transcript says it a moment before the session does. Earlier words can be the same.
+        o.sent.get_mut(KEY).unwrap().from = 100;
+        assert!(o.sent[KEY].is(100, "one\n") && !o.sent[KEY].is(40, "one") && !o.sent[KEY].is(100, "two"));
         std::fs::remove_dir_all(&o.folder).unwrap();
     }
 }

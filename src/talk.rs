@@ -1,0 +1,598 @@
+//! Reads what was said in a session, for the page on which the person talks with it.
+//!
+//! The agents write all of it down. A long session takes hundreds of megabytes, most of them results of tools, so
+//! only the end is read, and more of it when the person wants to see what was before. As long as the page is open a
+//! thread of its own waits for what is new. Nothing is written, and nothing leaves the computer.
+
+use crate::ask::Change;
+use crate::turn::Kind;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, SystemTime};
+
+/// How much of the end is read at first. Each wish for more reads four times as much.
+const FIRST: u64 = 2 * 1024 * 1024;
+/// At first it goes on by itself until so many words are there, but not further back than this.
+const ENOUGH: usize = 12;
+const FAR: u64 = 32 * 1024 * 1024;
+/// What is older falls away, until the person asks for it.
+const AT_MOST: usize = 600;
+const LONGEST: usize = 40_000;
+const PAUSE: Duration = Duration::from_millis(400);
+/// Lines of one change, and changes of one stretch of work that are shown line by line.
+const CHANGE_LINES: usize = 60;
+const CHANGES: usize = 40;
+
+/// One call of a tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deed {
+    pub kind: Kind,
+    /// The command, file or address, in one line.
+    pub about: String,
+    pub change: Option<Change>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// The person stopped the turn.
+    Stopped,
+    /// The agent summed up what was before.
+    SummedUp,
+    Denied,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// The person's words, and how many pictures came with them.
+    Mine(String, usize),
+    Agents(String),
+    /// What the agent did between its words.
+    Did(Vec<Deed>),
+    Note(Note),
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    /// Where it stands in the file. It stays the same when more is read.
+    pub id: u64,
+    pub what: What,
+}
+
+impl Piece {
+    /// Where its line begins in the file.
+    pub fn at(&self) -> u64 {
+        self.id / PARTS
+    }
+}
+
+/// So many pieces of one line can be told apart.
+const PARTS: u64 = 64;
+
+/// All that was read, in its order.
+#[derive(Default, Debug)]
+pub struct Talk {
+    pub pieces: Vec<Piece>,
+    /// Something was said before the first piece.
+    pub more: bool,
+    /// False until the end was read for the first time.
+    pub ready: bool,
+    /// The person wants to see what was before.
+    wants_more: bool,
+    /// Grows with every change.
+    pub version: u64,
+    /// Changes when it was read anew from further back.
+    pub start: u64,
+}
+
+/// A talk that is on the screen. When it is dropped, the thread ends.
+pub struct Open {
+    talk: Arc<Mutex<Talk>>,
+    /// Sessions inside of a Linux are only looked at when they have changed: more would keep it awake.
+    changed: Arc<Mutex<Option<SystemTime>>>,
+}
+
+impl Open {
+    pub fn new(key: &str, codex: bool, ctx: egui::Context) -> Open {
+        let talk = Arc::new(Mutex::new(Talk::default()));
+        let changed = Arc::new(Mutex::new(None));
+        let (to, seen, path) = (Arc::downgrade(&talk), changed.clone(), PathBuf::from(key));
+        let careful = crate::wsl::is_inside(key);
+        std::thread::spawn(move || follow(&path, codex, &to, &seen, careful, &ctx));
+        Open { talk, changed }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn demo(key: &str, lang: crate::settings::Lang) -> Open {
+        Open { talk: Arc::new(Mutex::new(demo(lang, key))), changed: Default::default() }
+    }
+
+    pub fn talk(&self) -> std::sync::MutexGuard<'_, Talk> {
+        self.talk.lock().unwrap()
+    }
+
+    pub fn want_more(&self) {
+        self.talk().wants_more = true;
+    }
+
+    /// When the session was changed last, as the list knows it.
+    pub fn changed(&self, at: SystemTime) {
+        *self.changed.lock().unwrap() = Some(at);
+    }
+}
+
+fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Option<SystemTime>>, careful: bool, ctx: &egui::Context) {
+    let len = || std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut span = FIRST;
+    let mut reader = Reader::new(len().saturating_sub(span), codex);
+    let mut seen = None;
+    let mut first = true;
+    let mut keep = AT_MOST;
+    loop {
+        let stamp = *changed.lock().unwrap();
+        let Some(talk) = to.upgrade() else { return };
+        let more = std::mem::take(&mut talk.lock().unwrap().wants_more);
+        if more && (reader.from > 0 || reader.cut) {
+            span *= 4;
+            keep = usize::MAX;
+            reader = Reader::new(len().saturating_sub(span), codex);
+            first = true;
+        }
+        if first || !careful || stamp != seen {
+            seen = stamp;
+            if len() < reader.to {
+                // Written anew.
+                reader = Reader::new(len().saturating_sub(span), codex);
+                first = true;
+            }
+            let new = reader.read(path);
+            // Mostly results of tools: go on until there is something to read.
+            while first && !more && reader.from > 0 && span < FAR && reader.words() < ENOUGH {
+                span *= 4;
+                reader = Reader::new(len().saturating_sub(span), codex);
+                reader.read(path);
+            }
+            if new || first {
+                let mut talk = talk.lock().unwrap();
+                if first {
+                    talk.start += 1;
+                }
+                let left_out = reader.pieces.len().saturating_sub(keep);
+                reader.pieces.drain(..left_out);
+                reader.cut |= left_out > 0;
+                talk.pieces.clone_from(&reader.pieces);
+                talk.more = reader.from > 0 || reader.cut;
+                (talk.ready, talk.version) = (true, talk.version + 1);
+                first = false;
+                // From here on only that much more may come.
+                keep = keep.min(reader.pieces.len().max(AT_MOST) + AT_MOST);
+                ctx.request_repaint();
+            }
+        }
+        drop(talk);
+        std::thread::sleep(PAUSE);
+    }
+}
+
+struct Reader {
+    codex: bool,
+    from: u64,
+    to: u64,
+    /// The first line is only the rest of one.
+    torn: bool,
+    /// Pieces at the start were left out.
+    cut: bool,
+    pieces: Vec<Piece>,
+    /// Questions and plans that wait for the person. They are shown with the answer.
+    open: Vec<(String, String)>,
+}
+
+/// Only what is needed to leave out the many entries that are not part of the talk, without reading them in full.
+#[derive(serde::Deserialize)]
+struct Head {
+    #[serde(rename = "type", default)]
+    kind: String,
+}
+
+fn text<'a>(v: &'a Value, at: &str) -> &'a str {
+    v.pointer(at).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn is(v: &Value, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+fn short(s: &str) -> String {
+    match s.char_indices().nth(LONGEST) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.into(),
+    }
+}
+
+/// What programs have added to the words of the person.
+fn without_reminders(words: &str) -> String {
+    let (mut out, mut rest) = (String::new(), words);
+    while let Some(at) = rest.find("<system-reminder>") {
+        let Some(end) = rest[at..].find("</system-reminder>") else { break };
+        out.push_str(&rest[..at]);
+        rest = &rest[at + end + "</system-reminder>".len()..];
+    }
+    out.push_str(rest);
+    out.trim().into()
+}
+
+fn between<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let from = s.find(&format!("<{tag}>"))? + tag.len() + 2;
+    Some(s[from..from + s[from..].find(&format!("</{tag}>"))?].trim())
+}
+
+impl Reader {
+    fn new(from: u64, codex: bool) -> Reader {
+        Reader { codex, from, to: from, torn: from > 0, cut: false, pieces: vec![], open: vec![] }
+    }
+
+    fn words(&self) -> usize {
+        self.pieces.iter().filter(|p| matches!(p.what, What::Mine(..) | What::Agents(_))).count()
+    }
+
+    /// Reads what was added. Says whether that has changed anything.
+    fn read(&mut self, path: &Path) -> bool {
+        let Ok(mut file) = std::fs::File::open(path) else { return false };
+        if file.metadata().map_or(true, |m| m.len() <= self.to) || file.seek(SeekFrom::Start(self.to)).is_err() {
+            return false;
+        }
+        let mut lines = BufReader::with_capacity(1 << 16, file);
+        let (mut line, mut new) = (Vec::new(), false);
+        loop {
+            line.clear();
+            match lines.read_until(b'\n', &mut line) {
+                Ok(n) if line.last() == Some(&b'\n') => {
+                    let at = self.to;
+                    self.to += n as u64;
+                    if !std::mem::take(&mut self.torn) {
+                        new |= self.line(at, &line);
+                    }
+                }
+                // A line that is still being written is read again next time.
+                _ => return new,
+            }
+        }
+    }
+
+    fn line(&mut self, at: u64, line: &[u8]) -> bool {
+        let wanted: &[&str] = if self.codex { &["event_msg", "response_item"] } else { &["user", "assistant", "system", "attachment"] };
+        if !serde_json::from_slice::<Head>(line).is_ok_and(|h| wanted.contains(&h.kind.as_str())) {
+            return false;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+        let mut found = Vec::new();
+        if self.codex { self.codex(&v, &mut found) } else { self.claude(&v, &mut found) }
+        let new = !found.is_empty();
+        for (i, what) in found.into_iter().enumerate() {
+            self.add(at * PARTS + (i as u64).min(PARTS - 1), what);
+        }
+        new
+    }
+
+    fn add(&mut self, id: u64, what: What) {
+        match (self.pieces.last_mut().map(|p| &mut p.what), what) {
+            (Some(What::Did(all)), What::Did(more)) => {
+                let full = all.iter().filter(|d| d.change.is_some()).count() >= CHANGES;
+                all.extend(more.into_iter().map(|d| if full { Deed { change: None, ..d } } else { d }));
+            }
+            (Some(What::Agents(last)), What::Agents(again)) if self.codex && *last == again => {}
+            (_, what) => self.pieces.push(Piece { id, what }),
+        }
+    }
+
+    fn claude(&mut self, v: &Value, found: &mut Vec<What>) {
+        if is(v, "isSidechain") {
+            return;
+        }
+        let none = vec![];
+        let parts = v.pointer("/message/content").and_then(Value::as_array).unwrap_or(&none);
+        match text(v, "/type") {
+            "system" if text(v, "/subtype") == "compact_boundary" => found.push(What::Note(Note::SummedUp)),
+            // Written while the agent was at work.
+            "attachment" if text(v, "/attachment/type") == "queued_command" && text(v, "/attachment/commandMode") == "prompt" => {
+                if let Some(prompt) = v.pointer("/attachment/prompt") {
+                    self.person(prompt, v.pointer("/attachment/origin"), found);
+                }
+            }
+            "assistant" if is(v, "isApiErrorMessage") => {
+                found.extend(parts.iter().map(|p| text(p, "/text")).filter(|t| !t.is_empty()).map(|t| What::Error(short(t))));
+            }
+            "assistant" => {
+                for part in parts {
+                    match text(part, "/type") {
+                        "text" if !text(part, "/text").trim().is_empty() => found.push(What::Agents(short(text(part, "/text").trim()))),
+                        "tool_use" => {
+                            let (tool, input) = (text(part, "/name"), &part["input"]);
+                            let kind = Kind::of(tool);
+                            if matches!(kind, Kind::Question | Kind::Review) {
+                                self.open.push((text(part, "/id").into(), text(input, "/plan").into()));
+                                continue;
+                            }
+                            found.push(What::Did(vec![Deed { about: about(input), change: change(tool, input), kind }]));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "user" if is(v, "isMeta") || is(v, "isCompactSummary") => {}
+            "user" => {
+                for part in parts.iter().filter(|p| text(p, "/type") == "tool_result") {
+                    self.result(v, part, found);
+                }
+                if let Some(content) = v.pointer("/message/content") {
+                    self.person(content, v.get("origin"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The answer to a question or a plan, or that the person did not want something.
+    fn result(&mut self, v: &Value, part: &Value, found: &mut Vec<What>) {
+        let id = text(part, "/tool_use_id");
+        let words = part["content"].as_str().unwrap_or_else(|| text(part, "/content/0/text"));
+        let denied = is(part, "is_error") && (words.starts_with("The user doesn't want") || words.starts_with("Permission to use"));
+        if let Some(i) = self.open.iter().position(|(open, _)| open == id) {
+            let (_, plan) = self.open.remove(i);
+            if !plan.trim().is_empty() {
+                found.push(What::Agents(short(plan.trim())));
+            }
+            for (question, answer) in v.pointer("/toolUseResult/answers").and_then(Value::as_object).into_iter().flatten() {
+                found.push(What::Agents(short(question)));
+                found.push(What::Mine(short(answer.as_str().unwrap_or_default()), 0));
+            }
+        }
+        if denied {
+            found.push(What::Note(Note::Denied));
+        }
+    }
+
+    fn person(&self, content: &Value, origin: Option<&Value>, found: &mut Vec<What>) {
+        // What other programs and agents say has a mark of its own. Ours are the person's words.
+        if origin.is_some_and(|o| text(o, "/kind") != "human" && !is(o, "asUser")) {
+            return;
+        }
+        let parts = content.as_array().map(Vec::as_slice).unwrap_or_default();
+        let texts: Vec<&str> = content.as_str().into_iter().chain(parts.iter().filter(|p| text(p, "/type") == "text").map(|p| text(p, "/text"))).collect();
+        let pictures = parts.iter().filter(|p| text(p, "/type") == "image").count();
+        let words = without_reminders(&texts.join("\n"));
+        if words.starts_with("[Request interrupted") {
+            return found.push(What::Note(Note::Stopped));
+        }
+        if let Some(command) = between(&words, "command-name") {
+            let more = between(&words, "command-args").unwrap_or_default();
+            return found.push(What::Mine(short(format!("{command} {more}").trim()), 0));
+        }
+        if let Some(command) = between(&words, "bash-input") {
+            return found.push(What::Mine(short(&format!("! {command}")), 0));
+        }
+        let made = ["<local-command", "<command-", "<bash-", "<task-notification", "<agent-message", "Caveat:"];
+        if made.iter().any(|m| words.starts_with(m)) || words.is_empty() && pictures == 0 {
+            return;
+        }
+        found.push(What::Mine(short(&words), pictures));
+    }
+
+    fn codex(&mut self, v: &Value, found: &mut Vec<What>) {
+        let p = &v["payload"];
+        let say = |at: &str| Some(text(p, at).trim()).filter(|t| !t.is_empty()).map(short);
+        match (text(v, "/type"), text(p, "/type")) {
+            ("event_msg", "user_message") => found.extend(say("/message").map(|t| What::Mine(t, 0))),
+            ("event_msg", "agent_message") => found.extend(say("/message").map(What::Agents)),
+            // Mostly the same once more, and then it is left out.
+            ("event_msg", "task_complete") => found.extend(say("/last_agent_message").map(What::Agents)),
+            ("event_msg", "turn_aborted") => found.push(What::Note(Note::Stopped)),
+            ("event_msg", "error") => found.extend(say("/message").map(What::Error)),
+            ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
+                let input = crate::transcript::Transcript::codex_input(p);
+                let tool = if text(p, "/name").is_empty() { "shell" } else { text(p, "/name") };
+                let patch = if tool == "apply_patch" { change(tool, &serde_json::json!({ "command": text(p, "/input") })) } else { None };
+                found.push(What::Did(vec![Deed { kind: Kind::of(tool), about: about(&input), change: patch }]));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn about(input: &Value) -> String {
+    crate::transcript::Call::line(input)
+}
+
+/// What a call changes, the start of it if that is long.
+fn change(tool: &str, input: &Value) -> Option<Change> {
+    let mut change = Change::of(tool, input)?;
+    if change.lines.len() > CHANGE_LINES {
+        // First of all what is different.
+        let first = change.lines.iter().position(|l| l.0 != ' ').unwrap_or(0).saturating_sub(2);
+        change.lines.drain(..first);
+        change.lines.truncate(CHANGE_LINES);
+        change.lines.push(('*', "…".into()));
+    }
+    Some(change)
+}
+
+/// "3번 살펴봄 · 파일 1개 고침 · 명령 2번"
+pub fn sum_up(deeds: &[Deed], ko: bool) -> String {
+    let count = |f: fn(&Kind) -> bool| deeds.iter().filter(|d| f(&d.kind)).count();
+    let looked = count(|k| *k == Kind::Look);
+    let commands = count(|k| *k == Kind::Command);
+    let web = count(|k| *k == Kind::Web);
+    let helpers = count(|k| *k == Kind::Helper);
+    let mut files: Vec<&str> = deeds.iter().filter(|d| d.kind == Kind::Change).map(|d| d.about.as_str()).collect();
+    files.sort_unstable();
+    files.dedup();
+    let rest = deeds.len() - looked - commands - web - helpers - count(|k| *k == Kind::Change);
+    let words = [
+        (looked, "#번 살펴봄", "look", "looks"),
+        (files.len(), "파일 #개 고침", "file changed", "files changed"),
+        (commands, "명령 #번", "command", "commands"),
+        (web, "웹 #번", "web lookup", "web lookups"),
+        (helpers, "도우미 #번", "helper call", "helper calls"),
+        (rest, "다른 도구 #번", "other tool", "other tools"),
+    ];
+    let part = |(n, k, one, many): &(usize, &str, &str, &str)| {
+        if ko { k.replace('#', &n.to_string()) } else { format!("{n} {}", if *n == 1 { one } else { many }) }
+    };
+    words.iter().filter(|w| w.0 > 0).map(part).collect::<Vec<_>>().join(" · ")
+}
+
+/// A sample talk for pictures.
+#[cfg(debug_assertions)]
+fn demo(lang: crate::settings::Lang, key: &str) -> Talk {
+    let t = |ko: &'static str, en: &'static str| crate::settings::tr(lang, ko, en).to_string();
+    let deed = |kind, about: &str| Deed { kind, about: about.into(), change: None };
+    let edit = serde_json::json!({"file_path": "src/refund.ts", "old_string": "  const amount = order.paid - fee;\n  if (amount < 0) throw new RefundError();\n  return amount;", "new_string": "  const amount = order.paid - fee;\n  if (amount <= 0) throw new RefundError();\n  return amount;"});
+    let fix = Deed { kind: Kind::Change, about: "src/refund.ts".into(), change: change("Edit", &edit) };
+    let mut all = vec![
+        What::Mine(t("환불 API에 테스트를 추가해줘. 금액이 0원일 때도 확인하고.", "Add tests for the refund API. Also check what happens when the amount is 0."), 0),
+        What::Agents(t("먼저 환불 코드와 지금 있는 테스트를 볼게요.", "I will look at the refund code and the tests that are there first.")),
+        What::Did(vec![deed(Kind::Look, "src/refund.ts"), deed(Kind::Look, "tests/refund.test.ts"), deed(Kind::Look, "src/orders.ts"), fix, deed(Kind::Command, "npm test -- refund"), deed(Kind::Command, "npm run lint")]),
+        What::Agents(t(
+            "0원 환불이 그대로 **통과되고 있었어요.** 막는 코드를 넣고 테스트를 4개 추가했어요.\n\n```diff\n- if (amount < 0) throw new RefundError();\n+ if (amount <= 0) throw new RefundError();\n```\n\n- 전체 환불과 부분 환불\n- 0원, 그리고 낸 돈보다 큰 금액\n\n모두 통과해요. `npm test`로 확인했어요.",
+            "Refunds of 0 **went through.** I stopped that and added 4 tests.\n\n```diff\n- if (amount < 0) throw new RefundError();\n+ if (amount <= 0) throw new RefundError();\n```\n\n- Full and partial refunds\n- An amount of 0, and more than was paid\n\nAll of them pass with `npm test`.",
+        )),
+        What::Mine(t("좋아. 스테이징 DB에도 돌려봐.", "Good. Run it on the staging database as well."), 0),
+    ];
+    if key.starts_with("demo-blog") {
+        all.extend([What::Note(Note::Stopped), What::Mine(t("아니다, 제목부터 정하자. 이 그림 느낌으로.", "No, let us find a title first. In the mood of this picture."), 1), What::Error("API Error: 529 overloaded".into())]);
+    }
+    if key.starts_with("demo-payment-server-3") {
+        all = vec![
+            What::Mine(t("결제 테이블 마이그레이션을 스테이징에서 먼저 돌려줘.", "Run the migration of the payments table on staging first."), 0),
+            What::Did(vec![deed(Kind::Look, "migrations/0042_payments.sql"), deed(Kind::Look, "package.json"), deed(Kind::Command, "npm run migrate -- --dry-run")]),
+            What::Agents(t(
+                "미리 돌려 보니 바뀌는 테이블은 두 개예요.\n\n- `payments`: 열 1개 추가\n- `refunds`: 색인 1개 추가\n\n지워지는 데이터는 없어요. 이제 스테이징에 돌릴게요.",
+                "A dry run changes two tables.\n\n- `payments`: 1 new column\n- `refunds`: 1 new index\n\nNo data goes away. Now I will run it on staging.",
+            )),
+        ];
+    }
+    let pieces = all.into_iter().enumerate().map(|(i, what)| Piece { id: i as u64, what }).collect();
+    Talk { pieces, more: true, ready: true, version: 1, ..Default::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn file(name: &str, lines: &[Value]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("dotcrew-talk-{name}-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        path
+    }
+
+    fn read(name: &str, codex: bool, lines: &[Value]) -> Vec<What> {
+        let path = file(name, lines);
+        let mut reader = Reader::new(0, codex);
+        reader.read(&path);
+        std::fs::remove_file(path).unwrap();
+        reader.pieces.into_iter().map(|p| p.what).collect()
+    }
+
+    fn user(content: Value) -> Value {
+        json!({"type": "user", "message": {"content": content}})
+    }
+
+    fn agent(part: Value) -> Value {
+        json!({"type": "assistant", "message": {"content": [part]}})
+    }
+
+    fn mine(words: &str) -> What {
+        What::Mine(words.into(), 0)
+    }
+
+    #[test]
+    fn only_what_the_person_and_the_agent_said_is_shown() {
+        let from = |kind: Value| json!({"type": "user", "origin": kind, "message": {"content": "hi"}});
+        let talk = read("said", false, &[
+            json!({"type": "mode", "mode": "x"}),
+            user(json!("<system-reminder>secret</system-reminder> 고쳐줘")),
+            from(json!({"kind": "plugin", "name": "dotcrew", "asUser": true})),
+            from(json!({"kind": "peer"})),
+            user(json!("<task-notification>x</task-notification>")),
+            user(json!("<command-name>/model</command-name>\n<command-args>opus</command-args>")),
+            user(json!("<local-command-stdout>ok</local-command-stdout>")),
+            json!({"type": "user", "isMeta": true, "message": {"content": "meta"}}),
+            json!({"type": "user", "isSidechain": true, "message": {"content": "helper"}}),
+            json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": "그리고 이것도"}}),
+            json!({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "<task-notification>"}}),
+            user(json!([{"type": "text", "text": "look"}, {"type": "image", "source": {}}])),
+            agent(json!({"type": "thinking", "thinking": "hmm"})),
+            agent(json!({"type": "text", "text": "Done.\n"})),
+            json!({"type": "system", "subtype": "compact_boundary"}),
+            json!({"type": "assistant", "isApiErrorMessage": true, "message": {"content": [{"type": "text", "text": "API Error"}]}}),
+            user(json!([{"type": "text", "text": "[Request interrupted by user]"}])),
+        ]);
+        assert_eq!(talk, [
+            mine("고쳐줘"), mine("hi"), mine("/model opus"), mine("그리고 이것도"), What::Mine("look".into(), 1), What::Agents("Done.".into()),
+            What::Note(Note::SummedUp), What::Error("API Error".into()), What::Note(Note::Stopped),
+        ]);
+    }
+
+    #[test]
+    fn work_between_words_is_put_together() {
+        let call = |id: &str, tool: &str, input: Value| agent(json!({"type": "tool_use", "id": id, "name": tool, "input": input}));
+        let result = |id: &str| user(json!([{"type": "tool_result", "tool_use_id": id, "content": "x"}]));
+        let talk = read("did", false, &[
+            call("1", "Read", json!({"file_path": "a.rs"})),
+            result("1"),
+            call("2", "Edit", json!({"file_path": "a.rs", "old_string": "a\nb", "new_string": "a\nc"})),
+            call("3", "Edit", json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"})),
+            call("4", "Bash", json!({"command": "cargo test"})),
+            user(json!([{"type": "tool_result", "tool_use_id": "4", "is_error": true, "content": "The user doesn't want to proceed with this tool use."}])),
+            call("5", "AskUserQuestion", json!({"questions": []})),
+            json!({"type": "user", "toolUseResult": {"answers": {"Which one?": "B"}}, "message": {"content": [{"type": "tool_result", "tool_use_id": "5", "content": "ok"}]}}),
+            call("6", "ExitPlanMode", json!({"plan": "# Plan"})),
+        ]);
+        let What::Did(deeds) = &talk[0] else { panic!("{talk:?}") };
+        assert_eq!(deeds.len(), 4);
+        assert_eq!(deeds[1].change.as_ref().unwrap().lines, [(' ', "a".to_string()), ('-', "b".into()), ('+', "c".into())]);
+        assert_eq!(sum_up(deeds, true), "1번 살펴봄 · 파일 1개 고침 · 명령 1번");
+        assert_eq!(sum_up(deeds, false), "1 look · 1 file changed · 1 command");
+        // The plan still waits, so it is not part of the talk yet.
+        assert_eq!(talk[1..], [What::Note(Note::Denied), What::Agents("Which one?".into()), mine("B")]);
+    }
+
+    #[test]
+    fn codex_talks_in_its_own_way() {
+        let event = |p: Value| json!({"type": "event_msg", "payload": p});
+        let talk = read("codex", true, &[
+            event(json!({"type": "user_message", "message": "fix it"})),
+            json!({"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"ls\",\"-l\"]}"}}),
+            json!({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch\n+new"}}),
+            event(json!({"type": "agent_message", "message": "Fixed"})),
+            event(json!({"type": "task_complete", "last_agent_message": "Fixed"})),
+            event(json!({"type": "turn_aborted"})),
+        ]);
+        let What::Did(deeds) = &talk[1] else { panic!("{talk:?}") };
+        assert_eq!((deeds[0].about.as_str(), deeds[1].change.as_ref().unwrap().lines.len()), ("ls -l", 2));
+        assert_eq!((&talk[0], &talk[2..]), (&mine("fix it"), &[What::Agents("Fixed".into()), What::Note(Note::Stopped)][..]));
+    }
+
+    #[test]
+    fn more_is_read_from_where_it_stopped() {
+        let path = file("more", &[user(json!("one")), user(json!("two"))]);
+        let len = std::fs::metadata(&path).unwrap().len();
+        let mut whole = Reader::new(0, false);
+        assert!(whole.read(&path) && !whole.read(&path));
+        // From the middle of the first line on.
+        let mut end = Reader::new(9, false);
+        end.read(&path);
+        assert_eq!(end.pieces, whole.pieces[1..]);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text += &user(json!("three")).to_string();
+        std::fs::write(&path, &text).unwrap();
+        assert!(!whole.read(&path) && whole.to == len, "a line that is still being written waits");
+        std::fs::write(&path, text + "\n").unwrap();
+        assert!(whole.read(&path));
+        assert_eq!(whole.pieces.last().unwrap().what, mine("three"));
+        std::fs::remove_file(path).unwrap();
+    }
+}
