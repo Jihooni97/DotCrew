@@ -710,7 +710,7 @@ impl DeckApp {
             }
         }
         let send_before = self.settings.send_tasks;
-        let send_error = self.send_error.as_ref().map(|e| format!("{} {e}", self.t("Claude Code에 넣지 못했어요. 그대로 두었어요:", "Could not add this to Claude Code. It is as before:")));
+        let send_error = self.send_error_text();
         let lang = self.settings.language;
         let mut changed = false;
         self.pixel_picker(ui);
@@ -821,7 +821,7 @@ impl DeckApp {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
                 }
                 ui.add_space(8.0);
-                changed |= switch(ui, &mut s.send_tasks, tr(lang, "여기서 다음 할 일 보내기", "Send the next task from here"), tr(
+                changed |= switch(ui, &mut s.send_tasks, crate::guide::send_tasks_name(lang), tr(
                     lang,
                     "세션을 눌러 대화를 열고 할 말을 적으면 그 Claude Code 세션이 시작해요. 일하는 중이면 끝난 다음에 시작해요",
                     "Click a Claude Code session and write to it. It begins at once, or when the current work is done",
@@ -832,11 +832,7 @@ impl DeckApp {
                         "이미 열려 있는 세션은 그 세션에 /reload-plugins를 한 번 입력하거나 다시 열어 주세요. 터미널과 Claude 앱 모두 같아요. Claude Code 2.1.287부터 돼요.",
                         "In sessions that are open already, in a terminal or in the Claude app, enter /reload-plugins once, or open them again. Needs Claude Code 2.1.287 or newer.",
                     )).size(11.0).color(WARN));
-                    ui.label(RichText::new(tr(
-                        lang,
-                        "Claude는 보낸 글을 직접 입력한 말로 받아요. ~/.claude/skills/dotcrew에 작은 mod를 넣고, 끄면 빼요.",
-                        "Claude takes what you send as if you had typed it there. Adds a small mod in ~/.claude/skills/dotcrew and removes it when you switch this off.",
-                    )).size(11.0).color(FAINT));
+                    ui.label(RichText::new(crate::guide::send_tasks_warning(lang)).size(11.0).color(FAINT));
                 }
                 if let Some(e) = &send_error {
                     ui.label(RichText::new(e).size(11.0).color(ERR));

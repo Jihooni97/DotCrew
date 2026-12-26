@@ -1,23 +1,23 @@
 {
-  "version": "0.1.22",
+  "version": "0.1.23",
   "mac": {
     "ko": [
-      "말을 못 받는 세션이면 어디에 무엇을 입력할지 알려주고, 명령을 복사해 줘요",
-      "세션을 누르면 대화가 열려요. 말을 보내려면 대화 아래의 켜기를 눌러 주세요"
+      "처음 안내에서 보내기를 켤 수 있어요. 켠 뒤에 여는 세션은 저절로 연결돼요",
+      "이미 쓰고 있다면 대화 아래의 켜기를 누르거나, 설정에서 처음 안내를 다시 볼 수 있어요"
     ],
     "en": [
-      "If a session cannot take your words yet, the chat now says what to enter where, and copies the command for you",
-      "Click a session to open it as a chat. To write from there, click \"Switch on\" below it"
+      "The first steps now let you switch on sending. Sessions that you open afterwards connect by themselves",
+      "Already using DotCrew? Click \"Switch on\" below a chat, or see the first steps again from the settings"
     ]
   },
   "windows": {
     "ko": [
-      "말을 못 받는 세션이면 어디에 무엇을 입력할지 알려주고, 명령을 복사해 줘요",
-      "세션을 누르면 대화가 열려요. 말을 보내려면 대화 아래의 켜기를 눌러 주세요"
+      "처음 안내에서 보내기를 켤 수 있어요. 켠 뒤에 여는 세션은 저절로 연결돼요",
+      "이미 쓰고 있다면 대화 아래의 켜기를 누르거나, 설정에서 처음 안내를 다시 볼 수 있어요"
     ],
     "en": [
-      "If a session cannot take your words yet, the chat now says what to enter where, and copies the command for you",
-      "Click a session to open it as a chat. To write from there, click \"Switch on\" below it"
+      "The first steps now let you switch on sending. Sessions that you open afterwards connect by themselves",
+      "Already using DotCrew? Click \"Switch on\" below a chat, or see the first steps again from the settings"
     ]
   }
 }
