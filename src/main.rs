@@ -27,6 +27,7 @@ mod install;
 mod jump;
 mod lesson;
 mod limits;
+mod line;
 mod menubar;
 mod news;
 mod notify;
