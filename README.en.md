@@ -114,7 +114,17 @@ limits" off and on again, or run:
   `.claude/settings.local.json` of the project, like "don't ask again" in the terminal. The button shows exactly
   what will be allowed, and is not there for commands that may be hard to undo.
 - Nothing changes while DotCrew is not running, or for scripts (`claude -p`).
-- Turning it off takes the hook out again. Codex and sessions inside of WSL are not supported yet.
+- Turning it off takes the hook out again. Sessions inside of WSL are not supported yet.
+
+**Codex** has a switch of its own, "Allow for Codex here as well", which puts one hook into `~/.codex/hooks.json`.
+
+- Codex runs a new hook only after you trust it. Start Codex again and choose "Review hooks" once. In the ChatGPT app
+  the hooks are in the settings. Until then Codex asks as before.
+- While the question waits in DotCrew, the terminal of Codex shows no question, only a line that says so. As soon as
+  the program that Codex runs in comes to the front, Codex asks there as before. If DotCrew cannot find that program,
+  as with tmux, Codex asks after 30 seconds.
+- There is "Allow" and "Deny", but no "Always allow". Changes of files open in the window.
+- Nothing changes while DotCrew is not running, for scripts (`codex exec`), or if Codex reviews the requests by itself.
 
 ### Going to the terminal
 
