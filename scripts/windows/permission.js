@@ -14,7 +14,8 @@ execSync('npm install node-pty', { cwd: base, stdio: 'inherit' });
 const pty = require(path.join(base, 'node_modules', 'node-pty'));
 
 // The first answer asks for a command or asks the person something, the next one ends the turn.
-let asksPerson = null, runs = null, heard = '';
+let asksPerson = null, runs = null, plans = false, heard = '';
+const PLAN = '# Make a file\n\n1. Make `made-by-click.txt`\n2. Say 끝\n';
 const several = { questions: [{ question: 'Which size?', header: 'Size', multiSelect: false, options: [{ label: 'Small', description: '' }, { label: 'Large', description: '' }] },
   { question: 'Which snacks?', header: 'Snacks', multiSelect: true, options: [{ label: 'Nuts', description: '' }, { label: 'Cake', description: '' }, { label: 'Fruit', description: '' }] }] };
 const single = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
@@ -25,13 +26,18 @@ const server = http.createServer((request, reply) => {
     if (request.method !== 'POST' || request.url.includes('count_tokens')) return json({ input_tokens: 10 });
     const r = JSON.parse(body || '{}'), names = (r.tools || []).map(t => t.name), last = JSON.stringify((r.messages || []).at(-1) || '');
     if (last.includes('tool_result')) heard = last;
-    const tool = asksPerson ? names.find(n => n === 'AskUserQuestion') : names.includes('Bash') ? 'Bash' : names.includes('PowerShell') ? 'PowerShell' : null, call = tool && !last.includes('tool_result');
+    // In plan mode Claude writes its plan into a file, looks for the tool that shows it, and calls that.
+    const made = (r.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(c => c.type === 'tool_use').map(c => c.name);
+    const file = plans && (JSON.stringify(r.messages).match(/ ([A-Z]:\\\\[^"`\s]*?plans\\\\[\w.-]+\.md)/) || [])[1];
+    const step = !plans || !r.stream || !names.length ? null : !made.includes('Write') && file ? ['Write', { file_path: JSON.parse(`"${file}"`), content: PLAN }]
+      : !made.includes('ToolSearch') && !names.includes('ExitPlanMode') ? ['ToolSearch', { query: 'select:ExitPlanMode', max_results: 5 }] : !made.includes('ExitPlanMode') ? ['ExitPlanMode', {}] : null;
+    const tool = plans ? step && step[0] : asksPerson ? names.find(n => n === 'AskUserQuestion') : names.includes('Bash') ? 'Bash' : names.includes('PowerShell') ? 'PowerShell' : null, call = tool && (plans || !last.includes('tool_result'));
     const id = Math.random().toString(36).slice(2), usage = { input_tokens: 5, output_tokens: 1 };
     const message = { id: 'msg_' + id, type: 'message', role: 'assistant', model: r.model, content: [], stop_reason: null, stop_sequence: null, usage };
     if (!r.stream) return json({ ...message, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
     const command = runs || tool === 'Bash' && 'touch made-by-click.txt' || 'New-Item made-by-click.txt';
     const block = call ? { type: 'tool_use', id: 'toolu_' + id, name: tool, input: {} } : { type: 'text', text: '' };
-    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(asksPerson || { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
+    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(step ? step[1] : asksPerson || { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
     const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: block }], ['content_block_delta', { index: 0, delta }], ['content_block_stop', { index: 0 }],
       ['message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } }], ['message_stop', {}]];
     reply.writeHead(200, { 'content-type': 'text/event-stream' }).end(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify({ type: n, ...d })}\n\n`).join(''));
@@ -50,16 +56,16 @@ async function run(name, act) {
   const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
   const known = { hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] }, projects: { [work.replaceAll('\\', '/')]: trusted, [work]: trusted } };
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify(known));
-  const t = pty.spawn('cmd.exe', ['/c', 'claude', '--permission-mode', 'default', 'make the file'], { cwd: work, env, cols: 110, rows: 40 });
+  const t = pty.spawn('cmd.exe', ['/c', 'claude', '--permission-mode', plans ? 'plan' : 'default', 'make the file'], { cwd: work, env, cols: 110, rows: 40 });
   let screen = '', ended = false;
   t.onData(d => screen += d);
   t.onExit(() => ended = true);
   const flat = () => screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, '');
-  const asks = () => /Which(drink|size)|Doyouwant/.test(flat());
+  const asks = () => /Which(drink|size)|Doyouwant|Wouldyouliketoproceed/.test(flat());
   await until(60, () => asks() || /Alldone/.test(flat()));
   const asked = asks();
   const file = path.join(work, 'made-by-click.txt');
-  await act({ asked, t, file, done: () => until(20, () => /Alldone|enied/.test(flat())) });
+  await act({ asked, t, file, flat, done: () => until(20, () => /Alldone|enied/.test(flat())) });
   if (bad) console.log(flat().slice(-1500));
   if (!ended) t.kill();
   await wait(1000);
@@ -137,6 +143,22 @@ server.listen(0, '127.0.0.1', async () => {
     const all = await done();
     check(all && /Which size\?\\*"=\\*"Huge, please/.test(heard) && /Which snacks\?\\*"=\\*"Nuts, Fruit/.test(heard), 'own words and several answers reach Claude');
     if (bad) console.log(heard);
+  });
+  // A plan: ahead with it, and back with some words.
+  asksPerson = null;
+  plans = true;
+  await run('plan', async ({ asked, done, flat }) => {
+    check(asked, 'the terminal shows the plan');
+    if (!await until(15, () => requests().length)) return check(false, 'the program gets the plan');
+    heard = '';
+    check(click({ allow: true }).input.plan === PLAN, 'word for word');
+    check(await done() && /Approved/.test(flat()) && /manualmode/.test(flat()), 'it goes ahead, and Claude Code still asks about each step');
+  });
+  await run('replan', async ({ done }) => {
+    if (!await until(15, () => requests().length)) return check(false, 'the program gets the next plan');
+    heard = '';
+    click({ allow: false, given: [{ picked: [], own: 'Use another name, 부탁해요' }] });
+    check(await done() && /Use another name, 부탁해요/.test(heard), 'the words about it reach Claude');
   });
   own.kill();
   spawnSync(app, ['--disconnect-asks']);

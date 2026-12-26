@@ -281,10 +281,18 @@ impl Ask {
         self.id.rsplit('-').next().and_then(|p| p.parse().ok()).unwrap_or(0)
     }
 
+    /// Whether there is nothing in the request but these parts.
+    fn has_only(&self, keys: &[&str]) -> bool {
+        self.input.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())))
+    }
+
     /// The whole request as text. Nothing is left out, and signs that cannot be seen are written out.
     pub fn full(&self) -> String {
         let part = |key: &str| text(&self.input, key);
-        let known = |keys: &[&str]| self.input.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
+        let known = |keys: &[&str]| self.has_only(keys);
+        if let Some(change) = self.change().filter(|_| self.tool == "Edit") {
+            return change.lines.iter().fold(change.file, |all, (sign, line)| format!("{all}\n{sign} {line}")).trim_end().into();
+        }
         let all = match self.tool.as_str() {
             "Bash" | "PowerShell" if known(&["command", "description", "timeout"]) && !part("command").is_empty() => part("command"),
             // A command that asks Codex to leave its sandbox always says so, and that is what is asked here.
@@ -292,15 +300,48 @@ impl Ask {
             "apply_patch" if known(&["command", "description"]) && !part("command").is_empty() => part("command"),
             "WebFetch" if known(&["url", "prompt"]) => part("url"),
             "WebSearch" if known(&["query"]) => part("query"),
-            "Edit" if known(&["file_path", "old_string", "new_string", "replace_all"]) => {
-                let marked = |sign: &str, s: String| s.lines().map(|l| format!("{sign} {l}\n")).collect::<String>();
-                let every = if self.input.get("replace_all") == Some(&Value::Bool(true)) { " (replace_all)" } else { "" };
-                format!("{}{every}\n{}{}", part("file_path"), marked("-", part("old_string")), marked("+", part("new_string")))
-            }
             "Write" if known(&["file_path", "content"]) => format!("{}\n{}", part("file_path"), part("content")),
             tool => format!("{tool}\n{}", serde_json::to_string_pretty(&self.input).unwrap_or_default()),
         };
         visible(all.trim_end())
+    }
+
+    /// What would change in a file, line by line. Like `full`, it leaves nothing out.
+    pub fn change(&self) -> Option<Change> {
+        let part = |key: &str| text(&self.input, key);
+        let (file, lines) = match self.tool.as_str() {
+            "Edit" if self.has_only(&["file_path", "old_string", "new_string", "replace_all"]) => {
+                let every = if self.input.get("replace_all") == Some(&Value::Bool(true)) { " (replace_all)" } else { "" };
+                (part("file_path") + every, compare(&part("old_string"), &part("new_string")))
+            }
+            "Write" if self.has_only(&["file_path", "content"]) => {
+                let content = part("content");
+                (part("file_path"), content.strip_suffix('\n').unwrap_or(&content).split('\n').map(|l| ('+', l.to_string())).collect())
+            }
+            "apply_patch" if self.has_only(&["command", "description"]) && !part("command").is_empty() => {
+                let line = |l: &str| match l.chars().next() {
+                    Some(sign @ ('+' | '-' | ' ')) => (sign, l[1..].to_string()),
+                    _ => ('*', l.to_string()),
+                };
+                (String::new(), part("command").trim_end().split('\n').map(line).collect())
+            }
+            _ => return None,
+        };
+        Some(Change { file: visible(&file), lines: lines.into_iter().map(|(sign, l)| (sign, visible(&l))).collect() })
+    }
+
+    /// The plan that Claude Code wants a word on, if there is nothing else in the request.
+    pub fn plan(&self) -> Option<String> {
+        let plan = text(&self.input, "plan");
+        let is_plan = self.tool == "ExitPlanMode" && self.codex.is_none() && self.has_only(&["plan", "planFilePath"]) && !plan.trim().is_empty();
+        // This one only gives the sign before it its colours.
+        is_plan.then(|| visible(plan.trim_end()).replace("<U+FE0F>", ""))
+    }
+
+    /// The person can change the plan in an editor while it waits. What they see here would not be that one.
+    fn is_still_the_plan(&self) -> bool {
+        let same = |now: String| now.replace('\r', "").trim() == text(&self.input, "plan").replace('\r', "").trim();
+        std::fs::read_to_string(text(&self.input, "planFilePath")).map_or(true, same)
     }
 
     /// The questions, if clicks can answer them all and there is nothing about them that DotCrew does not know how
@@ -356,7 +397,7 @@ impl Ask {
     /// What can be allowed from now on. `None` unless every part of it is a plain rule that DotCrew can show, for
     /// commands that are not hard to undo. Other modes and more folders stay in the terminal.
     pub fn always(&self) -> Option<Always> {
-        if self.later.is_empty() || self.is_risky() || self.tool == "AskUserQuestion" {
+        if self.later.is_empty() || self.is_risky() || matches!(self.tool.as_str(), "AskUserQuestion" | "ExitPlanMode") {
             return None;
         }
         let (mut rules, mut places) = (Vec::new(), HashSet::new());
@@ -398,8 +439,8 @@ impl Ask {
     /// The lines for the small card: `None` if the person had better take a closer look.
     pub fn short(&self) -> Option<Vec<String>> {
         let simple = matches!(self.tool.as_str(), "Bash" | "PowerShell" | "WebFetch" | "WebSearch");
-        let lines = wrap(&self.full(), CARD_COLUMNS);
-        (simple && lines.len() <= CARD_LINES && !self.is_risky()).then_some(lines)
+        let lines = simple.then(|| wrap(&self.full(), CARD_COLUMNS))?;
+        (lines.len() <= CARD_LINES && !self.is_risky()).then_some(lines)
     }
 
     /// Whether it looks like something that is hard to undo. This list is no protection: it only decides
@@ -428,8 +469,62 @@ impl Ask {
     }
 
     fn matches(&self, call: &Value) -> bool {
-        call.get("name").and_then(Value::as_str) == Some(&self.tool) && call.get("input") == Some(&self.input)
+        // Claude calls for a look at its plan without the plan itself.
+        call.get("name").and_then(Value::as_str) == Some(&self.tool) && (call.get("input") == Some(&self.input) || self.tool == "ExitPlanMode")
     }
+}
+
+/// A change of a file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Change {
+    /// Empty where the lines say it themselves.
+    pub file: String,
+    /// `+` is new, `-` goes away, a space stays, and `*` is about the change itself.
+    pub lines: Vec<(char, String)>,
+}
+
+impl Change {
+    /// How many lines come and go.
+    pub fn count(&self) -> (usize, usize) {
+        let of = |sign| self.lines.iter().filter(|l| l.0 == sign).count();
+        (of('+'), of('-'))
+    }
+}
+
+/// What is different between two texts. Lines that are in both stand there once.
+fn compare(old: &str, new: &str) -> Vec<(char, String)> {
+    let lines = |s: &str| -> Vec<String> { if s.is_empty() { vec![] } else { s.split('\n').map(String::from).collect() } };
+    let (a, b) = (lines(old), lines(new));
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (left, right) = (&a[start..a.len() - end], &b[start..b.len() - end]);
+    let mut out: Vec<(char, String)> = a[..start].iter().map(|l| (' ', l.clone())).collect();
+    let (mut i, mut j) = (0, 0);
+    // How many lines the rest of both has in common. Very long ones simply stand below each other.
+    if left.len() * right.len() <= 250_000 {
+        let mut common = vec![vec![0u32; right.len() + 1]; left.len() + 1];
+        for i in (0..left.len()).rev() {
+            for j in (0..right.len()).rev() {
+                common[i][j] = if left[i] == right[j] { common[i + 1][j + 1] + 1 } else { common[i + 1][j].max(common[i][j + 1]) };
+            }
+        }
+        while i < left.len() && j < right.len() {
+            if left[i] == right[j] {
+                out.push((' ', left[i].clone()));
+                (i, j) = (i + 1, j + 1);
+            } else if common[i + 1][j] >= common[i][j + 1] {
+                out.push(('-', left[i].clone()));
+                i += 1;
+            } else {
+                out.push(('+', right[j].clone()));
+                j += 1;
+            }
+        }
+    }
+    out.extend(left[i..].iter().map(|l| ('-', l.clone())));
+    out.extend(right[j..].iter().map(|l| ('+', l.clone())));
+    out.extend(a[a.len() - end..].iter().map(|l| (' ', l.clone())));
+    out
 }
 
 /// Signs that show nothing, or that turn the order of the others around, are written as their number.
@@ -495,7 +590,7 @@ fn read(input: &str, id: String) -> Option<Ask> {
     let ask = Ask { later, ..Ask::new(id, transcript, session, tool, v.get("tool_input")?.clone()) };
     // These want more than a yes or no.
     let is_plain = !matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
-    (is_plain || ask.questions().is_some()).then_some(ask)
+    (is_plain || ask.questions().is_some() || ask.plan().is_some()).then_some(ask)
 }
 
 fn age(file: &Path) -> Option<Duration> {
@@ -559,6 +654,17 @@ fn reply(ask: &Ask, answer: &Answer) -> Option<String> {
             }
             json!({"behavior": "allow", "updatedInput": {"questions": ask.input.get("questions")?, "answers": answers}})
         }
+        None if ask.plan().is_some() => match &given[..] {
+            // Without the plan itself Claude Code goes on asking. After it, the person is asked about each step, as
+            // with "manually approve edits" in the terminal.
+            [] if answer.allow && !answer.always && ask.is_still_the_plan() => {
+                json!({"behavior": "allow", "updatedInput": ask.input, "updatedPermissions": [{"type": "setMode", "mode": "default", "destination": "session"}]})
+            }
+            [Given { picked, own }] if !answer.allow && picked.is_empty() && !own.trim().is_empty() => {
+                json!({"behavior": "deny", "message": format!("The user has read the plan in DotCrew and wants it changed before you go on. Their words:\n{}", own.trim())})
+            }
+            _ => return None,
+        },
         None if !given.is_empty() => return None,
         None if answer.always => {
             ask.always()?;
@@ -855,6 +961,21 @@ impl Asks {
                     Some(Then::Stays) | None => return false,
                 }
             }
+            (None, _) if self.open[i].plan().is_some() => {
+                let draft = self.drafts.entry(id.into()).or_default();
+                draft.given.resize(1, Given::default());
+                let words = !draft.given[0].own.trim().is_empty();
+                match said {
+                    Said::Write(0, text) => {
+                        draft.given[0].own = text.clone();
+                        return false;
+                    }
+                    Said::Next(0) if words => draft.given.clone(),
+                    // Words that were written would be lost.
+                    Said::Allow if !words => vec![],
+                    _ => return false,
+                }
+            }
             (None, Said::Always) if self.open[i].always().is_none() => return false,
             (None, Said::Allow | Said::Always | Said::Deny) => vec![],
             (None, _) => return false,
@@ -884,7 +1005,7 @@ impl Asks {
                 s.ask = Some(Ask { draft: self.drafts.get(&ask.id).cloned().unwrap_or_default(), ..ask.clone() });
             } else if let Some((ask, allowed, _)) = self.answered.iter().find(|(a, ..)| a.session == s.key).filter(|_| s.status == Status::YourTurn) {
                 s.status = Status::Working;
-                s.activity = if *allowed { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
+                s.activity = if *allowed && ask.plan().is_none() { Kind::of(&ask.tool).doing(ko) } else { crate::turn::thinking(ko) };
                 s.waiting_since = None;
                 s.moment.clear();
             }
@@ -900,7 +1021,7 @@ pub fn demo(session: &str, tool: &str, input: Value) -> Ask {
 }
 
 /// The sample session that asks, with a request that can be answered. Another one has more to read. With a number
-/// it asks several questions and is at this one of them.
+/// it asks several questions and is at this one of them. 7 to 9 are a plan: with words, alone, and next to a change.
 #[cfg(debug_assertions)]
 pub fn demo_all(sessions: &mut [Session], at: Option<usize>, ko: bool) {
     let w = |a: &'static str, b: &'static str| if ko { a } else { b };
@@ -909,6 +1030,21 @@ pub fn demo_all(sessions: &mut [Session], at: Option<usize>, ko: bool) {
         {"label": w("PostgreSQL (추천)", "PostgreSQL (recommended)"), "description": w("이미 쓰고 있어서 새로 배울 게 없어요", "Already in use, so nothing new to learn")},
         {"label": "SQLite", "description": w("파일 하나로 끝나지만 동시에 쓰기 어려워요", "A single file, but hard to share")},
         {"label": w("나중에 정하기", "Decide later"), "description": ""}]});
+    if let Some(which @ 7..=9) = at {
+        let plan = w(
+            "# 환불 기능 추가\n\n결제 화면에서 바로 환불할 수 있게 해요.\n\n## 바꿀 것\n\n1. `src/refund.ts`를 새로 만들고 부분 환불까지 계산해요\n2. 주문 화면에 **환불하기** 버튼을 넣어요\n   - 이미 환불한 주문에는 안 보여요\n   - 관리자만 누를 수 있어요\n3. 환불 기록을 `refunds` 표에 남겨요\n\n## 확인하는 방법\n\n```sh\nnpm test -- refund\nnpm run dev\n```\n\n결제 회사의 시험용 카드로 전액 환불과 부분 환불을 한 번씩 해 봐요.",
+            "# Add refunds\n\nLet people refund an order right from the payment page.\n\n## Changes\n\n1. Add `src/refund.ts`, which also works out partial refunds\n2. Put a **Refund** button on the order page\n   - Hidden once an order is refunded\n   - Only for administrators\n3. Keep every refund in the `refunds` table\n\n## How to check it\n\n```sh\nnpm test -- refund\nnpm run dev\n```\n\nTry one full and one partial refund with a test card of the payment company.",
+        );
+        let change = json!({"file_path": "src/orders.ts", "old_string": "export function total(order: Order) {\n  const sum = order.items.reduce((a, i) => a + i.price, 0);\n  return sum;\n}", "new_string": "export function total(order: Order) {\n  const sum = order.items.reduce((a, i) => a + i.price * i.count, 0);\n  const refunded = order.refunds.reduce((a, r) => a + r.amount, 0);\n  return sum - refunded;\n}"});
+        for (i, tool, input) in [(0, "ExitPlanMode", json!({"plan": plan})), (3, "Edit", change)].into_iter().take(if which == 9 { 2 } else { 1 }) {
+            let Some(s) = sessions.get_mut(i) else { continue };
+            let ask = demo(&s.key, tool, input);
+            let own = if which == 7 { w("관리자 말고 상담원도 환불할 수 있게 해 주세요", "Let the support team refund as well, not only administrators") } else { "" };
+            let draft = Draft { at: 0, given: vec![Given { picked: vec![], own: own.into() }] };
+            Asks { drafts: HashMap::from([(ask.id.clone(), draft)]), open: vec![ask], ..Default::default() }.apply(std::slice::from_mut(s), ko);
+        }
+        return;
+    }
     let Some(at) = at else {
         let requests = [("Bash", json!({"command": "npm run migrate -- --env staging --only payments,refunds"})), ("Bash", long), ("AskUserQuestion", json!({"questions": [place]}))];
         let mut left = requests.into_iter();
@@ -1227,6 +1363,66 @@ mod tests {
         assert!(is_attended(Some("1"), Some("cli")) && !is_attended(Some("0"), Some("cli")));
         assert!(is_attended(None, Some("claude-desktop")) && !is_attended(None, Some("sdk-cli")) && !is_attended(None, None));
         assert_eq!(reply(&bash("ls"), &Answer::new(&Said::Allow, &[], bash("ls"))).unwrap(), r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#, "and nothing for later");
+    }
+
+    #[test]
+    fn a_plan_goes_ahead_or_back_with_words() {
+        let dir = place("plan");
+        let file = dir.join("plan.md");
+        std::fs::write(&file, "# Plan\n\n1. Go\n").unwrap();
+        let input = json!({"plan": "# Plan\n\n1. Go\n", "planFilePath": file});
+        let ask = read(&json!({"hook_event_name": "PermissionRequest", "tool_name": "ExitPlanMode", "tool_input": input, "transcript_path": "/t.jsonl"}).to_string(), "1".into()).unwrap();
+        assert_eq!((ask.plan().as_deref(), ask.short(), ask.always()), (Some("# Plan\n\n1. Go"), None, None));
+        let click = |clicks: &[Said]| {
+            let mut asks = Asks { open: vec![ask.clone()], ..Default::default() };
+            let sent = std::cell::RefCell::new(None);
+            let out: Vec<bool> = clicks.iter().map(|c| asks.answer_with("1", c, |ask, said, given| { *sent.borrow_mut() = reply(ask, &Answer::new(said, given, ask.clone())); Ok(()) })).collect();
+            (out.last() == Some(&true), sent.into_inner().map(|r| serde_json::from_str::<Value>(&r).unwrap()["hookSpecificOutput"]["decision"].clone()))
+        };
+        // The person is asked about every step after it, whatever the mode was before.
+        let mode = json!([{"type": "setMode", "mode": "default", "destination": "session"}]);
+        assert_eq!(click(&[Said::Allow]), (true, Some(json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": mode}))));
+        let write = |words: &str| Said::Write(0, words.into());
+        let (sent, back) = click(&[write("Use *two* steps "), Said::Next(0)]);
+        assert!(sent && back.as_ref().unwrap()["behavior"] == "deny" && back.unwrap()["message"].as_str().unwrap().ends_with("\nUse *two* steps"));
+        for other in [vec![Said::Next(0)], vec![write(" "), Said::Next(0)], vec![write("a"), Said::Allow], vec![Said::Always], vec![Said::Deny], vec![Said::Pick(0, 0)], vec![write("a"), Said::Next(1)]] {
+            assert_eq!(click(&other), (false, None), "{other:?}");
+        }
+        assert_eq!(click(&[write("a"), write(""), Said::Allow]).0, true, "words that are gone again do not count");
+        // Somebody has changed the plan in an editor in the meantime.
+        std::fs::write(&file, "# Plan\r\n\r\n1. Go").unwrap();
+        assert!(click(&[Said::Allow]).1.is_some(), "only the ends of the lines are different");
+        std::fs::write(&file, "# Another plan").unwrap();
+        assert!(click(&[Said::Allow]).1.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+        // More than a plan stays in the terminal, and so does one of Codex.
+        for more in [json!({"plan": "a", "allowedPrompts": []}), json!({"plan": " "}), json!({})] {
+            assert_eq!(demo("s", "ExitPlanMode", more).plan(), None);
+        }
+        assert!(ask.matches(&json!({"name": "ExitPlanMode", "input": {}})));
+    }
+
+    #[test]
+    fn a_change_shows_what_is_different() {
+        let of = |old: &str, new: &str| demo("s", "Edit", json!({"file_path": "/a", "old_string": old, "new_string": new})).change().unwrap();
+        let flat = |c: &Change| c.lines.iter().map(|(s, l)| format!("{s}{l}")).collect::<Vec<_>>().join("|");
+        let change = of("a\nb\nc\nd", "a\nx\nc\ny\nd");
+        assert_eq!((flat(&change).as_str(), change.count()), (" a|-b|+x| c|+y| d", (2, 1)));
+        assert_eq!((flat(&of("", "a\nb")), flat(&of("a", "")), flat(&of("a\n", "a"))), ("+a|+b".into(), "-a".into(), " a|-".into()), "a line end is something too");
+        // Both texts can be put together again, also where they are too long to compare.
+        let long: String = (0..600).map(|n| format!("{}\n", n * 7 % 13)).collect();
+        for (old, new) in [("a\na\nb", "a\nb\nb\na"), ("x", "y"), (long.as_str(), "1\n2\n3")] {
+            for (old, new) in [(old, new), (new, old)] {
+                let lines = compare(old, new);
+                let side = |gone: char| lines.iter().filter(|l| l.0 != gone).map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
+                assert_eq!((side('+').as_str(), side('-').as_str()), (old, new));
+            }
+        }
+        let write = demo("s", "Write", json!({"file_path": "/a", "content": "- a\n\u{202E}b\n"})).change().unwrap();
+        assert_eq!((write.file.as_str(), flat(&write).as_str()), ("/a", "+- a|+<U+202E>b"));
+        let patch = demo("s", "apply_patch", json!({"command": "*** Begin Patch\n*** Update File: a\n@@\n b\n-c\n+d\n*** End Patch\n"})).change().unwrap();
+        assert_eq!((flat(&patch).as_str(), patch.count()), ("**** Begin Patch|**** Update File: a|*@@| b|-c|+d|**** End Patch", (1, 1)));
+        assert_eq!(demo("s", "Edit", json!({"file_path": "/a", "old_string": "a", "new_string": "b", "more": 1})).change(), None);
     }
 
     fn picked(all: &[usize]) -> Given {
