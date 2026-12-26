@@ -680,7 +680,7 @@ impl DeckApp {
     }
 }
 
-/// With DOTCREW_SEND=1 to 4 the sample sessions take words.
+/// With DOTCREW_SEND=1 to 5 the sample sessions take words.
 fn demo_outbox(_ko: bool) -> crate::send::Outbox {
     #[cfg(debug_assertions)]
     if let Some(which) = std::env::var("DOTCREW_SEND").ok().and_then(|w| w.parse().ok()) {

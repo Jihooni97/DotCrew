@@ -25,6 +25,8 @@ const BEGUN_FOR: Duration = Duration::from_secs(5);
 /// Leftovers of sessions that are long gone.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
 pub const LONGEST: usize = 20_000;
+/// Lets a session know the mod that was open before it came. In a terminal and in the Claude app alike.
+pub const CONNECT: &str = "/reload-plugins";
 
 fn claude_folder() -> PathBuf {
     dirs::home_dir().unwrap_or_default().join(".claude")
@@ -388,13 +390,15 @@ impl Outbox {
         }
     }
 
-    /// Sample sessions that take words, for pictures. 1: nothing written, 2: words, 3: they wait, 4: they came back.
+    /// Sample sessions that take words, for pictures. 1: nothing written, 2: words, 3: they wait, 4: they came back, 5: not one is
+    /// connected yet.
     #[cfg(debug_assertions)]
     pub fn demo(which: usize, keys: &[String], ko: bool) -> Outbox {
         let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), String::new())).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
         let text = if ko { "좋아. 이제 환불 화면에도 같은 테스트를 추가하고, 다 통과하면 바뀐 점을 짧게 정리해 줘." } else { "Good. Now add the same tests for the refund page, and when they all pass, sum up briefly what has changed." };
         for key in keys {
             match which {
+                5 => outbox.here.clear(),
                 2 => drop(outbox.drafts.insert(key.clone(), text.into())),
                 3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0 })),
                 4 => {

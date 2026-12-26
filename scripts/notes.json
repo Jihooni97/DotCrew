@@ -1,23 +1,23 @@
 {
-  "version": "0.1.21",
+  "version": "0.1.22",
   "mac": {
     "ko": [
-      "세션을 누르면 메신저처럼 대화가 열려요. 지난 말을 읽고, 이어서 할 말을 보내고, 질문에 답하고, 새 대화도 시작해요",
-      "말을 보내려면 대화 아래의 켜기를 누르고, 열려 있던 세션은 한 번 다시 열어 주세요"
+      "말을 못 받는 세션이면 어디에 무엇을 입력할지 알려주고, 명령을 복사해 줘요",
+      "세션을 누르면 대화가 열려요. 말을 보내려면 대화 아래의 켜기를 눌러 주세요"
     ],
     "en": [
-      "Click a session to open it as a chat: read what was said, write what to do next, answer its questions, and start new chats",
-      "To write from there, click \"Switch on\" below the chat, then open your sessions again once"
+      "If a session cannot take your words yet, the chat now says what to enter where, and copies the command for you",
+      "Click a session to open it as a chat. To write from there, click \"Switch on\" below it"
     ]
   },
   "windows": {
     "ko": [
-      "세션을 누르면 메신저처럼 대화가 열려요. 지난 말을 읽고, 이어서 할 말을 보내고, 질문에 답하고, 새 대화도 시작해요",
-      "말을 보내려면 대화 아래의 켜기를 누르고, 열려 있던 세션은 한 번 다시 열어 주세요"
+      "말을 못 받는 세션이면 어디에 무엇을 입력할지 알려주고, 명령을 복사해 줘요",
+      "세션을 누르면 대화가 열려요. 말을 보내려면 대화 아래의 켜기를 눌러 주세요"
     ],
     "en": [
-      "Click a session to open it as a chat: read what was said, write what to do next, answer its questions, and start new chats",
-      "To write from there, click \"Switch on\" below the chat, then open your sessions again once"
+      "If a session cannot take your words yet, the chat now says what to enter where, and copies the command for you",
+      "Click a session to open it as a chat. To write from there, click \"Switch on\" below it"
     ]
   }
 }

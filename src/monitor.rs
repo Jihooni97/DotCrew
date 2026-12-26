@@ -36,6 +36,8 @@ pub struct Session {
     pub agent: Agent,
     /// Where it was started: "Claude Code", "Claude 앱", "Codex".
     pub origin: String,
+    /// The same in Claude Code's own words, such as "cli" and "claude-desktop". Empty for the others.
+    pub started_from: String,
     /// What "open" opens: a folder, or the Claude app for Cowork.
     pub project_path: String,
     pub project_name: String,
@@ -805,6 +807,7 @@ impl Monitor {
                 key: path.to_string_lossy().into(),
                 agent: *agent,
                 origin,
+                started_from: t.started_from.clone(),
                 project_path,
                 project_name: project_name(*place, t),
                 title,
@@ -1030,13 +1033,16 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
         9 => ("출시 소식 글 초안", "Draft the launch post"),
         _ => ("", ""),
     };
+    // Where the samples were started, for a picture.
+    let from = std::env::var("DOTCREW_FROM").unwrap_or_else(|_| "cli".into());
     let make = |name: &str, status, activity: String, ago: u64, tokens: u64, usd: f64, text: &str, detail: &str, seed: u16| {
         let codex = name == "runcat-snowfall";
         let agent = if codex { Agent::Codex } else { Agent::Claude };
         Session {
             key: format!("demo-{name}-{seed}"),
             agent,
-            origin: origin(agent, "cli", Place::Usual, ko),
+            origin: origin(agent, &from, Place::Usual, ko),
+            started_from: from.clone(),
             project_path: String::new(),
             project_name: name.to_string(),
             title: (if ko { title(seed).0 } else { title(seed).1 }).into(),
@@ -1186,7 +1192,7 @@ mod tests {
         let project = home.join(".claude/projects/-u-App");
         let below = project.join("one/subagents/workflows/w1");
         std::fs::create_dir_all(&below).unwrap();
-        std::fs::write(project.join("one.jsonl"), answer("a", "/u/App")).unwrap();
+        std::fs::write(project.join("one.jsonl"), answer("a", "/u/App").replacen('{', "{\"entrypoint\":\"claude-desktop\",", 1)).unwrap();
         std::fs::write(project.join("two.jsonl"), answer("b", "/u/App")).unwrap();
         std::fs::write(project.join("one/subagents/agent-1.jsonl"), answer("c", "/u/App")).unwrap();
         std::fs::write(below.join("agent-2.jsonl"), answer("d", "/u/App")).unwrap();
@@ -1195,6 +1201,8 @@ mod tests {
         let of = |name: &str| snap.sessions.iter().find(|s| s.key.ends_with(name)).map(|s| (s.spent.tokens(), s.helpers_spent.tokens()));
         assert_eq!((of("one.jsonl"), of("two.jsonl"), snap.sessions.len()), (Some((3000, 2000)), Some((1000, 0)), 2));
         assert_eq!((snap.stats.week().tokens(), snap.stats.sessions), (4000, 2), "nothing counts twice");
+        // The chat tells where to connect a session.
+        assert!(snap.sessions.iter().all(|s| (s.started_from.as_str(), s.origin.as_str()) == if s.key.ends_with("one.jsonl") { ("claude-desktop", "Claude 앱") } else { ("", "Claude Code") }));
     }
 
     #[test]

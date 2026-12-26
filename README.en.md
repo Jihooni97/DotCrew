@@ -142,10 +142,10 @@ there are words for it in DotCrew's folder, and takes them.
 - Claude takes your words as if you had typed them in the terminal. It still asks for each permission that it needs.
 - If the session is at work or has a question open, it begins after that. What you have typed in the terminal stays.
 - If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes
-  them once you have said something in its terminal.
-- Commands that start with `/`, such as `/clear`, only work in the terminal.
-- Sessions that were open already have to be opened again, or type `/reload-plugins` in them. It needs Claude Code
-  2.1.287 or newer, and does not work if all hooks are off (`disableAllHooks`) or your company does not allow them.
+  them once you have said something where it is open.
+- Commands that start with `/`, such as `/clear`, only work where the session is open.
+- In sessions that were open already, in a terminal or in the Claude app, enter `/reload-plugins` once, or open them
+  again. It needs Claude Code 2.1.287 or newer, and does not work if all hooks are off (`disableAllHooks`) or your company does not allow them.
 - Turning it off takes the mod out again. Do that before you delete DotCrew. Codex and sessions inside of WSL are
   not supported.
 
