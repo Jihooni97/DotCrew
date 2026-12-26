@@ -1303,7 +1303,7 @@ impl DeckApp {
                 });
             });
             if back {
-                self.outbox.take_back(&s.key);
+                self.outbox.take_back(&s.key, None);
             }
             return;
         }
@@ -1322,6 +1322,17 @@ impl DeckApp {
         // Before the field sees it, which would begin a new line.
         let by_key = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_shortcut(&send_key));
         let hint = self.t("다음에 할 일을 적어 주세요", "Write what it should do next");
+        let in_line = self.stands_in_line(&s.key, Some(s.status));
+        if let Some(line) = self.lines.get(&s.key) {
+            let n = line.items.len();
+            let text = match (self.ko(), line.halt.is_some()) {
+                (true, false) => format!("다음 할 일 {n}개. 대화에서 보고 바꿀 수 있어요"),
+                (true, true) => format!("다음 할 일 {n}개가 멈춰 있어요. 대화에서 이어서 보낼 수 있어요"),
+                (false, false) => format!("Tasks in the queue: {n}. The chat shows them"),
+                (false, true) => format!("Tasks in the queue: {n}. They have halted, and the chat lets them go on"),
+            };
+            faint(ui, &text, if line.halt.is_some() { WARN } else { FAINT });
+        }
         let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).char_limit(send::LONGEST).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
         let height = (ui.ctx().content_rect().height() * 0.4).max(90.0);
         let changed = egui::ScrollArea::vertical().id_salt(("next", &s.key)).max_height(height).auto_shrink([false, true]).show(ui, |ui| ui.add(field).changed()).inner;
@@ -1334,19 +1345,19 @@ impl DeckApp {
             }
         }
         let trouble = Outbox::trouble(&draft);
-        let ready = trouble.is_none() && here;
+        let ready = trouble.is_none() && here && !self.lines.is_full(&s.key);
         let mut send = by_key;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = RichText::new(self.t("보내기", "Send")).font(bold(13.0)).color(if ready { BG } else { FAINT });
+                let label = RichText::new(if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }).font(bold(13.0)).color(if ready { BG } else { FAINT });
                 let button = egui::Button::new(label).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
                 let button = ui.add_enabled(ready, button).on_hover_text(if cfg!(windows) { "Ctrl+Enter" } else { "⌘ Enter" });
                 send |= button.clicked();
                 let (text, color) = match trouble {
                     _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
                     Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
-                    _ if s.status == Status::YourTurn => (self.t("터미널의 질문에 답하면 그다음에 시작해요", "It begins once you have answered the question in the terminal"), DIM),
-                    _ if busy => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), DIM),
+                    _ if s.status == Status::YourTurn => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), DIM),
+                    _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), DIM),
                     _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), DIM),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate()));
@@ -1354,7 +1365,7 @@ impl DeckApp {
         });
         if send && ready {
             self.look_at(std::slice::from_ref(s));
-            self.outbox.send(&s.key);
+            self.say(&s.key, Some(s.status));
             ui.ctx().request_repaint();
         }
     }
