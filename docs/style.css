@@ -28,6 +28,7 @@ nav{display:flex;justify-content:space-between;align-items:center;height:76px;fo
 h1{line-height:0;font-size:0}
 h1 svg{width:min(46vw,500px);height:auto;display:block}
 .hero p{font-size:clamp(18px,1.9vw,22px);font-weight:600;margin:26px 0 24px;text-shadow:0 1px 4px #0f1433}
+[data-system=win] .on-mac,html:not([data-system=win]) .on-windows{display:none}
 .get{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}
 .get .plain{font-weight:600;color:var(--text);text-shadow:0 1px 4px #0f1433}
 .hero small{display:block;margin-top:16px;font-size:14px;color:#cfcde4;text-shadow:0 1px 4px #0f1433}

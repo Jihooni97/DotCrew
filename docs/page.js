@@ -156,7 +156,7 @@ function menuItem() {
 
 /* ---- Page ---- */
 
-let system = saved('system') || (/Windows/.test(navigator.userAgent) ? 'win' : 'mac');
+let system = saved('system') || document.documentElement.dataset.system;
 
 function choose() {
   all('[data-tile]').forEach(c => tile(c, pixel));
