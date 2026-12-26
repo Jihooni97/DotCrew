@@ -1,23 +1,21 @@
 {
-  "version": "0.1.15",
+  "version": "0.1.16",
   "mac": {
     "ko": [
-      "카드에서 1시간 조용히를 누르면 회의하는 동안 알림이 오지 않아요",
-      "끝나면 쌓인 내 차례와 끝난 일을 한 번에 알려줘요"
+      "Windows의 처음 안내만 바뀌었어요. Mac에서는 달라진 것이 없어요"
     ],
     "en": [
-      "Click “Quiet for 1 hour” on the card, and no notifications come during a meeting",
-      "After the hour, one notification says what waits for you and what got done"
+      "Only the first steps on Windows have changed. Nothing is different on a Mac"
     ]
   },
   "windows": {
     "ko": [
-      "카드에서 1시간 조용히를 누르면 회의하는 동안 알림이 오지 않아요",
-      "끝나면 쌓인 내 차례와 끝난 일을 한 번에 알려줘요"
+      "처음 안내에서 아이콘을 시계 옆으로 꺼내는 방법을 그림으로 보여줘요",
+      "설정에서 처음 안내 다시 보기를 누르면 볼 수 있어요"
     ],
     "en": [
-      "Click “Quiet for 1 hour” on the card, and no notifications come during a meeting",
-      "After the hour, one notification says what waits for you and what got done"
+      "The first steps show with a picture how to take the icon out next to the clock",
+      "To see them again, click “Show me around again” in the settings"
     ]
   }
 }

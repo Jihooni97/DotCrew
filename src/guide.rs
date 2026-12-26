@@ -1,13 +1,15 @@
-//! The first steps: a figure by the fire shows a new person around, in three scenes. It stands above the list,
+//! The first steps: a figure by the fire shows a new person around, in three scenes, or four
+//! where Windows hides the icon. It stands above the list,
 //! so that nothing waits behind it.
 
-use crate::app::{DeckApp, Tab};
+use crate::app::{ArtKey, DeckApp, Tab};
 use crate::claude_link;
 use crate::hotkey::Shortcut;
 use crate::menubar;
 use crate::monitor::Snapshot;
 use crate::notify;
 use crate::settings::{here, tr, Lang};
+use crate::takeout;
 use crate::theme::*;
 use crate::ui::{bold, pixel_steps, quiet_button};
 use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Vec2};
@@ -15,30 +17,24 @@ use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scene {
     Sessions,
+    /// Only where Windows hides the icon.
+    Icon,
     Notes,
     Answers,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 3] = [Scene::Sessions, Scene::Notes, Scene::Answers];
-
-    fn number(self) -> usize {
-        self as usize
-    }
-
-    fn next(self) -> Option<Scene> {
-        Scene::ALL.get(self.number() + 1).copied()
-    }
-
-    fn before(self) -> Option<Scene> {
-        self.number().checked_sub(1).map(|i| Scene::ALL[i])
+    fn all(with_icon: bool) -> &'static [Scene] {
+        const ALL: [Scene; 4] = [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers];
+        const WITHOUT: [Scene; 3] = [Scene::Sessions, Scene::Notes, Scene::Answers];
+        if with_icon { &ALL } else { &WITHOUT }
     }
 }
 
-/// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1, 2 or 3.
+/// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1, 2 or 3, and 4 for the icon on Windows.
 pub fn demo() -> Option<Scene> {
     let number: usize = std::env::var("DOTCREW_GUIDE").ok().filter(|_| cfg!(debug_assertions))?.parse().ok()?;
-    Scene::ALL.get(number.checked_sub(1)?).copied()
+    [Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Icon].get(number.checked_sub(1)?).copied()
 }
 
 /// What the figure says about the sessions. `None` as long as nobody has looked for them.
@@ -107,29 +103,39 @@ impl DeckApp {
         let Some(scene) = self.guide else { return };
         let lang = self.settings.language;
         let (mut to, mut end) = (scene, false);
+        // Looked up once a second. The scene stays when the icon comes out, and says so.
+        let now = ui.input(|i| i.time);
+        if now >= self.tucked_away.1 {
+            self.tucked_away = (menubar::is_tucked_away(), now + 1.0);
+        }
+        let scenes = Scene::all(self.tucked_away.0 || scene == Scene::Icon);
+        let number = scenes.iter().position(|s| *s == scene).unwrap_or(0);
+        let (before, next) = (number.checked_sub(1).map(|i| scenes[i]), scenes.get(number + 1).copied());
         Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(12.0).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (title, about) = match scene {
                     Scene::Sessions => (self.t("어서 와요, 난롯가예요", "Welcome to the fireside"), self.t("세션", "Sessions")),
+                    Scene::Icon => (self.t("아이콘을 늘 보이게 할까요?", "Keep the icon in sight?"), self.t("아이콘", "Icon")),
                     Scene::Notes => (self.t("차례가 되면 알려 드릴게요", "I tell you when it is your turn"), self.t("알림", "Notifications")),
                     Scene::Answers => (self.t("답은 여기서 해도 돼요", "You can answer right here"), self.t("답하기", "Answers")),
                 };
                 ui.label(RichText::new(title).font(bold(17.0)).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.scope(|ui| pixel_steps(ui, scene.number(), Scene::ALL.len(), about));
+                    ui.scope(|ui| pixel_steps(ui, number, scenes.len(), about));
                 });
             });
             ui.add_space(4.0);
             match scene {
                 Scene::Sessions => self.guide_sessions(ui, snap),
+                Scene::Icon => self.guide_icon(ui),
                 Scene::Notes => self.guide_notes(ui),
                 Scene::Answers => self.guide_answers(ui),
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(32.0);
-                match scene.before() {
+                match before {
                     Some(before) => {
                         if ui.add(egui::Button::new(RichText::new(self.t("이전", "Back")).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0))).clicked() {
                             to = before;
@@ -144,15 +150,15 @@ impl DeckApp {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let text = if scene.next().is_some() { self.t("다음", "Next") } else { self.t("시작하기", "Start") };
-                    let next = egui::Button::new(RichText::new(text).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(Vec2::new(92.0, 32.0));
-                    if ui.add(next).clicked() {
-                        match scene.next() {
+                    let text = if next.is_some() { self.t("다음", "Next") } else { self.t("시작하기", "Start") };
+                    let button = egui::Button::new(RichText::new(text).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(Vec2::new(92.0, 32.0));
+                    if ui.add(button).clicked() {
+                        match next {
                             Some(next) => to = next,
                             None => end = true,
                         }
                     }
-                    if scene.next().is_some() {
+                    if next.is_some() {
                         ui.add_space(6.0);
                         end |= quiet_button(ui, self.t("건너뛰기", "Skip"));
                     }
@@ -180,19 +186,64 @@ impl DeckApp {
             here("After you close the window I go on watching from the menu bar. A click on the figure there opens the card.", "After you close the window I go on watching next to the clock. Click the icon there for this window, right-click it for the card."),
         );
         says(ui, stays);
-        // Windows puts a new icon there, and an app cannot take it out.
-        if menubar::is_tucked_away() {
-            ui.add_space(6.0);
+    }
+
+    /// Windows puts a new icon behind the "^", and an app cannot take it out.
+    fn guide_icon(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.language;
+        if !self.tucked_away.0 && self.shot_path.is_none() {
             says(ui, tr(
                 lang,
-                "Windows는 새 아이콘을 시계 옆 ^ 안에 숨겨요. ^를 누르고 아이콘을 작업 표시줄로 끌어다 놓으면, 몇이 기다리는지 늘 보여요.",
-                "Windows hides a new icon behind the ^ next to the clock. Click the ^ and drag the icon to the taskbar, and you always see how many wait for you.",
+                "아이콘이 시계 옆에 나와 있어요. 이제 몇이 기다리는지 늘 보여요.",
+                "The icon is next to the clock now. You always see how many wait for you.",
             ));
-            ui.add_space(4.0);
-            if ui.button(tr(lang, "작업 표시줄 설정 열기", "Open the taskbar settings")).clicked() {
+            return;
+        }
+        // Whole screen pixels, and less of them in a low window.
+        let scale = ui.ctx().pixels_per_point();
+        let cell = (if ui.ctx().content_rect().height() < 620.0 { 2.0 } else { 3.0 } * scale).round().max(1.0) / scale;
+        let picture = self.art(ui.ctx(), ArtKey::TakeOut(self.settings.pixel));
+        ui.horizontal_top(|ui| {
+            let about = tr(
+                lang,
+                "시계 옆 ^ 안에 있는 DotCrew 아이콘을 작업 표시줄로 끌어다 놓는 그림",
+                "The DotCrew icon is dragged from behind the ^ next to the clock to the taskbar",
+            );
+            ui.add(egui::Image::new(picture).fit_to_exact_size(Vec2::new(takeout::WIDE as f32, takeout::HIGH as f32) * cell).alt_text(about));
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                says(ui, tr(
+                    lang,
+                    "Windows가 DotCrew 아이콘을 시계 옆 ^ 안에 숨겨 뒀어요. 꺼내 두면 몇이 기다리는지 바로 보여요.",
+                    "Windows hides the DotCrew icon behind the ^ next to the clock. Take it out, and you see at once how many wait for you.",
+                ));
+                ui.add_space(8.0);
+                let steps = [
+                    ("1", tr(lang, "시계 옆 ^를 눌러요", "Click the ^ next to the clock")),
+                    ("2", tr(lang, "DotCrew 아이콘을 시계 쪽으로 끌어다 놓아요", "Drag the DotCrew icon next to the clock")),
+                ];
+                for (number, text) in steps {
+                    ui.horizontal_top(|ui| {
+                        ui.add_sized([10.0, 18.0], egui::Label::new(RichText::new(number).font(bold(14.0)).color(ACCENT)));
+                        ui.add(egui::Label::new(RichText::new(text).size(14.0).color(TEXT)).wrap());
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr(lang, "안 해도 돼요. 알림은 그대로 와요.", "You can skip this. Notifications come anyway.")).size(12.5).color(DIM));
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr(lang, "설정에서 켜기", "Use the settings")).clicked() {
                 crate::services::open_page("ms-settings:taskbar");
             }
-        }
+            let text = tr(
+                lang,
+                "끌어다 놓기가 안 되면, 열린 창의 시스템 트레이 아이콘 목록에서 DotCrew를 켜세요",
+                "If dragging does not work, turn on DotCrew there in the list of system tray icons",
+            );
+            ui.label(RichText::new(text).size(12.5).color(DIM));
+        });
     }
 
     fn guide_notes(&mut self, ui: &mut egui::Ui) {
@@ -302,14 +353,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scenes_follow_each_other() {
-        let mut way = vec![Scene::ALL[0]];
-        while let Some(next) = way[way.len() - 1].next() {
-            assert_eq!(next.before(), way.last().copied());
-            way.push(next);
-        }
-        assert_eq!(way, Scene::ALL);
-        assert_eq!(Scene::Sessions.before(), None);
+    fn the_icon_has_a_scene_only_where_it_is_hidden() {
+        assert_eq!(Scene::all(false), [Scene::Sessions, Scene::Notes, Scene::Answers]);
+        assert_eq!(Scene::all(true), [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers]);
     }
 
     #[test]

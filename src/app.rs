@@ -98,6 +98,8 @@ pub struct DeckApp {
     pub note_dirty_at: Option<Instant>,
     /// When the settings page next asks macOS about the notification permission, in egui time.
     pub next_access_check: f64,
+    /// Whether Windows hides the icon, and when to look again.
+    pub tucked_away: (bool, f64),
     pub applied_on_top: Option<bool>,
     pub last_title: String,
     pub menu_bar: MenuBar,
@@ -123,6 +125,8 @@ pub struct DeckApp {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ArtKey {
     Tile(Pixel),
+    /// How to take the icon out, on Windows.
+    TakeOut(Pixel),
     MenuBar(Pixel, Lights, Counts),
     /// Awake, and the frame if it glitters.
     Glitter(Pixel, bool, Option<usize>),
@@ -223,6 +227,7 @@ impl DeckApp {
             confirm_clear: false,
             note_dirty_at: None,
             next_access_check: 0.0,
+            tucked_away: (false, 0.0),
             applied_on_top: None,
             last_title: String::new(),
             menu_bar: MenuBar::new(&cc.egui_ctx),
@@ -268,11 +273,14 @@ impl DeckApp {
         let tex = self.art.entry(key).or_insert_with(|| {
             let img = match key {
                 ArtKey::Tile(p) => pixels::tile(p, 144, false),
+                ArtKey::TakeOut(p) => crate::takeout::draw(p),
                 ArtKey::MenuBar(p, lights, counts) => pixels::menu_bar(p, lights, counts, menubar::inks(true)),
                 ArtKey::Glitter(p, awake, frame) => pixels::glitter(p, true, awake, frame),
             };
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
-            ctx.load_texture(format!("{key:?}"), image, egui::TextureOptions::LINEAR)
+            // The picture has one dot per cell and is shown larger, with sharp cells.
+            let look = if matches!(key, ArtKey::TakeOut(_)) { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+            ctx.load_texture(format!("{key:?}"), image, look)
         });
         egui::load::SizedTexture::from_handle(tex)
     }

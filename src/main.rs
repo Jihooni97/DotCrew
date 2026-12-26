@@ -38,6 +38,7 @@ mod services;
 mod settings;
 mod signed;
 mod still;
+mod takeout;
 mod theme;
 mod transcript;
 mod turn;
