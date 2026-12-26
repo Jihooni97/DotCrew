@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!-- The moving picture of README.md and the web page, one moment below the other. scripts/make-demo.sh turns
-     it into docs/images/demo-*.webp. The cards are drawn by the app itself, with made-up sessions. -->
+     it into docs/images/demo-*.webp. The cards are drawn by the app itself, with made-up sessions. With system=win
+     the same story happens on Windows: the taskbar is below, and a right click on the icon opens the card. -->
 <html>
 <meta charset="utf-8">
 <style>
@@ -27,6 +28,30 @@
   .pointer { position: absolute; width: 24px; height: 32px; filter: drop-shadow(0 1px 2px #0008); }
   .words { position: absolute; left: 0; right: 0; bottom: 26px; text-align: center; }
   .words span { display: inline-block; background: #0d0a14d9; color: #ffefd8; font-size: 23px; font-weight: 700; line-height: 1; padding: 13px 24px 14px; border-radius: 14px; }
+
+  /* Windows: everything hangs on the taskbar, and the words are above. */
+  .win .notes { top: 88px; border-radius: 8px; }
+  .win .notes header { padding: 0 0 0 14px; font-weight: 500; }
+  .win .notes header span { text-align: left; padding: 0; }
+  .win .notes header svg { width: 132px; height: 36px; flex: none; }
+  .win .words { bottom: auto; top: 20px; }
+  .taskbar { position: absolute; inset: auto 0 0; height: 44px; background: #17142bf2; border-top: 1px solid #ffffff1c; color: #ffefd8; }
+  .taskbar > * { position: absolute; }
+  .taskbar .start { left: 16px; top: 12px; }
+  .taskbar .app { left: 50px; top: 6px; width: 34px; height: 32px; border-radius: 6px; background: #ffffff1f; }
+  .taskbar .app::before { content: ""; position: absolute; left: 10px; top: 7px; width: 14px; height: 17px; border-radius: 2px; background: linear-gradient(#ff8e4a 4px, #fbf5ea 4px); }
+  .taskbar .app::after { content: ""; position: absolute; left: 11px; bottom: 1px; width: 12px; height: 2px; border-radius: 1px; background: #ffd48a; }
+  .taskbar .tray { left: 782px; top: 4px; width: 36px; height: 36px; border-radius: 6px; padding: 6px; }
+  .taskbar .tray.on { background: #ffffff30; }
+  .taskbar .tray canvas { width: 24px; height: 24px; display: block; }
+  .taskbar .signs { left: 752px; top: 0; }
+  .taskbar .time { right: 14px; top: 5px; text-align: right; font-size: 12px; line-height: 17px; }
+  .win .banner { top: auto; bottom: 56px; border-radius: 8px; display: block; padding: 10px 14px 13px; }
+  .win .banner small { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #d6bfac; margin-bottom: 7px; }
+  .win .banner canvas { width: 18px; height: 18px; }
+  .win .card { top: auto; bottom: 52px; height: auto; border-radius: 14px; overflow: hidden; filter: none; box-shadow: 0 10px 34px #000a; }
+  .win .card img { display: block; width: 372px; margin: -16px; }
+  .mouse { position: absolute; width: 26px; height: 36px; }
 </style>
 <body>
 <script src="../../docs/art.js"></script>
@@ -34,12 +59,14 @@
 <script>
 const ask = new URLSearchParams(location.search);
 lang = ask.get('lang');
+const WIN = ask.get('system') === 'win';
 const [from, count, rate] = ['from', 'count', 'rate'].map(k => Number(ask.get(k)));
 
 const WORDS = [
   [0, t('에이전트가 일하는 동안, 나는 내 일을 해요', 'Your agents work, and so do you')],
   [2.4, t('내 차례가 되면 불러 줘요', 'When it is your turn, DotCrew calls')],
-  [5.0, t('명령을 읽고, 카드에서 바로 허락해요', 'Read the command, and allow it right there')],
+  ...WIN ? [[4.0, t('아이콘을 오른쪽 클릭하면 카드가 열려요', 'Right-click the icon to open the card')]] : [],
+  [WIN ? 5.5 : 5.0, t('명령을 읽고, 카드에서 바로 허락해요', 'Read the command, and allow it right there')],
   [7.0, t('에이전트는 다시 일하러 가요', 'And back to work')],
 ];
 const LINES = t(
@@ -48,9 +75,11 @@ const LINES = t(
 
 // When something happens, in seconds.
 const ASKED = 2.4, AT_ICON = 4.4, OPENED = 4.7, AT_ALLOW = 6.4, ALLOWED = 6.8, CLOSED = 8.6;
-const ICON = [830, 18], ALLOW = [0, 0], HOME = [470, 330];
+const ICON = WIN ? [800, 512] : [830, 18], ALLOW = [0, 0], HOME = [470, 330];
 const CARD = 604;
-ALLOW[0] = CARD + 262; ALLOW[1] = 34 + 128;
+// The card on Windows stands on the taskbar, 398 high.
+const CARD_TOP = WIN ? 540 - 52 - 398 : 34;
+ALLOW[0] = CARD + 262; ALLOW[1] = CARD_TOP + 128;
 
 const ease = k => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
 const between = (a, b, k) => a.map((v, i) => v + (b[i] - v) * ease(k));
@@ -74,6 +103,23 @@ function sky(canvas) {
   for (let x = 0; x < 240; x++) { const y = Math.round(118 - Math.sin(x / 21 + 4) * 5 - Math.sin(x / 9) * 2); ctx.fillRect(x, y, 1, 135 - y); }
 }
 
+// The icon of the taskbar with the number of those who wait, as `tray` in src/pixels.rs draws it at 24 pixels.
+function trayIcon(canvas, waits) {
+  canvas.width = canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  character(ctx, PIXELS[0], 4, waits ? 0 : 4, 4, true);
+  if (!waits) return;
+  ctx.fillStyle = '#d8321a';
+  ctx.fillRect(28, 20, 20, 28);
+  ctx.fillStyle = '#fff';
+  ['.#.', '##.', '.#.', '.#.', '###'].forEach((row, j) => [...row].forEach((c, i) => c === '#' && ctx.fillRect(32 + i * 4, 24 + j * 4, 4, 4)));
+}
+
+const START = '<svg class="start" width="20" height="20"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z" fill="#a9c1ff"/></svg>';
+const SIGNS = '<svg class="signs" width="110" height="44" fill="none" stroke="#ffefd8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 24l5-5 5 5M76 20a11 11 0 0 1 16 0M79.5 23.5a6 6 0 0 1 9 0"/><circle cx="84" cy="27" r="1" fill="#ffefd8"/><path d="M100 20h2l4-3v10l-4-3h-2z" fill="#ffefd8"/></svg>';
+const WINDOW_BUTTONS = '<svg viewBox="0 0 132 36" fill="none" stroke="#7d6a60" stroke-width="1.2"><path d="M17 18h10M61 13h10v10H61zM105 13l10 10M115 13l-10 10"/></svg>';
+const MOUSE = '<rect x="1" y="1" width="24" height="34" rx="12" fill="#fffbef" stroke="#1b1220" stroke-width="2"/><path d="M13 2a11 11 0 0 1 11 11v2H13z" fill="#ff8e4a"/><path d="M13 2v13M2 15h22" stroke="#1b1220" stroke-width="2"/>';
+
 function moment(at) {
   frame = Math.floor(at / .24);
   const box = document.createElement('div'), waits = at >= ASKED && at < ALLOWED, open = at >= OPENED && at < CLOSED;
@@ -83,21 +129,27 @@ function moment(at) {
   const lines = LINES.slice(1).map(l => { const part = l.slice(0, Math.max(0, left)); const here = left >= 0 && left <= l.length; left -= l.length + 2; return part || here ? `<p>${part}${here ? '<u></u>' : ''}</p>` : ''; });
   const slide = ease((at - ASKED) / .35) - ease((at - 4.45) / .25), press = Math.abs(at - ALLOWED + .1) < .11;
   const [x, y] = pointer(at);
-  box.className = 'moment';
+  box.className = WIN ? 'moment win' : 'moment';
   box.innerHTML = `<canvas class="sky"></canvas>
-    <div class="notes"><header><i></i><i></i><i></i><span>${t('메모', 'Notes')}</span></header><h1>${LINES[0]}</h1>${lines.join('')}</div>
-    <div class="bar"><span class="item${open ? ' on' : ''}"><canvas class="icon"></canvas><b>${waits ? 1 : ''}</b></span><span>${t('오후 2:30', '2:30 PM')}</span></div>
-    ${slide > .01 && !open ? `<div class="banner" style="transform:translateX(${(1 - slide) * 390}px)"><canvas class="tile" width="96" height="96"></canvas><div><b>${t('payment-server · 결제 테이블 마이그레이션', 'payment-server · Migrate the payments…')}</b><b>${t('내 차례', 'Your turn')}</b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</div></div>` : ''}
-    ${open ? `<img class="card" style="left:${CARD}px" src="${ask.get('cards')}/story-${lang}-${at < ALLOWED ? 2 : 3}.png">` : ''}
-    ${press ? `<div class="press" style="left:${CARD + 193}px;top:${34 + 110}px;width:127px;height:28px"></div>` : ''}
+    <div class="notes"><header>${WIN ? '' : '<i></i><i></i><i></i>'}<span>${t('메모', 'Notes')}</span>${WIN ? WINDOW_BUTTONS : ''}</header><h1>${LINES[0]}</h1>${lines.join('')}</div>
+    ${WIN ? `<div class="taskbar">${START}<span class="app"></span>${SIGNS}<span class="tray${open ? ' on' : ''}"><canvas class="icon"></canvas></span><span class="time">${t('오후 2:30', '2:30 PM')}<br>${t('2027-01-07', '1/7/2027')}</span></div>` : `<div class="bar"><span class="item${open ? ' on' : ''}"><canvas class="icon"></canvas><b>${waits ? 1 : ''}</b></span><span>${t('오후 2:30', '2:30 PM')}</span></div>`}
+    ${slide > .01 && !open ? `<div class="banner" style="transform:translateX(${(1 - slide) * 390}px)">${WIN ? '<small><canvas class="tile" width="96" height="96"></canvas>DotCrew</small>' : '<canvas class="tile" width="96" height="96"></canvas>'}<div><b>${t('payment-server · 결제 테이블 마이그레이션', 'payment-server · Migrate the payments…')}</b><b>${t('내 차례', 'Your turn')}</b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</div></div>` : ''}
+    ${open && WIN ? `<div class="card" style="left:${CARD}px"><img src="${ask.get('cards')}/story-win-${lang}-${at < ALLOWED ? 2 : 3}.png"></div>` : ''}
+    ${open && !WIN ? `<img class="card" style="left:${CARD}px" src="${ask.get('cards')}/story-${lang}-${at < ALLOWED ? 2 : 3}.png">` : ''}
+    ${WIN && at > 4 && at < 5.2 ? `<svg class="mouse" style="left:710px;top:500px" viewBox="0 0 26 36">${MOUSE}</svg>` : ''}
+    ${press ? `<div class="press" style="left:${CARD + 193}px;top:${CARD_TOP + 110}px;width:127px;height:28px"></div>` : ''}
     <div class="words"><span>${WORDS.filter(w => w[0] <= at).pop()[1]}</span></div>
     <svg class="pointer" style="left:${x}px;top:${y}px" viewBox="0 0 12 16"><path d="M1 1v12.2l3-2.7 2 4.4 2-.9-2-4.3h4z" fill="#111" stroke="#fff" stroke-width="1"/></svg>`;
   document.body.append(box);
   sky(box.querySelector('.sky'));
   const icon = box.querySelector('.icon'), p = PIXELS[0], cols = p.rows[0].length, cell = Math.floor(36 / p.rows.length);
-  icon.width = cols * cell; icon.height = p.rows.length * cell;
-  icon.style.height = icon.height / 2 + 'px';
-  character(icon.getContext('2d'), p, 0, 0, cell, true);
+  if (WIN) {
+    trayIcon(icon, waits);
+  } else {
+    icon.width = cols * cell; icon.height = p.rows.length * cell;
+    icon.style.height = icon.height / 2 + 'px';
+    character(icon.getContext('2d'), p, 0, 0, cell, true);
+  }
   if (box.querySelector('.tile')) tile(box.querySelector('.tile'), p);
 }
 for (let i = from; i < from + count; i++) moment(i / rate);

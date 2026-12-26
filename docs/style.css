@@ -79,6 +79,7 @@ h3+ol,.open ol{margin-top:20px}
 .end{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin:0 10px;padding:11px 0 4px;font-weight:700}
 .end span{font-weight:500;color:var(--dim)}
 
+#systems{margin-bottom:16px}
 .demo{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line)}
 .window{display:block;width:100%;height:auto;border-radius:14px 14px 0 0;border:1px solid var(--line);border-bottom:0;box-shadow:0 -2px 60px #0005}
 .facts{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 48px;border-top:1px solid var(--line);padding-top:28px}

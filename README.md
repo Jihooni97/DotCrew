@@ -19,7 +19,7 @@
 
 <p align="center">
   <img src="docs/images/demo-ko.webp" alt="메모를 쓰는 동안 명령을 돌려도 되는지 묻는 알림이 떠요. 메뉴 막대의 달을 눌러 카드를 열고, 명령을 읽고 허락을 누르면 에이전트가 다시 일해요." width="100%"><br>
-  <sub>예시 세션으로 만든 장면이에요. 카드에서 답하는 기능은 설정에서 켜고, Claude Code에서 돼요.</sub>
+  <sub><a href="docs/images/demo-win-ko.webp">Windows에서는 이렇게 보여요</a>. 예시 세션으로 만든 장면이에요. 카드에서 답하는 기능은 설정에서 켜고, Claude Code에서 돼요.</sub>
 </p>
 
 ## 난롯가 방에서 한눈에

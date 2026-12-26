@@ -11,7 +11,7 @@
 
 ![While somebody writes notes, a notification says that an agent asks whether it may run a command. They open the card from the menu bar, read the command and click Allow](docs/images/demo-en.webp)
 
-<sub>A scene made with example sessions. Answering on the card is off at first and works with Claude Code.</sub>
+<sub><a href="docs/images/demo-win-en.webp">See it on Windows</a>. A scene made with example sessions. Answering on the card is off at first and works with Claude Code.</sub>
 
 ![The DotCrew window: pixel figures in a room with a fire, and the list of sessions below](docs/images/window-en.png)
 

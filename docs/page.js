@@ -156,6 +156,8 @@ function menuItem() {
 
 /* ---- Page ---- */
 
+let system = saved('system') || (/Windows/.test(navigator.userAgent) ? 'win' : 'mac');
+
 function choose() {
   all('[data-tile]').forEach(c => tile(c, pixel));
   all('#crew button').forEach(b => b.setAttribute('aria-pressed', b.dataset.pixel === pixel.id));
@@ -165,6 +167,16 @@ function choose() {
   scene();
 }
 
+// The moving picture for the computer that the person has, or has picked.
+function demo() {
+  const win = system === 'win';
+  all('#systems button').forEach(b => b.setAttribute('aria-pressed', b.dataset.system === system));
+  $('#demo').src = `images/demo-${win ? 'win-' : ''}${lang}${moving ? '' : '-still'}.webp`;
+  $('#demo').alt = win
+    ? t('메모를 쓰는 동안 payment-server가 명령을 돌려도 되는지 묻는 알림이 오른쪽 아래에 떠요. 시계 옆의 달을 오른쪽 클릭해 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'While somebody writes notes, a notification at the bottom right says that payment-server asks whether it may run a command. They right-click the moon next to the clock, read the command on the card and click Allow. The agent goes back to work and the card closes.')
+    : t('메모를 쓰는 동안 payment-server가 명령을 돌려도 되는지 묻는 알림이 떠요. 메뉴 막대의 달을 눌러 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'While somebody writes notes, a notification says that payment-server asks whether it may run a command. They click the moon in the menu bar, read the command on the card and click Allow. The agent goes back to work and the card closes.');
+}
+
 function speak() {
   words();
   document.title = t('DotCrew · AI 코딩 에이전트가 나를 기다릴 때 알려주는 Mac 앱', 'DotCrew · A Mac app that tells you when your coding agents wait for you');
@@ -172,8 +184,7 @@ function speak() {
   all('#crew canvas').forEach((c, i) => tile(c, PIXELS[i]));
   $('#evening').src = `images/week-${lang}.png`;
   $('#evening').alt = t('한 주 그림: 난로가 있는 방에 일한 캐릭터 다섯이 앉아 있고, 아래에 7일 동안 끝낸 일 72개, 일한 시간, 나를 기다린 시간, 요일마다 끝낸 일의 수가 있어요.', 'The picture of a week: the five figures that worked sit in a room with a fire. Below it 72 finished pieces of work, the time the agents worked and waited, and what got done on each day.');
-  $('#demo').src = `images/demo-${lang}${moving ? '' : '-still'}.webp`;
-  $('#demo').alt = t('메모를 쓰는 동안 payment-server가 명령을 돌려도 되는지 묻는 알림이 떠요. 메뉴 막대의 달을 눌러 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'While somebody writes notes, a notification says that payment-server asks whether it may run a command. They click the moon in the menu bar, read the command on the card and click Allow. The agent goes back to work and the card closes.');
+  demo();
   $('#shot').src = `images/window-${lang}.png`;
   $('#shot').alt = t('DotCrew 창: 위에는 난로가 있는 방에 픽셀 캐릭터 여섯이 있고, 아래 목록에는 허락을 기다리는 세션과 에러로 멈춘 세션이 먼저, 작업 중인 세션이 그다음에 있어요.', 'The DotCrew window: six pixel figures in a room with a fire, and below it the list. A session that asks for permission and one stopped by an error come first, then the working ones.');
   $('#clock').textContent = new Intl.DateTimeFormat(lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date());
@@ -186,6 +197,7 @@ document.addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.lang) { lang = b.dataset.lang; save('lang', lang); speak(); }
   if (b.dataset.pixel) { pixel = PIXELS.find(p => p.id === b.dataset.pixel); save('pixel', pixel.id); choose(); }
+  if (b.dataset.system) { system = b.dataset.system; save('system', system); demo(); }
   if (b.dataset.state) { state = b.dataset.state; choose(); }
   if (b.id === 'motion') { moving = !moving; speak(); }
 });
