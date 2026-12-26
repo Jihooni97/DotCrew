@@ -83,6 +83,8 @@ pub struct Settings {
     pub tell_done: bool,
     /// Answer Claude Code's permission questions in DotCrew. Changes the settings of Claude Code.
     pub answer_here: bool,
+    /// The same for Codex.
+    pub answer_codex: bool,
     /// A click on a waiting session goes to its terminal and not to the project.
     pub go_to_terminal: bool,
     /// Once in the evening: what the day was like, at this hour.
@@ -147,6 +149,7 @@ impl Default for Settings {
             tell_failed: true,
             tell_done: true,
             answer_here: false,
+            answer_codex: false,
             go_to_terminal: true,
             tell_day: true,
             day_hour: 20,
@@ -217,6 +220,11 @@ fn renamed(saved: &mut serde_json::Map<String, Value>) {
 }
 
 impl Settings {
+    /// Whether an agent hands its permission questions over.
+    pub fn takes_asks(&self) -> bool {
+        self.answer_here || self.answer_codex
+    }
+
     /// Takes over every choice that still makes sense; one that does not leaves the others alone.
     fn from_json(text: &str) -> Option<Settings> {
         let Value::Object(mut saved) = serde_json::from_str(text).ok()? else { return None };

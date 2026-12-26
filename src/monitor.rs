@@ -226,6 +226,16 @@ pub fn is_agent(pid: u32) -> bool {
     sys.process(pid).and_then(agent_of).is_some()
 }
 
+/// The agents of this kind that were started in a folder.
+pub fn agents_in(agent: Agent, folder: &str) -> Vec<u32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut sys = System::new();
+    let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always).with_cwd(UpdateKind::Always);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    let is_there = |p: &sysinfo::Process| p.cwd().is_some_and(|c| folder_key("", &c.to_string_lossy()) == folder_key("", folder));
+    sys.processes().iter().filter(|(_, p)| agent_of(p) == Some(agent) && is_there(p)).map(|(pid, _)| pid.as_u32()).collect()
+}
+
 pub fn named_agent(names: &[String]) -> Option<Agent> {
     let named = |wanted: &str, script: &str| {
         names.iter().any(|n| {

@@ -2,7 +2,7 @@
 
 use crate::app::{ArtKey, DeckApp};
 use crate::accounts::{Accounts, Login};
-use crate::claude_link;
+use crate::{claude_link, codex_link};
 use crate::crew;
 use crate::guide;
 use crate::day::{self, Day};
@@ -697,6 +697,13 @@ impl DeckApp {
                 self.settings.answer_here = false;
                 self.save_settings();
             }
+            if self.settings.answer_codex && self.shot_path.is_none() {
+                self.codex_trusted = codex_link::is_trusted();
+                if !codex_link::is_on() {
+                    self.settings.answer_codex = false;
+                    self.save_settings();
+                }
+            }
         }
         let lang = self.settings.language;
         let mut changed = false;
@@ -707,6 +714,10 @@ impl DeckApp {
         let trouble = self.link_trouble();
         let ask_error = self.ask_error_text();
         let asks_before = self.settings.answer_here;
+        let codex_before = self.settings.answer_codex;
+        let codex_error = self.codex_error.as_ref().map(|e| format!("{} {e}", self.t("Codex 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Codex. They are as before:")));
+        let codex_waits = codex_before && !self.codex_trusted;
+        let has_codex = codex_before || codex_link::is_there();
         let login_before = self.settings.launch_at_login;
         let openers = self.openers.clone();
         let key_taken = self.keys.is_taken();
@@ -776,6 +787,31 @@ impl DeckApp {
                     ui.label(RichText::new(guide::answer_here_warning(lang)).size(11.0).color(WARN));
                 }
                 if let Some(e) = &ask_error {
+                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                }
+                if has_codex && s.watch_codex {
+                    ui.add_space(8.0);
+                    changed |= switch(ui, &mut s.answer_codex, tr(lang, "Codex도 여기서 허락하기", "Allow for Codex here as well"), tr(
+                        lang,
+                        "다른 일을 하는 동안 Codex가 허락을 물으면 카드와 창에서 답해요. Codex 창을 보고 있거나 그 창으로 돌아가면 원래대로 거기서 물어요",
+                        "While you do something else, answer Codex's permission requests on the card and in the window. When you look at Codex or go back to it, it asks there as before",
+                    ));
+                }
+                if codex_waits && s.watch_codex {
+                    ui.label(RichText::new(tr(
+                        lang,
+                        "한 가지가 남았어요. Codex를 새로 열고, Review hooks에서 DotCrew 훅을 믿는다고(Trust) 해 주세요. ChatGPT 앱에서는 설정의 Hooks에 있어요. 그 전에는 원래대로 Codex에서 물어요.",
+                        "One step is left: start Codex again and trust the DotCrew hook under \"Review hooks\". In the ChatGPT app it is in the settings under Hooks. Until then Codex asks as before.",
+                    )).size(11.0).color(WARN));
+                }
+                if s.answer_codex && s.watch_codex {
+                    ui.label(RichText::new(tr(
+                        lang,
+                        "~/.codex/hooks.json에 훅 하나를 넣고, 끄면 빼요. Codex가 스스로 검토하게 해 두었다면 사람에게 묻지 않으니 여기에도 안 나와요.",
+                        "Adds one hook to ~/.codex/hooks.json and removes it when you switch this off. If Codex reviews requests by itself, it asks nobody, and nothing shows up here either.",
+                    )).size(11.0).color(FAINT));
+                }
+                if let Some(e) = &codex_error {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
                 }
             });
@@ -916,6 +952,12 @@ impl DeckApp {
         if answer_here != asks_before {
             self.settings.answer_here = asks_before;
             self.set_answer_here(answer_here);
+        }
+        // Without Codex in the list its questions would be nowhere.
+        let answer_codex = self.settings.answer_codex && self.settings.watch_codex;
+        if answer_codex != codex_before {
+            self.settings.answer_codex = codex_before;
+            self.set_answer_codex(answer_codex);
         }
         if let Some(on) = set_hush {
             self.set_hush(on);

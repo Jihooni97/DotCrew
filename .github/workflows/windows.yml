@@ -89,6 +89,8 @@ jobs:
         run: node scripts/windows/ask.js trial/DotCrew.exe
       - name: A click answers the real Claude Code
         run: node scripts/windows/permission.js trial/DotCrew.exe
+      - name: A click answers the real Codex
+        run: node scripts/windows/codex.js trial/DotCrew.exe
       - name: A click brings the waiting terminal to the front
         shell: pwsh
         run: scripts/windows/terminal.ps1 trial/DotCrew.exe
