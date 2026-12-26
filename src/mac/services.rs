@@ -143,6 +143,10 @@ pub fn run_in_terminal(folder: &str, command: &str) -> std::io::Result<()> {
     let inside = quoted(&format!("{command}; exec \"$SHELL\" -l"));
     std::fs::write(&file, format!("#!/bin/sh\nrm -f -- \"$0\"\ncd {} || exit 1\nclear\nexec \"${{SHELL:-/bin/zsh}}\" -l -i -c {inside}\n", quoted(folder)))?;
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700))?;
+    // A test starts the file by itself, away from the person's own Claude Code.
+    if cfg!(debug_assertions) && std::env::var_os("DOTCREW_NO_TERMINAL").is_some() {
+        return Ok(());
+    }
     // Whatever app the person has chosen for such files; that is Terminal as long as they have not.
     Command::new("/usr/bin/open").arg(&file).spawn().map(drop)
 }

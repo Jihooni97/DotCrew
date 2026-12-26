@@ -37,8 +37,9 @@
   What you use often can be allowed for good in that project.
   When Claude has questions, you pick the answers there too, or write your own. You read its plans in the window
   and go ahead or write what should be different.
-- **The next task from the window**, if you turn it on: open a Claude Code session in the list and write what it
-  should do next. It begins at once, or when the current work is done.
+- **Every session as a chat**: click one to read what was said, what the agent did and which lines it changed. If you
+  turn it on, you also write to Claude Code from there and start new chats. A message begins at once, or when the
+  current work is done. Codex sessions can only be read.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
@@ -87,7 +88,7 @@ Download the setup program from the [web page](https://jihooni97.github.io/DotCr
 needs no administrator. The trial is not signed, so Windows may say that it protected your PC: click **More
 info**, then **Run anyway**. To remove DotCrew, use the list of installed apps in the Windows settings. There
 is also a zip for those who do not want to install anything. Sessions inside of WSL show up too; the limits,
-answers from the card, the next task, going to the terminal and past sessions only work for sessions on Windows itself.
+answers from the card, writing in a chat, going to the terminal and past sessions only work for sessions on Windows itself.
 
 ### Claude limits
 
@@ -131,9 +132,10 @@ limits" off and on again, or run:
 - There is "Allow" and "Deny", but no "Always allow". Changes of files open in the window.
 - Nothing changes while DotCrew is not running, for scripts (`codex exec`), or if Codex reviews the requests by itself.
 
-### Sending the next task
+### Writing in a chat
 
-"Send the next task from here" in the settings is off at first. Turning it on puts a small mod, a short script that
+The chat shows the session that is open in your terminal, read from its transcript. Writing to it is off at first.
+"Switch on" below a chat, or "Send the next task from here" in the settings, puts a small mod, a short script that
 runs inside of Claude Code, into `~/.claude/skills/dotcrew`. A session with this mod looks once a second whether
 there are words for it in DotCrew's folder, and takes them.
 

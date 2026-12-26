@@ -219,18 +219,38 @@ quiet, not that it hangs, because nobody can know that from outside.
   nothing if its own path has signs that one of them reads in its own way.
 - Codex refuses an answer with rules for later, so there is no "Always allow".
 
+## The chat (`src/talk.rs`, `src/chat.rs`)
+
+- A click on a session opens it. The transcript is the only source: nothing is started or kept for the chat, and the
+  session goes on where it was opened. So words appear when the agent has written them down, a paragraph at a time.
+- Transcripts can have hundreds of megabytes, mostly results of tools. The last 2 MB are read, and up to 32 MB until
+  there are 12 texts. "Show what was before" reads four times as much. At most 600 pieces stay in memory until then.
+- A thread looks at the size of the file every 0.4 s while the chat is open and the window is there. Files inside of
+  WSL are read only when the list says that they have changed, because looking would keep the Linux awake.
+- The person's words: `user` entries and `queued_command` attachments whose `origin` is `human`, missing, or ours
+  (`asUser`). Helpers, summaries, reminders and output of commands are left out.
+- What lies between two texts becomes one line, such as "3 looks, 1 file changed". It opens to every call, and to the lines of
+  a change (60 at most).
+- Questions and plans become part of the chat once they are answered. Until then the box with the answers has them.
+- Words that were sent stand below the chat until the transcript has them.
+- "New chat" opens a terminal with `claude` in a folder that had a session before. The first session that then says
+  in `<session>.here` that it is in this folder is taken for the new one. Without the mod it is the first new one in the list.
+- Codex, Cowork and sessions inside of WSL can only be read.
+- `DOTCREW_CHAT=<session>` shows a chat in the pictures of a debug build, with `+` everything is open, and `new` is the
+  choice of a folder. `DOTCREW_NO_TERMINAL=1` keeps a debug build on the Mac from opening one.
+
 ## The next task (`src/send.rs`)
 
 - Off at first. Turning it on puts a mod of three files into `~/.claude/skills/dotcrew`. A folder of that name
   that is not ours, or a link, is left alone, and turning it off removes only our files.
-- Each session with the mod writes `<session>.here` into DotCrew's folder `words` every 30 s. After 80 s without it, or
+- Each session with the mod writes `<session>.here`, with its folder in it, into DotCrew's folder `words` every 30 s. After 80 s without it, or
   when Claude Code says goodbye, the session takes no words. `/clear` gives it a new name, so the file moves as well.
 - Words go into `<session>.json`, which only the person may read. The mod looks once a second, moves the file away
   and submits the text as the person's own. Whoever moves the file first has it: that is how "Take it back" works.
 - `<session>.state` says what became of it: `taken` (it may still wait for the end of a turn), `begun` or `refused`.
   Words that were refused, or that nobody took for 15 s, go back into the field. The mod takes none older than a minute,
   and DotCrew throws away what is left from an earlier run.
-- Nothing is sent without a click on "Send" or Command (Ctrl) and Enter, and only one text at a time for a session.
+- Nothing is sent without a click on "Send", Enter in the chat, or Command (Ctrl) and Enter in the list, and only one text at a time for a session.
 - Text that starts with "/" stays here, because Claude Code refuses it. After Esc it takes nothing until the person has
   said something in the terminal.
 - Scripts (`claude -p`, the Agent SDK) take no words. In the Claude app and VS Code there is no terminal either, but
@@ -386,8 +406,8 @@ works or is done, closed eyes rest.
 - A click on a figure in the room opens its project; a click on one in the list changes how it looks.
 - The state never shows as a filled background. Fire red is for "your turn" only: the button, the question
   mark, the number on the left and the time on the card.
-- Sessions that need nothing take one line. A click on the line shows the model, tokens, activity, changed files
-  and helpers.
+- Sessions that need nothing take one line. A click on the line opens the chat; the plus at its end shows the model,
+  tokens, activity, changed files and helpers.
 - Next to the title, each agent shows the one limit that is used the most. All of them show under the pointer.
 
 ## Clipboard history (`src/services.rs`)

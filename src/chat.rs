@@ -1,0 +1,866 @@
+//! The page on which the person talks with a session: everyone on the left, what was said on the right, and a field
+//! for the next words below. The agent runs where it was started, and this page reads and writes along with it.
+
+use crate::app::DeckApp;
+use crate::crew::{self, Pose};
+use crate::icons::{self, Icon};
+use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
+use crate::past::Finding;
+use crate::reading;
+use crate::send::{self, Outbox, Step};
+use crate::services;
+use crate::settings::{tr, Lang};
+use crate::talk::{sum_up, Deed, Note, Open, Piece, What};
+use crate::theme::*;
+use crate::turn::Status;
+use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
+use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// Where the agent's words begin, right of its figure.
+const INWARD: f32 = 44.0;
+/// A long text of the person, such as a log, begins with this much.
+const MINE_LINES: usize = 14;
+const MINE_CHARS: usize = 1200;
+/// So long a new terminal needs at most, if there is no question in it.
+const STARTS_WITHIN: Duration = Duration::from_secs(12);
+
+pub struct Chat {
+    pub key: String,
+    /// The session as it was last seen: it leaves the list some time after it was closed.
+    last: Option<Session>,
+    open: Option<Open>,
+    /// Long texts and stretches of work that are shown in full.
+    full: HashSet<u64>,
+    /// How high everything was drawn last, for this width. What is out of sight only takes its place.
+    heights: (f32, HashMap<u64, f32>),
+    high: f32,
+    offset: f32,
+    start: u64,
+    /// The person wants to know more about the session itself.
+    about: bool,
+    fresh: Option<Fresh>,
+    ready_to_type: bool,
+    /// A terminal was opened for a closed session, or could not be.
+    again: Option<(Instant, Option<String>)>,
+}
+
+/// A new conversation: first its folder is chosen, then a terminal opens.
+enum Fresh {
+    Choosing(Finding),
+    Starting(Start),
+}
+
+struct Start {
+    folder: String,
+    name: String,
+    /// Who was there before, in the list and with the mod.
+    keys: HashSet<String>,
+    here: HashSet<String>,
+    at: Instant,
+    trouble: Option<String>,
+}
+
+impl Chat {
+    pub fn new(key: &str) -> Chat {
+        Chat {
+            key: key.into(),
+            last: None,
+            open: None,
+            full: HashSet::new(),
+            heights: (0.0, HashMap::new()),
+            high: 0.0,
+            offset: 0.0,
+            start: 0,
+            about: false,
+            fresh: None,
+            ready_to_type: true,
+            again: None,
+        }
+    }
+
+    /// Nobody can see it: the text goes out of the memory, and nothing is read.
+    pub fn rest(&mut self) {
+        self.open = None;
+    }
+}
+
+/// Sample sessions with this one in front, for pictures. "new" is the choice of a folder, "+" shows all of the work.
+pub fn demo() -> Option<Chat> {
+    let key = std::env::var("DOTCREW_CHAT").ok().filter(|_| cfg!(debug_assertions))?;
+    let mut chat = Chat::new(key.trim_end_matches('+'));
+    #[cfg(debug_assertions)]
+    if key == "new" {
+        chat.fresh = Some(Fresh::Choosing(crate::past::demo(std::env::var("DOTCREW_LANG").is_ok_and(|l| l == "ko"))));
+    }
+    if key.ends_with('+') {
+        chat.full.extend(0..100);
+        chat.about = true;
+    }
+    Some(chat)
+}
+
+/// The start of a long text, if it is long.
+fn start_of(text: &str) -> Option<String> {
+    let lines = text.lines().count();
+    let chars = text.chars().count();
+    (lines > MINE_LINES || chars > MINE_CHARS).then(|| {
+        let start: Vec<&str> = text.lines().take(MINE_LINES - 2).collect();
+        start.join("\n").chars().take(MINE_CHARS - 200).collect::<String>() + "…"
+    })
+}
+
+fn button(ui: &mut Ui, text: &str, gold: bool, enabled: bool) -> egui::Response {
+    let (ink, fill) = match (gold, enabled) {
+        (true, true) => (BG, ACCENT),
+        (true, false) => (FAINT, TRACK),
+        _ => (TEXT, CONTROL),
+    };
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(bold(13.0)).color(ink)).fill(fill).min_size(Vec2::new(76.0, 32.0)))
+}
+
+/// Something that the person has said, at the right side.
+fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32) -> egui::Response {
+    let most = (ui.available_width() * 0.72).max(200.0);
+    let pad = Vec2::new(13.0, 9.0);
+    let words = ui.painter().layout(text.into(), FontId::proportional(13.5), TEXT, most - 2.0 * pad.x);
+    let note = below.map(|(t, color)| ui.painter().layout(t.into(), FontId::proportional(12.0), color, most - 2.0 * pad.x));
+    let under = note.as_ref().map_or(Vec2::ZERO, |n| n.size() + Vec2::new(0.0, if text.is_empty() { 0.0 } else { 5.0 }));
+    let words_high = if text.is_empty() { 0.0 } else { words.size().y };
+    let size = Vec2::new(words.size().x.max(under.x), words_high + under.y) + 2.0 * pad;
+    let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
+    let bubble = Rect::from_min_size(Pos2::new(row.right() - size.x, row.top()), size);
+    ui.painter().rect_filled(bubble, 10.0, fill);
+    if !text.is_empty() {
+        let at = Rect::from_min_size(bubble.min + pad, words.size());
+        // A child of its own, so that what comes next begins below the bubble.
+        ui.new_child(egui::UiBuilder::new().id_salt("mine").max_rect(at)).add(Label::new(words).selectable(true));
+    }
+    if let Some(note) = note {
+        ui.painter().galley(bubble.left_bottom() + Vec2::new(pad.x, -pad.y - note.size().y), note, DIM);
+    }
+    response
+}
+
+/// A quiet line that shows more when it is clicked.
+fn fold(ui: &mut Ui, text: &str, is_open: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+    let ink = if resp.hovered() { DIM } else { FAINT };
+    let icon = Rect::from_center_size(rect.left_center() + Vec2::new(6.0, 0.0), Vec2::splat(12.0));
+    icons::paint(ui.painter(), if is_open { Icon::Less } else { Icon::More }, icon, ink);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(12.5), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect.with_min_x(rect.left() + 20.0)).min, galley, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// What the agent did, one by one.
+fn deeds(ui: &mut Ui, all: &[Deed], ko: bool) {
+    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.spacing_mut().interact_size.y = 17.0;
+    for deed in all {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new(deed.kind.name(ko)).size(12.0).color(FAINT));
+            ui.add(Label::new(RichText::new(&deed.about).font(FontId::monospace(12.0)).color(DIM)).truncate()).on_hover_text(&deed.about);
+        });
+        if let Some(change) = &deed.change {
+            Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                // The line above has the name of the file.
+                reading::lines(ui, change);
+            });
+            ui.add_space(2.0);
+        }
+    }
+}
+
+struct Look {
+    lang: Lang,
+    figure: u32,
+    width: f32,
+}
+
+/// One piece of the talk. Says whether the person wants to see more or less of it.
+fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) -> bool {
+    let ko = look.lang == Lang::Ko;
+    if first {
+        let at = Rect::from_min_size(ui.cursor().min, Vec2::new(34.0, 24.0));
+        crew::figure(look.figure).paint(ui.painter(), at, Pose::Sit, BG);
+    }
+    let inside = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+        Frame::NONE.inner_margin(Margin { left: INWARD as i8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
+            // Lines that are not too long to read.
+            ui.set_width((look.width - INWARD).min(720.0));
+            add(ui);
+        });
+    };
+    let mut toggled = false;
+    match &piece.what {
+        What::Mine(text, pictures) => {
+            let short = start_of(text);
+            let note = (*pictures > 0).then(|| match (ko, pictures) {
+                (true, n) => format!("그림 {n}장"),
+                (false, 1) => "1 picture".into(),
+                (false, n) => format!("{n} pictures"),
+            });
+            mine(ui, if is_full { text } else { short.as_deref().unwrap_or(text) }, note.as_deref().map(|n| (n, DIM)), SELECTED);
+            if short.is_some() {
+                ui.add_space(4.0);
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    toggled = quiet_button(ui, if is_full { tr(look.lang, "줄여 보기", "Show less") } else { tr(look.lang, "전부 보기", "Show all of it") });
+                });
+            }
+        }
+        What::Agents(text) => {
+            inside(ui, &mut |ui| reading::words(ui, text));
+        }
+        What::Did(all) => {
+            inside(ui, &mut |ui| {
+                toggled = fold(ui, &sum_up(all, ko), is_full);
+                if is_full {
+                    deeds(ui, all, ko);
+                }
+            });
+        }
+        What::Note(note) => {
+            let text = match note {
+                Note::Stopped => tr(look.lang, "여기서 멈췄어요", "You stopped it here"),
+                Note::SummedUp => tr(look.lang, "여기까지의 대화를 에이전트가 요약했어요", "The agent summed up what was said until here"),
+                Note::Denied => tr(look.lang, "거절했어요", "You said no"),
+            };
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), FAINT);
+        }
+        What::Error(text) => {
+            inside(ui, &mut |ui| drop(ui.add(Label::new(RichText::new(text).size(13.0).color(ERR)).wrap())));
+        }
+    }
+    toggled
+}
+
+impl DeckApp {
+    /// Opens the talk with a session.
+    pub fn open_chat(&mut self, s: &Session) {
+        self.look_at(std::slice::from_ref(s));
+        self.chat = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
+    }
+
+    pub fn chat_page(&mut self, ui: &mut Ui, snap: &Snapshot) {
+        let Some(mut chat) = self.chat.take() else { return };
+        // The one of a sample picture is found by the start of its name.
+        if let Some(s) = snap.sessions.iter().find(|s| s.key == chat.key || cfg!(debug_assertions) && chat.key.starts_with("demo-") && s.key.starts_with(&chat.key)) {
+            chat.key.clone_from(&s.key);
+            chat.last = Some(s.clone());
+        } else if let Some(last) = &mut chat.last {
+            (last.open, last.ask, last.host) = (false, None, None);
+            if last.status != Status::Failed {
+                last.status = Status::Resting;
+            }
+        }
+        self.find_fresh(&mut chat, snap);
+        // Whoever reads along has seen the result.
+        if chat.fresh.is_none() && ui.input(|i| i.focused) {
+            if let Some(s) = chat.last.as_ref().filter(|s| s.unseen) {
+                self.look_at(std::slice::from_ref(s));
+            }
+        }
+        let mut next = None;
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape)) && ui.memory(|m| m.focused().is_none());
+        let wide = (ui.available_width() * 0.3).clamp(210.0, 280.0);
+        egui::Panel::left("chats")
+            .exact_size(wide)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
+            .show(ui, |ui| self.chat_list(ui, snap, &chat, &mut next, &mut close));
+        egui::CentralPanel::default().frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
+            let r = ui.max_rect().expand2(Vec2::new(18.0, 16.0));
+            ui.painter().vline(r.left(), r.y_range(), Stroke::new(1.0, BORDER));
+            match &mut chat.fresh {
+                Some(Fresh::Choosing(_)) => self.choose_folder(ui, snap, &mut chat),
+                Some(Fresh::Starting(_)) => self.starting(ui, &mut chat),
+                None => match chat.last.clone() {
+                    Some(s) => self.talk_with(ui, &mut chat, &s),
+                    None => close = snap.scanned_at.is_some(),
+                },
+            }
+        });
+        // The menu bar can have closed or changed it in the meantime.
+        if let Some(next) = next {
+            self.chat = Some(next);
+        } else if !close {
+            self.chat = Some(chat);
+        }
+    }
+
+    fn chat_list(&mut self, ui: &mut Ui, snap: &Snapshot, chat: &Chat, next: &mut Option<Chat>, close: &mut bool) {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(self.t("대화", "Chats")).font(bold(20.0)).color(TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| *close |= quiet_button(ui, self.t("목록으로", "Back to the list")));
+        });
+        ui.add_space(8.0);
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.add_space(2.0);
+            let label = RichText::new(self.t("새 대화", "New chat")).font(bold(13.0)).color(TEXT);
+            let size = Vec2::new(ui.available_width(), 34.0);
+            if ui.add_sized(size, egui::Button::new(label).fill(CONTROL)).clicked() {
+                let finding = Finding::start(false, ui.ctx().clone());
+                *next = Some(Chat { fresh: Some(Fresh::Choosing(finding)), ..Chat::new("") });
+            }
+            ui.add_space(6.0);
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("chats").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let of = |f: fn(&Session) -> bool| snap.sessions.iter().filter(move |s| f(s));
+                    let all = of(|s| s.status.needs_you()).chain(of(|s| s.status == Status::Working)).chain(of(|s| s.status == Status::Done)).chain(of(|s| s.status == Status::Resting));
+                    for s in all {
+                        if self.chat_row(ui, s, chat.fresh.is_none() && s.key == chat.key) && s.key != chat.key {
+                            self.look_at(std::slice::from_ref(s));
+                            *next = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    fn chat_row(&mut self, ui: &mut Ui, s: &Session, selected: bool) -> bool {
+        let ko = self.ko();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
+        if selected || resp.hovered() {
+            ui.painter().rect_filled(rect, 9.0, if selected { CARD_HI } else { CARD });
+        }
+        let quiet = s.status == Status::Resting && !selected;
+        let pose = match s.status {
+            Status::YourTurn => Pose::Wave,
+            Status::Failed => Pose::Down,
+            Status::Resting => Pose::Sleep,
+            _ => Pose::Sit,
+        };
+        let figure = Rect::from_center_size(Pos2::new(rect.left() + 27.0, rect.center().y), Vec2::new(36.0, 26.0));
+        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), figure, pose, if selected { CARD_HI } else { BG });
+        let put = |text: &str, font: FontId, color: Color32, at: Rect, align: Align2| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(at.width().max(0.0));
+            let galley = ui.painter().layout_job(job);
+            let wide = galley.size().x;
+            ui.painter().galley(align.align_size_within_rect(galley.size(), at).min, galley, color);
+            wide
+        };
+        let line = |top: f32| Rect::from_min_max(Pos2::new(rect.left() + 54.0, rect.top() + top), Pos2::new(rect.right() - 10.0, rect.top() + top + 18.0));
+        let (state, color) = match s.status {
+            Status::YourTurn => (self.t("내 차례", "Your turn").to_string(), BRAND),
+            Status::Failed => (self.t("에러", "Error").to_string(), ERR),
+            Status::Working => (self.t("일하는 중", "At work").to_string(), ACCENT),
+            Status::Done if s.unseen => (self.t("새로 끝남", "New").to_string(), ACCENT),
+            _ => (fmt_ago(s.modified, ko), FAINT),
+        };
+        let above = line(8.0);
+        let taken = put(&state, FontId::proportional(12.0), color, above, Align2::RIGHT_CENTER);
+        put(&s.project_name, bold(13.5), if quiet { DIM } else { TEXT }, above.with_max_x(above.right() - taken - 8.0), Align2::LEFT_CENTER);
+        let below = match s.status {
+            Status::YourTurn | Status::Working if s.title.is_empty() => s.activity.clone(),
+            _ if s.title.is_empty() => crate::notify::plain_start(&s.last_text, 80),
+            _ => s.title.clone(),
+        };
+        put(&below, FontId::proportional(12.5), if quiet { FAINT } else { DIM }, line(27.0), Align2::LEFT_CENTER);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {below}, {state}", s.project_name)));
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    fn talk_with(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        self.chat_head(ui, chat, s);
+        if chat.about {
+            egui::ScrollArea::vertical().id_salt("about").max_height(ui.available_height() * 0.45).auto_shrink([false, true]).show(ui, |ui| self.session_facts(ui, s, INWARD as i8));
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        }
+        egui::Panel::bottom("words").resizable(false).show_separator_line(false).frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
+            self.composer(ui, chat, s);
+        });
+        self.messages(ui, chat, s);
+    }
+
+    fn chat_head(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(40.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::hover());
+            let pose = if s.open { Pose::Sit } else { Pose::Sleep };
+            crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, BG);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if can_open(s) || s.host.is_some() {
+                    let label = match &s.host {
+                        Some(host) => host.label(self.ko()),
+                        None if s.project_path == services::CLAUDE_APP => self.t("Claude 열기", "Open Claude").into(),
+                        None => self.t("프로젝트 열기", "Open project").into(),
+                    };
+                    if button(ui, &label, false, true).on_hover_text(self.open_tip(s)).clicked() {
+                        self.go_to(s);
+                    }
+                }
+                let more = if chat.about { self.t("접기", "Show less") } else { self.t("자세히", "Details") };
+                if quiet_button(ui, more) {
+                    chat.about = !chat.about;
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(Label::new(RichText::new(&s.project_name).font(bold(16.0)).color(TEXT)).truncate());
+                    let mut rest = s.origin.clone();
+                    if !s.model.is_empty() {
+                        rest = format!("{rest} · {}", model_name(&s.model));
+                    }
+                    if s.title.is_empty() {
+                        ui.add(Label::new(RichText::new(rest).size(12.5).color(FAINT)).truncate());
+                    } else {
+                        two_tones(ui, &s.title, DIM, &rest, FAINT, 12.5);
+                    }
+                });
+            });
+        });
+        ui.add_space(8.0);
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        ui.add_space(1.0);
+    }
+
+    fn messages(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        let key = chat.key.clone();
+        #[cfg(debug_assertions)]
+        if key.starts_with("demo-") && chat.open.is_none() {
+            chat.open = Some(Open::demo(&key, self.settings.language));
+        }
+        let open = chat.open.get_or_insert_with(|| Open::new(&key, s.agent == Agent::Codex, ui.ctx().clone()));
+        open.changed(s.modified);
+        let talk = open.talk();
+        let room = ui.available_height();
+        let look = Look { lang: self.settings.language, figure: self.figure_of(&s.project_name), width: ui.available_width() - 10.0 };
+        if chat.heights.0 != look.width {
+            chat.heights = (look.width, HashMap::new());
+        }
+        let mut more = false;
+        let was = chat.high;
+        let mut area = egui::ScrollArea::vertical().id_salt(("talk", &key)).auto_shrink([false, false]).stick_to_bottom(true);
+        // More was read from before: what the person was reading stays where it is.
+        let longer = chat.start != 0 && chat.start != talk.start;
+        if chat.start != talk.start && !longer {
+            chat.start = talk.start;
+        }
+        if let Some(y) = ui.data_mut(|d| d.remove_temp::<f32>(ui.scope_id().with("jump"))) {
+            area = area.vertical_scroll_offset(y);
+        }
+        let jump = ui.scope_id().with("jump");
+        let out = area.show(ui, |ui| {
+            ui.set_width(look.width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // A short talk stands at the bottom, next to the field.
+            ui.add_space((room - chat.high).max(0.0));
+            let top = ui.cursor().top();
+            ui.add_space(10.0);
+            if !talk.ready {
+                ui.label(RichText::new(self.t("대화를 읽고 있어요", "Reading what was said")).size(13.0).color(DIM));
+            } else if talk.pieces.is_empty() {
+                ui.label(RichText::new(self.t("아직 나눈 말이 없어요", "Nothing was said yet")).size(13.0).color(DIM));
+            }
+            if talk.more {
+                ui.vertical_centered(|ui| more = quiet_button(ui, self.t("앞의 대화 더 보기", "Show what was before")));
+                ui.add_space(12.0);
+            }
+            let mut before: Option<&What> = None;
+            for p in &talk.pieces {
+                let is_mine = |w: &What| matches!(w, What::Mine(..));
+                let apart = match before {
+                    None => 0.0,
+                    Some(w) if is_mine(w) != is_mine(&p.what) => 18.0,
+                    Some(What::Did(_)) => 8.0,
+                    Some(_) if matches!(p.what, What::Did(_)) => 6.0,
+                    Some(_) => 12.0,
+                };
+                ui.add_space(apart);
+                // The figure stands next to its first words after something else was said.
+                let agents = |w: &What| matches!(w, What::Agents(_) | What::Did(_));
+                let first = agents(&p.what) && !before.is_some_and(agents);
+                before = Some(&p.what);
+                let at = ui.cursor().min;
+                let known = chat.heights.1.get(&p.id).copied();
+                let is_last = talk.pieces.last().is_some_and(|l| l.id == p.id);
+                if let Some(high) = known.filter(|h| !is_last && !ui.is_rect_visible(Rect::from_min_size(at, Vec2::new(look.width, *h)))) {
+                    ui.add_space(high);
+                    continue;
+                }
+                let toggled = ui.push_id(p.id, |ui| ui.vertical(|ui| piece(ui, &look, p, first, chat.full.contains(&p.id))).inner).inner;
+                chat.heights.1.insert(p.id, ui.cursor().top() - at.y);
+                if toggled {
+                    if !chat.full.remove(&p.id) {
+                        chat.full.insert(p.id);
+                    }
+                    chat.heights.1.remove(&p.id);
+                    ui.ctx().request_repaint();
+                }
+            }
+            self.now(ui, &look, s, &talk.pieces);
+            ui.add_space(8.0);
+            ui.cursor().top() - top
+        });
+        chat.high = out.inner;
+        if longer {
+            chat.start = talk.start;
+            ui.data_mut(|d| d.insert_temp(jump, (chat.offset + chat.high - was).max(0.0)));
+            ui.ctx().request_discard("the talk got longer at its start");
+        } else {
+            chat.offset = out.state.unclamped_offset().y;
+            if (was - chat.high).abs() > 0.5 && was.min(chat.high) < room {
+                ui.ctx().request_discard("the talk stands at the bottom");
+            }
+        }
+        drop(talk);
+        if more {
+            open.want_more();
+        }
+    }
+
+    /// Below what was said: what is on its way, what the agent does now, and what it asks.
+    fn now(&mut self, ui: &mut Ui, look: &Look, s: &Session, said: &[Piece]) {
+        let working = s.status == Status::Working;
+        let doing = |app: &DeckApp, ui: &mut Ui| {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 24.0), Sense::hover());
+                crew::figure(look.figure).paint(ui.painter(), rect, Pose::Sit, BG);
+                ui.add(Label::new(RichText::new(app.state_text(s)).size(13.0).color(ACCENT)).truncate());
+            });
+        };
+        if working {
+            doing(self, ui);
+        }
+        if s.status == Status::YourTurn {
+            ui.add_space(16.0);
+            Frame::NONE.fill(BG).stroke(Stroke::new(1.0, BRAND)).corner_radius(10.0).inner_margin(Margin { left: 14, right: 14, top: 12, bottom: 0 }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.label(RichText::new(self.t("내 차례", "Your turn")).font(bold(12.0)).color(BRAND));
+                ui.add(Label::new(RichText::new(self.state_text(s)).font(bold(15.0)).color(TEXT)).wrap());
+                ui.add_space(2.0);
+                if let Some(ask) = &s.ask {
+                    self.request(ui, ask, 0);
+                    return;
+                }
+                if !s.ask_detail.is_empty() {
+                    ui.add(Label::new(RichText::new(&s.ask_detail).font(FontId::monospace(12.0)).color(DIM)).wrap());
+                }
+                let text = match s.host.as_ref().map(|h| h.is_terminal) {
+                    Some(true) => self.t("답은 터미널에서 해 주세요", "Please answer in the terminal"),
+                    _ => self.t("답은 세션이 열려 있는 곳에서 해 주세요", "Please answer where the session is open"),
+                };
+                ui.label(RichText::new(text).size(12.5).color(FAINT));
+                ui.add_space(12.0);
+            });
+        }
+        // The transcript has them a moment before the session says so.
+        let is_said = |m: &send::Message| said.iter().rev().any(|p| matches!(&p.what, What::Mine(words, _) if m.is(p.at(), words)));
+        if let Some(message) = self.outbox.sent.get(&s.key).filter(|m| !is_said(m)) {
+            let step = message.step;
+            let text = match step {
+                Step::Sent => self.t("보내는 중", "Sending"),
+                Step::Begun => self.t("시작했어요", "It has begun"),
+                Step::Taken if s.status == Status::YourTurn => self.t("받았어요. 질문에 답하면 그다음에 시작해요", "It has this and begins once you have answered the question"),
+                Step::Taken if working => self.t("받았어요. 지금 일이 끝나면 시작해요", "It has this and begins when the current work is done"),
+                Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
+            };
+            let words = message.text.clone();
+            // By then it is part of the talk.
+            if step != Step::Begun {
+                ui.add_space(18.0);
+                mine(ui, start_of(&words).as_deref().unwrap_or(&words), Some((text, ACCENT)), CARD_HI);
+            }
+            if step == Step::Sent {
+                ui.add_space(4.0);
+                let back = ui.with_layout(Layout::right_to_left(Align::Min), |ui| quiet_button(ui, self.t("되돌리기", "Take it back"))).inner;
+                if back {
+                    self.outbox.take_back(&s.key);
+                }
+            }
+        }
+    }
+
+    /// The field for the next words, or why there is none.
+    fn composer(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        let key = chat.key.clone();
+        let draft = self.outbox.drafts.get(&key).is_some_and(|d| !d.is_empty());
+        let note = |ui: &mut Ui, text: &str, below: &str, label: Option<&str>| {
+            let mut clicked = false;
+            Frame::NONE.fill(CARD).corner_radius(10.0).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(label) = label {
+                        clicked = button(ui, label, true, true).clicked();
+                        ui.add_space(8.0);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add(Label::new(RichText::new(text).size(13.0).color(TEXT)).wrap());
+                        if !below.is_empty() {
+                            ui.add(Label::new(RichText::new(below).size(12.0).color(FAINT)).wrap());
+                        }
+                    });
+                });
+            });
+            clicked
+        };
+        if s.agent == Agent::Codex {
+            note(ui, self.t("Codex 세션은 여기서 읽을 수만 있어요", "Codex sessions can only be read here"), self.t("이어서 할 말은 Codex에 적어 주세요", "Please write to Codex where it is open"), None);
+            return;
+        }
+        if s.project_path == services::CLAUDE_APP || crate::wsl::is_inside(&key) {
+            note(ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
+            return;
+        }
+        if !s.open && !draft {
+            let id = send::id_of(&key).unwrap_or_default().to_string();
+            let is_there = std::path::Path::new(&s.project_path).is_dir() && !id.is_empty();
+            let label = self.t("이어서 하기", "Go on");
+            // It takes a moment until it is there.
+            if let Some((_, trouble)) = chat.again.as_ref().filter(|(at, _)| at.elapsed() < STARTS_WITHIN) {
+                let text = if trouble.is_some() { self.t("터미널을 열지 못했어요", "Could not open a terminal") } else { self.t("터미널을 열었어요", "Opened a terminal") };
+                let below = trouble.as_deref().unwrap_or(self.t("Claude Code가 켜지면 여기서 이어서 말할 수 있어요", "Once Claude Code is ready, you can go on from here"));
+                note(ui, text, below, None);
+                return;
+            }
+            if note(ui, self.t("닫힌 세션이에요", "This session is closed"), self.t("새 터미널에서 다시 열면 이어서 말할 수 있어요", "Open it again in a new terminal to go on with it"), is_there.then_some(label)) {
+                let trouble = services::run_in_terminal(&s.project_path, &format!("claude --resume {id}")).err();
+                chat.again = Some((Instant::now(), trouble.map(|e| e.to_string())));
+            }
+            return;
+        }
+        if !self.settings.send_tasks {
+            let below = match &self.send_error {
+                Some(e) => format!("{} {e}", self.t("Claude Code에 넣지 못했어요:", "Could not add this to Claude Code:")),
+                None => self.t("~/.claude/skills/dotcrew에 작은 mod를 넣어요. 설정에서 끄면 빼요", "Adds a small mod in ~/.claude/skills/dotcrew. Switch it off in the settings to remove it").into(),
+            };
+            if note(ui, self.t("여기서 말을 보내려면 보내기를 켜 주세요", "Switch on sending to talk from here"), &below, Some(self.t("켜기", "Switch on"))) {
+                self.set_send_tasks(true);
+            }
+            return;
+        }
+        if !self.outbox.is_here(&key) && !draft {
+            note(
+                ui,
+                self.t("이 세션은 아직 말을 받을 수 없어요", "This session cannot take words yet"),
+                self.t("세션을 다시 열거나, 터미널에 /reload-plugins를 입력해 주세요. Claude Code 2.1.287부터 돼요", "Open it again, or type /reload-plugins in its terminal. Needs Claude Code 2.1.287 or newer"),
+                None,
+            );
+            return;
+        }
+        if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) {
+            self.look_at(std::slice::from_ref(s));
+        }
+    }
+
+    /// Where the person writes. Enter sends, Shift+Enter begins a new line. Says whether something was sent.
+    fn field(&mut self, ui: &mut Ui, key: &str, status: Option<Status>, ready_to_type: &mut bool) -> bool {
+        let here = self.outbox.is_here(key);
+        let mut draft = self.outbox.drafts.get(key).cloned().unwrap_or_default();
+        let id = ui.scope_id().with(("words", key));
+        // Taken out before the field sees it. What an input method hands over with the same key still gets there first.
+        let mut wanted = false;
+        if ui.memory(|m| m.has_focus(id)) {
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    let sends = matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift && !modifiers.alt);
+                    wanted |= sends;
+                    !sends
+                })
+            });
+        }
+        if let Some(why) = self.outbox.returned.get(key) {
+            ui.add(Label::new(RichText::new(self.why_text(why)).size(12.0).color(WARN)).wrap());
+            ui.add_space(4.0);
+        }
+        let mut changed = false;
+        let mut clicked = false;
+        let waits = self.outbox.waits(key);
+        Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 5, bottom: 5 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let most = (ui.ctx().content_rect().height() * 0.3).max(80.0);
+            let whole = ui.available_width();
+            let field = ui.allocate_ui(Vec2::new(whole - 86.0, 32.0), |ui| {
+                ui.set_min_height(32.0);
+                egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                    let hint = self.t("이어서 할 말을 적어 주세요", "Write what to do next");
+                    let new_line = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+                    let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(1).char_limit(send::LONGEST).return_key(new_line);
+                    let field = ui.add(field.desired_width(f32::INFINITY).frame(Frame::NONE.inner_margin(Margin::symmetric(8, 7))).font(FontId::proportional(13.5)));
+                    changed = field.changed();
+                    if std::mem::take(ready_to_type) && self.shot_path.is_none() {
+                        field.request_focus();
+                    }
+                });
+            });
+            // Next to the last line, however many there are.
+            let ready = Outbox::trouble(&draft).is_none() && here && !waits;
+            let row = field.response.rect;
+            let at = Rect::from_min_size(Pos2::new(row.left() + whole - 78.0, row.bottom() - 32.0), Vec2::new(78.0, 32.0));
+            let place = egui::UiBuilder::new().id_salt("send").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight));
+            clicked = button(&mut ui.new_child(place), self.t("보내기", "Send"), true, ready).clicked();
+        });
+        if changed {
+            self.outbox.returned.remove(key);
+            if draft.is_empty() {
+                self.outbox.drafts.remove(key);
+            } else {
+                self.outbox.drafts.insert(key.into(), draft.clone());
+            }
+        }
+        let trouble = Outbox::trouble(&draft);
+        let (text, color) = match trouble {
+            _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
+            Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 터미널에서만 할 수 있어요", "Commands that start with / only work in the terminal"), WARN),
+            _ if waits => (self.t("앞에 보낸 말이 시작되면 또 보낼 수 있어요", "You can send this once your last words have begun"), FAINT),
+            _ if status == Some(Status::YourTurn) => (self.t("질문에 답하면 그다음에 시작해요", "It begins once you have answered the question"), FAINT),
+            _ if status == Some(Status::Working) => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), FAINT),
+            _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), FAINT),
+        };
+        ui.add_space(4.0);
+        ui.add(Label::new(RichText::new(text).size(12.0).color(color)).truncate());
+        if (wanted || clicked) && trouble.is_none() && here && !waits {
+            self.outbox.send(key);
+            *ready_to_type = true;
+            ui.ctx().request_repaint();
+            return true;
+        }
+        false
+    }
+
+    /// The folders in which there was a session, the last one first.
+    fn choose_folder(&mut self, ui: &mut Ui, snap: &Snapshot, chat: &mut Chat) {
+        let Some(Fresh::Choosing(finding)) = &chat.fresh else { return };
+        ui.label(RichText::new(self.t("어디서 시작할까요?", "Where should it begin?")).font(bold(20.0)).color(TEXT));
+        ui.label(RichText::new(self.t("고른 폴더에서 새 터미널이 열리고 Claude Code가 시작돼요", "A new terminal opens in this folder and starts Claude Code")).size(13.0).color(DIM));
+        ui.add_space(10.0);
+        let Some(found) = finding.found() else {
+            ui.label(RichText::new(self.t("기록을 읽고 있어요", "Reading the transcripts")).size(13.0).color(DIM));
+            return;
+        };
+        let mut folders: Vec<(String, String)> = Vec::new();
+        for p in found.iter().filter(|p| p.agent == Agent::Claude) {
+            if folders.iter().all(|(f, _)| *f != p.folder || cfg!(debug_assertions) && p.key.starts_with("demo-")) && !crate::wsl::is_inside(&p.folder) && p.is_there() {
+                folders.push((p.folder.clone(), p.project.clone()));
+            }
+        }
+        if folders.is_empty() {
+            ui.label(RichText::new(self.t("아직 아는 폴더가 없어요", "No folder is known yet")).size(13.5).color(TEXT));
+        }
+        let mut chosen = None;
+        egui::ScrollArea::vertical().id_salt("folders").max_height(ui.available_height() - 30.0).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (folder, name) in &folders {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(rect, 9.0, CARD);
+                }
+                let figure = Rect::from_center_size(Pos2::new(rect.left() + 24.0, rect.center().y), Vec2::new(36.0, 22.0));
+                crew::figure(self.figure_of(name)).paint(ui.painter(), figure, Pose::Sit, BG);
+                let inner = rect.with_min_x(rect.left() + INWARD + 8.0).shrink2(Vec2::new(0.0, 4.0));
+                let row = &mut ui.new_child(egui::UiBuilder::new().id_salt(("folder", folder, name)).max_rect(inner).layout(Layout::top_down(Align::Min)));
+                row.spacing_mut().item_spacing.y = 1.0;
+                row.add(Label::new(RichText::new(name).font(bold(13.5)).color(TEXT)).selectable(false).truncate());
+                row.add(Label::new(RichText::new(folder).size(12.0).color(FAINT)).selectable(false).truncate());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {folder}")));
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    chosen = Some((folder.clone(), name.clone()));
+                }
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(RichText::new(self.t("다른 폴더는 터미널에서 Claude Code를 한 번 시작하면 여기 나와요", "Start Claude Code once in another folder, and it shows up here")).size(12.0).color(FAINT));
+        if let Some((folder, name)) = chosen {
+            let trouble = services::run_in_terminal(&folder, "claude").err().map(|e| e.to_string());
+            let keys = snap.sessions.iter().map(|s| s.key.clone()).collect();
+            chat.fresh = Some(Fresh::Starting(Start { folder, name, keys, here: self.outbox.all_here(), at: Instant::now(), trouble }));
+        }
+    }
+
+    /// Until something was said there is no transcript, and the list does not know the session yet.
+    fn starting(&mut self, ui: &mut Ui, chat: &mut Chat) {
+        let Some(Fresh::Starting(start)) = &chat.fresh else { return };
+        ui.horizontal(|ui| {
+            ui.set_min_height(40.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::hover());
+            crew::figure(self.figure_of(&start.name)).paint(ui.painter(), rect, Pose::Sit, BG);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(&start.name).font(bold(16.0)).color(TEXT));
+                ui.add(Label::new(RichText::new(&start.folder).size(12.5).color(FAINT)).truncate());
+            });
+        });
+        ui.add_space(14.0);
+        let is_here = !chat.key.is_empty();
+        let (text, below) = match &start.trouble {
+            Some(e) => (self.t("터미널을 열지 못했어요", "Could not open a terminal"), e.as_str()),
+            None if is_here => (self.t("Claude Code가 켜졌어요", "Claude Code is ready"), self.t("첫마디를 아래에 적어 주세요", "Write your first words below")),
+            None if !self.settings.send_tasks => (
+                self.t("터미널을 열었어요", "Opened a terminal"),
+                self.t("첫마디는 터미널에 적어 주세요. 그러면 대화가 여기로 와요", "Write your first words in the terminal, and the conversation shows up here"),
+            ),
+            None if start.at.elapsed() > STARTS_WITHIN => (
+                self.t("아직 준비가 안 됐어요", "It is not ready yet"),
+                self.t("터미널에 답할 질문이 있는지 봐 주세요. 첫마디를 터미널에 적어도 대화가 여기로 와요", "Please look for a question in the terminal. You can also write your first words there, and the conversation shows up here"),
+            ),
+            None => (self.t("Claude Code를 켜는 중이에요", "Starting Claude Code"), ""),
+        };
+        ui.label(RichText::new(text).size(14.0).color(TEXT));
+        ui.add(Label::new(RichText::new(below).size(13.0).color(DIM)).wrap());
+        if !is_here {
+            return;
+        }
+        let key = chat.key.clone();
+        egui::Panel::bottom("words").resizable(false).show_separator_line(false).frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
+            if let Some(message) = self.outbox.sent.get(&key) {
+                mine(ui, &message.text, Some((self.t("보냈어요", "Sent"), ACCENT)), CARD_HI);
+                ui.add_space(14.0);
+            }
+            self.field(ui, &key, None, &mut chat.ready_to_type);
+        });
+    }
+
+    /// Looks whether the session that was started has come.
+    fn find_fresh(&mut self, chat: &mut Chat, snap: &Snapshot) {
+        let Some(Fresh::Starting(start)) = &chat.fresh else {
+            self.outbox.expects = false;
+            return;
+        };
+        self.outbox.expects = chat.key.is_empty() && start.at.elapsed() < Duration::from_secs(300);
+        if chat.key.is_empty() {
+            if let Some(id) = self.outbox.newcomer(&start.here, &start.folder) {
+                chat.key = id;
+                chat.ready_to_type = true;
+            }
+        }
+        let is_it = |s: &&Session| match chat.key.is_empty() {
+            false => send::id_of(&s.key) == Some(&chat.key),
+            true => s.agent == Agent::Claude && s.project_path == start.folder && !start.keys.contains(&s.key),
+        };
+        if let Some(s) = snap.sessions.iter().find(is_it) {
+            self.outbox.rename(&chat.key, &s.key);
+            *chat = Chat { last: Some(s.clone()), ..Chat::new(&s.key) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_shows_its_start() {
+        assert_eq!(start_of("one\ntwo"), None);
+        let log = "line\n".repeat(40);
+        assert_eq!(start_of(&log).unwrap().lines().count(), MINE_LINES - 2);
+        assert_eq!(start_of(&"가".repeat(2000)).unwrap().chars().count(), MINE_CHARS - 199);
+    }
+}

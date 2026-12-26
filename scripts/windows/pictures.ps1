@@ -17,6 +17,13 @@ foreach ($lang in 'Ko', 'En') {
         Start-Process $app -ArgumentList '--screenshot', "$out/$($scene.Key)-$lang.png" -Wait -NoNewWindow
     }
     Remove-Item Env:DOTCREW_GUIDE
+    # A chat with a question in it.
+    $env:DOTCREW_DEMO = 'ask'
+    $env:DOTCREW_SEND = '1'
+    $env:DOTCREW_CHAT = 'demo-payment-server-3'
+    Start-Process $app -ArgumentList '--screenshot', "$out/chat-$lang.png" -Wait -NoNewWindow
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND
+    $env:DOTCREW_DEMO = '1'
 }
 $env:DOTCREW_TAB = 'sessions'
 $env:DOTCREW_DEMO = 'update'
@@ -26,4 +33,4 @@ Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -N
 & $app --screenshot-board "$out/card-150.png" 1.5
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 22) { throw "only $made of 22 pictures" }
+if ($made -ne 24) { throw "only $made of 24 pictures" }
