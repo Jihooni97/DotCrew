@@ -200,9 +200,11 @@ quiet, not that it hangs, because nobody can know that from outside.
 - It stands above the list, so a question of an agent can be answered while it is open.
 - macOS is asked for notifications only at the second scene or at the end, not at the start of the app. macOS asks
   a person only once.
-- On Windows the first scene also tells how to take the icon out from behind the "^", until Windows 11 has written
+- On Windows a scene of its own shows how to take the icon out from behind the "^", until Windows 11 has written
   down that the person did (`Control Panel\NotifyIconSettings`). DotCrew only reads this: the choice is theirs.
-- `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build.
+  Its picture (`src/takeout.rs`) is drawn with the chosen pixel. The "^" in it is a button of Windows, the only
+  such sign in the app. The names in the Windows settings differ between versions, so the text describes the list.
+- `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build, `4` the one about the icon.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
 
 ## WSL (`src/wsl.rs`)

@@ -108,6 +108,19 @@ impl Pixel {
         }
     }
 
+    /// Columns and rows.
+    pub fn size(self) -> (i32, i32) {
+        let a = self.art();
+        (a.rows[0].len() as i32, a.rows.len() as i32)
+    }
+
+    /// Every cell in its own color, as (column, row, color).
+    pub fn cells(self) -> impl Iterator<Item = (i32, i32, u32)> {
+        let a = self.art();
+        let letters = a.rows.iter().enumerate().flat_map(|(y, row)| row.chars().enumerate().map(move |(x, k)| (x, y, k)));
+        letters.filter_map(|(x, y, k)| Some((x as i32, y as i32, a.colors.iter().find(|(l, _)| *l == k)?.1)))
+    }
+
     fn art(self) -> &'static Art {
         match self {
             Pixel::Moon => &Art {

@@ -12,8 +12,10 @@ foreach ($lang in 'Ko', 'En') {
     }
     $running | Wait-Process -Timeout 120
     $env:DOTCREW_TAB = 'sessions'
-    $env:DOTCREW_GUIDE = '1'
-    Start-Process $app -ArgumentList '--screenshot', "$out/guide-$lang.png" -Wait -NoNewWindow
+    foreach ($scene in @{ guide = '1'; 'guide-icon' = '4' }.GetEnumerator()) {
+        $env:DOTCREW_GUIDE = $scene.Value
+        Start-Process $app -ArgumentList '--screenshot', "$out/$($scene.Key)-$lang.png" -Wait -NoNewWindow
+    }
     Remove-Item Env:DOTCREW_GUIDE
 }
 $env:DOTCREW_TAB = 'sessions'
@@ -24,4 +26,4 @@ Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -N
 & $app --screenshot-board "$out/card-150.png" 1.5
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 16) { throw "only $made of 16 pictures" }
+if ($made -ne 18) { throw "only $made of 18 pictures" }

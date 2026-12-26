@@ -97,12 +97,16 @@ const INK: u32 = 0xB0968A;
 const WOOD: u32 = 0x6B4A3B;
 const WOOD_LIGHT: u32 = 0x8A614C;
 
-struct Canvas {
-    img: Image,
+pub struct Canvas {
+    pub img: Image,
 }
 
 impl Canvas {
-    fn dot(&mut self, x: i32, y: i32, c: u32, part: f32) {
+    pub fn new(w: usize, h: usize) -> Canvas {
+        Canvas { img: Image { rgba: vec![0; w * h * 4], w, h } }
+    }
+
+    pub fn dot(&mut self, x: i32, y: i32, c: u32, part: f32) {
         let (w, h) = (self.img.w as i32, self.img.h as i32);
         if (0..w).contains(&x) && (0..h).contains(&y) {
             let at = ((y * w + x) * 4) as usize;
@@ -115,7 +119,7 @@ impl Canvas {
         }
     }
 
-    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+    pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
         for y in y..y + h {
             for x in x..x + w {
                 self.dot(x, y, c, 1.0);
@@ -124,7 +128,7 @@ impl Canvas {
     }
 
     /// Letters stand for colors, a dot for nothing.
-    fn map(&mut self, x: i32, y: i32, rows: &[&str], ink: impl Fn(u8) -> u32) {
+    pub fn map(&mut self, x: i32, y: i32, rows: &[&str], ink: impl Fn(u8) -> u32) {
         for (j, row) in rows.iter().enumerate() {
             for (i, k) in row.bytes().enumerate().filter(|(_, k)| *k != b'.') {
                 self.dot(x + i as i32, y + j as i32, ink(k), 1.0);
@@ -219,6 +223,7 @@ pub fn draw(guests: &[Guest], w: usize, decor: Decor, tick: u64) -> Image {
                 // One of the crew, a bell, and a tick.
                 let sign = match scene {
                     Scene::Sessions => ["b.....b", ".bbbbb.", "bb.b.bb", "bbbbbbb", ".b...b."],
+                    Scene::Icon => ["...b...", "...b...", ".bbbbb.", "..bbb..", "...b..."],
                     Scene::Notes => ["..bbb..", ".bbbbb.", ".bbbbb.", "bbbbbbb", "...b..."],
                     Scene::Answers => ["......b", ".....bb", "b...bb.", "bb.bb..", ".bbb..."],
                 };
