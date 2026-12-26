@@ -1,0 +1,48 @@
+#!/bin/bash
+# Makes the moving picture of README.md and the web page, in both languages: docs/images/demo-<ko|en>.webp, and
+# a still one beside it for people who do not want motion. The scene is scripts/demo/index.html; the cards in
+# it are drawn by the app. Needs Google Chrome, and cwebp and img2webp (brew install webp).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command -v cargo >/dev/null || . "$HOME/.cargo/env"
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+RATE=12 SECONDS_LONG=10 SHEET=10 SCALE=1.5 WIDE=1440 HIGH=810
+FRAMES=$((RATE * SECONDS_LONG))
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cargo build --quiet --locked
+
+sheet() { # <language> <first frame>
+  local out="$WORK/$1-sheet-$2.png"
+  # Chrome does not always end by itself once the picture is there.
+  "$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --user-data-dir="$WORK/chrome-$1-$2" \
+    --force-device-scale-factor=$SCALE --window-size=960,$((540 * SHEET)) --virtual-time-budget=3000 --screenshot="$out" \
+    "file://$PWD/scripts/demo/index.html?lang=$1&from=$2&count=$SHEET&rate=$RATE&cards=$WORK" >/dev/null 2>&1 &
+  local pid=$!
+  for _ in $(seq 80); do [ -s "$out" ] && break; sleep .5; done
+  sleep 1
+  kill $pid 2>/dev/null || true
+  [ -s "$out" ] || { echo "no picture from Chrome: $1 $2" >&2; return 1; }
+  for ((i = 0; i < SHEET; i++)); do
+    cwebp -quiet -lossless -z 1 -crop 0 $((i * HIGH)) $WIDE $HIGH "$out" -o "$(printf '%s/%s-%03d.webp' "$WORK" "$1" $(($2 + i)))"
+  done
+}
+
+for L in ko en; do
+  HOME_OF="$WORK/home-$L"
+  mkdir -p "$HOME_OF/Library/Application Support/DotCrew"
+  [ $L = ko ] && NAME=Ko || NAME=En
+  echo "{\"language\":\"$NAME\"}" > "$HOME_OF/Library/Application Support/DotCrew/settings.json"
+  for N in 2 3; do HOME="$HOME_OF" DOTCREW_DEMO=story$N target/debug/dotcrew --screenshot-card "$WORK/story-$L-$N.png"; done
+  # Three at a time.
+  for ((F = 0; F < FRAMES; F += SHEET * 3)); do
+    PIDS=()
+    for K in 0 1 2; do [ $((F + K * SHEET)) -lt $FRAMES ] && { sheet $L $((F + K * SHEET)) & PIDS+=($!); }; done
+    for P in "${PIDS[@]}"; do wait "$P"; done
+  done
+  img2webp -loop 0 -lossy -q 90 -m 4 -d $((1000 / RATE)) "$WORK/$L"-[0-9][0-9][0-9].webp -o "docs/images/demo-$L.webp" >/dev/null
+  # The card with the question, at 5.5 seconds.
+  dwebp -quiet "$WORK/$L-$(printf '%03d' $((RATE * 11 / 2))).webp" -o "$WORK/still.png"
+  cwebp -quiet -q 82 "$WORK/still.png" -o "docs/images/demo-$L-still.webp"
+done
+ls -la docs/images/demo-*

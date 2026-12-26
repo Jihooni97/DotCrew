@@ -100,7 +100,10 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             {
                 let (projects, waited) = day::demo();
-                let day = day::Day { date: chrono::Local::now().date_naive(), projects, waited: waited.secs, asked: waited.asked };
+                let (mut waited, mut snap) = (waited, monitor::Snapshot::default());
+                snap.stats.day = projects;
+                day::demo_week(&mut snap.stats, &mut waited);
+                let day = if std::env::var_os("DOTCREW_WEEK").is_some() { day::Day::week(&snap, &waited) } else { day::Day::new(&snap, &waited) };
                 let lang = if std::env::var_os("DOTCREW_LANG").is_some_and(|l| l == "en") { settings::Lang::En } else { settings::Lang::Ko };
                 let img = day.picture(lang, true, room::Decor { season: room::Season::now(), stage: grown::FULL }, crew::number);
                 std::fs::write(&args[i + 1], pixels::png(&img).expect("a picture")).expect("write the picture");

@@ -27,6 +27,27 @@ pub enum KeepAwake {
     Always,
 }
 
+/// How much of a notification a project gets. In the list and the menu bar it shows either way.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tell {
+    Aloud,
+    /// A notification without its sound.
+    Silent,
+    Off,
+}
+
+impl Tell {
+    pub const ALL: [Tell; 3] = [Tell::Aloud, Tell::Silent, Tell::Off];
+
+    pub fn name(self, lang: Lang) -> &'static str {
+        match self {
+            Tell::Aloud => tr(lang, "소리까지", "With sound"),
+            Tell::Silent => tr(lang, "소리 없이", "No sound"),
+            Tell::Off => tr(lang, "안 함", "Off"),
+        }
+    }
+}
+
 pub fn opener_name(id: &str) -> &str {
     services::OPENERS.iter().find(|o| o.0 == id).map_or(id, |o| o.1)
 }
@@ -67,6 +88,8 @@ pub struct Settings {
     /// Once in the evening: what the day was like, at this hour.
     pub tell_day: bool,
     pub day_hour: u32,
+    /// On Sunday the week, in place of the day.
+    pub tell_week: bool,
     /// Project names on the picture of the day.
     pub day_names: bool,
     /// The room looks like the time of the year.
@@ -102,6 +125,9 @@ pub struct Settings {
     pub clipboard_enabled: bool,
     /// Figures that were chosen by hand, by project.
     pub figures: HashMap<String, u32>,
+    /// Projects whose notifications were chosen by hand, and what all the others get.
+    pub tell_projects: HashMap<String, Tell>,
+    pub tell_others: Tell,
 }
 
 impl Default for Settings {
@@ -124,6 +150,7 @@ impl Default for Settings {
             go_to_terminal: true,
             tell_day: true,
             day_hour: 20,
+            tell_week: true,
             day_names: true,
             seasons: true,
             grows: true,
@@ -146,6 +173,8 @@ impl Default for Settings {
             show_in_menu_bar: true,
             clipboard_enabled: false,
             figures: HashMap::new(),
+            tell_projects: HashMap::new(),
+            tell_others: Tell::Aloud,
         }
     }
 }
@@ -214,6 +243,11 @@ impl Settings {
 
     pub fn save(&self) {
         write("settings.json", &serde_json::to_string_pretty(self).unwrap_or_default());
+    }
+
+    /// How much of a notification this project gets.
+    pub fn tell(&self, project: &str) -> Tell {
+        self.tell_projects.get(project).copied().unwrap_or(self.tell_others)
     }
 
     /// Whether notifications are held back at this hour.

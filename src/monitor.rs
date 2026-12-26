@@ -111,8 +111,9 @@ pub struct Stats {
     /// Label and tokens, oldest first.
     pub days: Vec<(String, u64)>,
     pub sessions: u32,
-    /// The work of today by project, the most first.
+    /// The work of today and of all these days by project, the most first.
     pub day: Vec<Worked>,
+    pub week_work: Vec<Worked>,
     /// Finished turns per local day.
     pub done: Vec<(i64, u32)>,
     pub claude: Usage,
@@ -866,7 +867,7 @@ impl Monitor {
         let mut projects: HashMap<String, ProjectStat> = HashMap::new();
         let mut days: HashMap<i64, u64> = HashMap::new();
         let mut done: HashMap<i64, u32> = HashMap::new();
-        let mut work: HashMap<String, Worked> = HashMap::new();
+        let (mut work, mut week_work) = (HashMap::new(), HashMap::new());
         let mut models: HashMap<(Agent, &str), Tally> = HashMap::new();
         for Found { agent, place, path, .. } in found {
             let t = &self.files[path];
@@ -879,12 +880,11 @@ impl Monitor {
                 project.sessions += 1;
                 out.sessions += 1;
                 t.done.iter().filter(|(d, _)| in_range(**d)).for_each(|(d, n)| *done.entry(*d).or_default() += n);
-                if t.today.day == today && (t.today.done > 0 || t.today.secs > 0.0) {
-                    let name = project.name.clone();
-                    let w = work.entry(name.clone()).or_insert_with(|| Worked { name, ..Default::default() });
-                    w.done += t.today.done;
-                    w.secs += t.today.secs;
+                let on = |d: i64| (t.done.get(&d).copied().unwrap_or(0), t.worked.get(&d).copied().unwrap_or(0.0));
+                for d in today - DAYS + 1..=today {
+                    add_work(&mut week_work, &project.name, on(d));
                 }
+                add_work(&mut work, &project.name, on(today));
             }
             let usage = if *agent == Agent::Codex { &mut out.codex } else { &mut out.claude };
             for ((d, model), tally) in t.spent.iter().filter(|((d, _), _)| in_range(*d)) {
@@ -905,8 +905,10 @@ impl Monitor {
             usage.models.sort_by(|a, b| b.1.tokens().cmp(&a.1.tokens()).then(a.0.cmp(&b.0)));
         }
         out.done = done.into_iter().collect();
-        out.day = work.into_values().collect();
-        out.day.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(a.name.cmp(&b.name)));
+        for (list, work) in [(&mut out.day, work), (&mut out.week_work, week_work)] {
+            *list = work.into_values().collect();
+            list.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(a.name.cmp(&b.name)));
+        }
         out.projects = projects.into_values().filter(|p| p.spent.tokens() > 0).collect();
         out.projects.sort_by(|a, b| b.spent.tokens().cmp(&a.spent.tokens()).then(a.name.cmp(&b.name)));
         out.days = (today - DAYS + 1..=today)
@@ -916,6 +918,14 @@ impl Monitor {
             })
             .collect();
         out
+    }
+}
+
+fn add_work(all: &mut HashMap<String, Worked>, project: &str, (done, secs): (u32, f64)) {
+    if done > 0 || secs > 0.0 {
+        let w = all.entry(project.into()).or_insert_with(|| Worked { name: project.into(), ..Default::default() });
+        w.done += done;
+        w.secs += secs;
     }
 }
 
@@ -1059,6 +1069,22 @@ pub fn demo_sessions(ko: bool) -> Vec<Session> {
         blog,
         make("runcat-snowfall", Status::Resting, String::new(), 900, 2_800_000, 4.29, "", "", 0),
     ]
+}
+
+/// Three of them for scripts/make-demo.sh: "1" at work, "2" with a question, "3" after it was allowed.
+#[cfg(debug_assertions)]
+pub fn demo_story(moment: &str, ko: bool) -> Vec<Session> {
+    let all = demo_sessions(ko);
+    let mut out: Vec<Session> = [0, 2, 4].map(|i| all[i].clone()).into();
+    if moment == "2" {
+        crate::ask::demo_all(&mut out[..1], None, ko);
+        out[0].waiting_since = Some(Utc::now());
+    } else {
+        out[0].status = Status::Working;
+        out[0].activity = if moment == "1" { turn::Kind::Change } else { turn::Kind::Command }.doing(ko);
+        out[0].ask_detail.clear();
+    }
+    out
 }
 
 /// With DOTCREW_DEMO=still one of them has been silent for long, and the conversation of another one is nearly full.

@@ -9,6 +9,10 @@
   <a href="https://jihooni97.github.io/DotCrew/"><b>Open the web page ↗</b></a> &nbsp;·&nbsp; <a href="README.md">한국어</a> · <b>English</b> &nbsp;·&nbsp; <a href="#install">Install</a> &nbsp;·&nbsp; <a href="https://jihooni97.github.io/DotCrew/#windows">Windows trial</a> &nbsp;·&nbsp; <a href="https://github.com/Jihooni97/DotCrew/releases">All downloads</a>
 </p>
 
+![While somebody writes notes, a notification says that an agent asks whether it may run a command. They open the card from the menu bar, read the command and click Allow](docs/images/demo-en.webp)
+
+<sub>A scene made with example sessions. Answering on the card is off at first and works with Claude Code.</sub>
+
 ![The DotCrew window: pixel figures in a room with a fire, and the list of sessions below](docs/images/window-en.png)
 
 - **Your turn first.** Sessions that wait for a permission or an answer stand on top of the list, and wave at
@@ -17,6 +21,7 @@
   A click opens a card with all sessions and your limits.
 - **Notifications** for questions, errors and finished work, each told once. A click on a question brings the
   waiting terminal or app to the front. You also hear about it when a working agent has been silent for 10 minutes.
+  Each project can have sound, no sound, or no notifications at all.
 - **How full a conversation is**: when it is full, the agent sums up what was said before. A notice comes at 85%,
   so you can have it write down what must not get lost.
 - **Titles** tell the sessions of one project apart.
@@ -32,10 +37,11 @@
   When Claude has questions, you pick the answers there too, or write your own.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
-- **Your day by the fire**: what got done, the busiest project and how long the agents waited for you, as one
-  picture. One notice in the evening tells about it, and you can save it without the project names.
+- **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
+  you, as one picture. One notice in the evening tells about the day, on Sunday about the week, and you can save
+  the picture without the project names.
 
-![The day as a picture: the figures that worked today by the fire, and the numbers of the day](docs/images/day-en.png)
+![The week as a picture: the figures that worked by the fire, the numbers of the week, and what got done on each day](docs/images/week-en.png)
 
 DotCrew reads the transcripts that the agents write on your computer. It sends nothing about you or
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the

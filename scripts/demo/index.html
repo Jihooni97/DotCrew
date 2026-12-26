@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!-- The moving picture of README.md and the web page, one moment below the other. scripts/make-demo.sh turns
+     it into docs/images/demo-*.webp. The cards are drawn by the app itself, with made-up sessions. -->
+<html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 960px; font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", sans-serif; -webkit-font-smoothing: antialiased; }
+  .moment { position: relative; width: 960px; height: 540px; overflow: hidden; background: #0f1433; }
+  .sky { position: absolute; inset: 0; image-rendering: pixelated; width: 960px; height: 540px; }
+  .bar { position: absolute; inset: 0 0 auto; height: 30px; background: #0d0a14cc; color: #ffefd8; display: flex; justify-content: flex-end; align-items: center; gap: 16px; padding: 0 18px; font-size: 14px; font-weight: 500; }
+  .item { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; }
+  .item.on { background: #ffffff30; }
+  .item b { color: #ff5a3c; font-size: 15px; }
+  .notes { position: absolute; left: 60px; top: 68px; width: 470px; height: 368px; border-radius: 12px; background: #fbf5ea; color: #3a2a25; box-shadow: 0 18px 50px #0009; overflow: hidden; }
+  .notes header { height: 36px; background: #efe5d5; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; font-weight: 600; color: #7d6a60; }
+  .notes header i { width: 11px; height: 11px; border-radius: 50%; background: #d3c3b0; }
+  .notes header span { flex: 1; text-align: center; padding-right: 50px; }
+  .notes h1 { font-size: 24px; margin: 22px 28px 12px; }
+  .notes p { margin: 0 28px 7px; font-size: 17px; }
+  .notes u { display: inline-block; width: 2px; height: 19px; background: #ff8e4a; vertical-align: -4px; margin-left: 1px; }
+  .banner { position: absolute; right: 16px; top: 42px; width: 352px; border-radius: 16px; background: #2d2230f2; color: #ffefd8; padding: 12px 14px; display: flex; gap: 12px; box-shadow: 0 10px 34px #0008; font-size: 13.5px; line-height: 1.4; }
+  .banner canvas { width: 40px; height: 40px; flex: none; }
+  .banner b { display: block; }
+  .card { position: absolute; top: 34px; width: 340px; filter: drop-shadow(0 14px 34px #000a); }
+  .press { position: absolute; border-radius: 6px; background: #0004; }
+  .pointer { position: absolute; width: 24px; height: 32px; filter: drop-shadow(0 1px 2px #0008); }
+  .words { position: absolute; left: 0; right: 0; bottom: 26px; text-align: center; }
+  .words span { display: inline-block; background: #0d0a14d9; color: #ffefd8; font-size: 23px; font-weight: 700; line-height: 1; padding: 13px 24px 14px; border-radius: 14px; }
+</style>
+<body>
+<script src="../../docs/art.js"></script>
+<script src="../../docs/common.js"></script>
+<script>
+const ask = new URLSearchParams(location.search);
+lang = ask.get('lang');
+const [from, count, rate] = ['from', 'count', 'rate'].map(k => Number(ask.get(k)));
+
+const WORDS = [
+  [0, t('에이전트가 일하는 동안, 나는 내 일을 해요', 'Your agents work, and so do you')],
+  [2.4, t('내 차례가 되면 불러 줘요', 'When it is your turn, DotCrew calls')],
+  [5.0, t('명령을 읽고, 카드에서 바로 허락해요', 'Read the command, and allow it right there')],
+  [7.0, t('에이전트는 다시 일하러 가요', 'And back to work')],
+];
+const LINES = t(
+  ['목요일 회의에서 정한 것', '새 결제 화면은 1월 둘째 주에 공개', '문구는 디자인 팀이 먼저 보기', '환불 안내를 도움말에 넣기'],
+  ['Decided on Thursday', 'New checkout goes live in January', 'Design reads the texts first', 'Put refunds into the help pages']);
+
+// When something happens, in seconds.
+const ASKED = 2.4, AT_ICON = 4.4, OPENED = 4.7, AT_ALLOW = 6.4, ALLOWED = 6.8, CLOSED = 8.6;
+const ICON = [830, 18], ALLOW = [0, 0], HOME = [470, 330];
+const CARD = 604;
+ALLOW[0] = CARD + 262; ALLOW[1] = 34 + 128;
+
+const ease = k => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+const between = (a, b, k) => a.map((v, i) => v + (b[i] - v) * ease(k));
+
+function pointer(at) {
+  if (at < AT_ICON) return between(HOME, ICON, (at - 3.5) / (AT_ICON - 3.5));
+  if (at < CLOSED) return between(ICON, ALLOW, (at - 5.5) / (AT_ALLOW - 5.5));
+  return between(ALLOW, HOME, (at - CLOSED) / .9);
+}
+
+function sky(canvas) {
+  canvas.width = 240; canvas.height = 135;
+  const ctx = canvas.getContext('2d'), rand = n => { const v = Math.sin(n * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
+  ['#0f1433', '#141a40', '#1b214c', '#282654', '#3a2a56', '#4c2f50'].forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(0, i * 22, 240, 40);
+    if (i) for (let x = i % 2; x < 240; x += 2) ctx.fillRect(x, i * 22 - 1, 1, 1);
+  });
+  for (let i = 0; i < 90; i++) { ctx.fillStyle = i % 4 ? '#7f86bd' : '#ffe9c4'; ctx.fillRect(Math.floor(rand(i) * 240), Math.floor(rand(i + 500) * 95), 1, 1); }
+  ctx.fillStyle = '#1a1428';
+  for (let x = 0; x < 240; x++) { const y = Math.round(118 - Math.sin(x / 21 + 4) * 5 - Math.sin(x / 9) * 2); ctx.fillRect(x, y, 1, 135 - y); }
+}
+
+function moment(at) {
+  frame = Math.floor(at / .24);
+  const box = document.createElement('div'), waits = at >= ASKED && at < ALLOWED, open = at >= OPENED && at < CLOSED;
+  // Written before and after, but not while the pointer moves.
+  const typed = Math.floor(Math.min(at, 3.3) * 11 + Math.max(0, at - 9.3) * 11);
+  let left = typed;
+  const lines = LINES.slice(1).map(l => { const part = l.slice(0, Math.max(0, left)); const here = left >= 0 && left <= l.length; left -= l.length + 2; return part || here ? `<p>${part}${here ? '<u></u>' : ''}</p>` : ''; });
+  const slide = ease((at - ASKED) / .35) - ease((at - 4.45) / .25), press = Math.abs(at - ALLOWED + .1) < .11;
+  const [x, y] = pointer(at);
+  box.className = 'moment';
+  box.innerHTML = `<canvas class="sky"></canvas>
+    <div class="notes"><header><i></i><i></i><i></i><span>${t('메모', 'Notes')}</span></header><h1>${LINES[0]}</h1>${lines.join('')}</div>
+    <div class="bar"><span class="item${open ? ' on' : ''}"><canvas class="icon"></canvas><b>${waits ? 1 : ''}</b></span><span>${t('오후 2:30', '2:30 PM')}</span></div>
+    ${slide > .01 && !open ? `<div class="banner" style="transform:translateX(${(1 - slide) * 390}px)"><canvas class="tile" width="96" height="96"></canvas><div><b>${t('payment-server · 결제 테이블 마이그레이션', 'payment-server · Migrate the payments…')}</b><b>${t('내 차례', 'Your turn')}</b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</div></div>` : ''}
+    ${open ? `<img class="card" style="left:${CARD}px" src="${ask.get('cards')}/story-${lang}-${at < ALLOWED ? 2 : 3}.png">` : ''}
+    ${press ? `<div class="press" style="left:${CARD + 193}px;top:${34 + 110}px;width:127px;height:28px"></div>` : ''}
+    <div class="words"><span>${WORDS.filter(w => w[0] <= at).pop()[1]}</span></div>
+    <svg class="pointer" style="left:${x}px;top:${y}px" viewBox="0 0 12 16"><path d="M1 1v12.2l3-2.7 2 4.4 2-.9-2-4.3h4z" fill="#111" stroke="#fff" stroke-width="1"/></svg>`;
+  document.body.append(box);
+  sky(box.querySelector('.sky'));
+  const icon = box.querySelector('.icon'), p = PIXELS[0], cols = p.rows[0].length, cell = Math.floor(36 / p.rows.length);
+  icon.width = cols * cell; icon.height = p.rows.length * cell;
+  icon.style.height = icon.height / 2 + 'px';
+  character(icon.getContext('2d'), p, 0, 0, cell, true);
+  if (box.querySelector('.tile')) tile(box.querySelector('.tile'), p);
+}
+for (let i = from; i < from + count; i++) moment(i / rate);
+</script>

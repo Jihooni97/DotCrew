@@ -12,7 +12,7 @@ use crate::notify;
 use crate::past::{Finding, Past};
 use crate::room::{self, Decor, Guest, Place, Season};
 use crate::services;
-use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle};
+use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Tell};
 use crate::signed::Offer;
 use crate::theme::*;
 use crate::transcript::Tally;
@@ -230,7 +230,7 @@ impl eframe::App for DeckApp {
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
                     Tab::Stats => self.stats_tab(ui, &snap),
                     Tab::Tools => self.tools_tab(ui, &metrics),
-                    Tab::Settings => self.settings_tab(ui),
+                    Tab::Settings => self.settings_tab(ui, &snap),
                     Tab::Sessions => {}
                 });
             });
@@ -695,7 +695,7 @@ impl DeckApp {
     fn figure_button(&mut self, ui: &mut egui::Ui, s: &Session, rect: egui::Rect, pose: Pose) {
         let resp = ui.interact(rect, ui.scope_id().with(("figure", &s.key)), Sense::click());
         crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, BG);
-        let tip = self.t("다른 모습으로 바꾸기", "Choose another figure");
+        let tip = self.t("모습과 알림 바꾸기", "Change its figure and notifications");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
         if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.figure_editing = if self.figure_editing.as_deref() == Some(s.key.as_str()) { None } else { Some(s.key.clone()) };
@@ -960,6 +960,7 @@ impl DeckApp {
         let own = crew::number(project);
         let now = self.figure_of(project);
         let mut picked = None;
+        let mut tell = self.settings.tell(project);
         card(ui, |ui| {
             ui.label(RichText::new(title).color(DIM).size(12.0));
             ui.horizontal_wrapped(|ui| {
@@ -975,7 +976,18 @@ impl DeckApp {
                     }
                 }
             });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t("이 프로젝트의 알림", "Notifications of this project")).color(DIM).size(12.0));
+                for choice in Tell::ALL {
+                    ui.selectable_value(&mut tell, choice, choice.name(self.settings.language));
+                }
+            });
         });
+        if tell != self.settings.tell(project) {
+            self.settings.tell_projects.insert(project.to_string(), tell);
+            self.save_settings();
+        }
         if let Some(n) = picked {
             if n == own {
                 self.settings.figures.remove(project);

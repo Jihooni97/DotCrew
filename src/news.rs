@@ -2,7 +2,7 @@
 
 use crate::monitor::{Agent, Session};
 use crate::notify::{self, Note};
-use crate::settings::{tr, Lang, Settings};
+use crate::settings::{tr, Lang, Settings, Tell};
 use crate::turn::Status;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -23,19 +23,25 @@ pub struct News {
 impl News {
     /// Notes to send now, each with its sound. Every question and every result is told once.
     pub fn collect(&mut self, sessions: &[Session], settings: &Settings) -> Vec<(Note, String)> {
-        let mut out = Vec::new();
+        let mut found = Vec::new();
         for s in sessions.iter().filter(|s| !s.moment.is_empty()) {
             if self.told.insert(s.key.clone(), s.moment.clone()).as_ref() != Some(&s.moment) && self.started {
-                out.extend(note(s, settings));
+                found.extend(note(s, settings).map(|(note, sound)| (s, note, sound)));
             }
         }
         for s in sessions.iter().filter(|s| s.full.is_some_and(|f| f.is_nearly_full())) {
             if self.full.insert(s.key.clone()) && self.started && settings.tell_full {
-                out.push((full_note(s, settings.language), "none".into()));
+                found.push((s, full_note(s, settings.language), "none".into()));
             }
         }
         self.started = true;
-        out
+        // What a project keeps to itself counts as told: turned on again, it tells nothing old.
+        let heard = |(s, note, sound): (&Session, Note, String)| match settings.tell(&s.project_name) {
+            Tell::Aloud => Some((note, sound)),
+            Tell::Silent => Some((note, "none".into())),
+            Tell::Off => None,
+        };
+        found.into_iter().filter_map(heard).collect()
     }
 }
 
@@ -113,6 +119,22 @@ mod tests {
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 1"), &all), 0);
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 2"), &all), 1, "at once, however soon it comes");
         assert_eq!(told(&mut news, &session(Status::YourTurn, "ask 3"), &Settings { tell_turn: false, ..all }), 0);
+    }
+
+    #[test]
+    fn a_project_can_be_silent_or_off() {
+        let mut news = News { started: true, ..Default::default() };
+        let mut settings = Settings::default();
+        let project = session(Status::YourTurn, "").project_name;
+        let mut ask = |n: u32, settings: &Settings| news.collect(&[session(Status::YourTurn, &format!("ask {n}"))], settings).pop().map(|n| n.1);
+        assert_eq!(ask(1, &settings).as_deref(), Some("knock"));
+        settings.tell_others = Tell::Silent;
+        assert_eq!(ask(2, &settings).as_deref(), Some("none"));
+        settings.tell_projects.insert(project.clone(), Tell::Aloud);
+        assert_eq!(ask(3, &settings).as_deref(), Some("knock"), "chosen by hand");
+        settings.tell_projects.insert(project, Tell::Off);
+        assert_eq!(ask(4, &settings), None);
+        assert_eq!(ask(4, &Settings::default()), None, "nothing old when it is turned on again");
     }
 
     #[test]

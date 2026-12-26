@@ -14,7 +14,7 @@ use crate::pixels::{self, Counts, Lights, Pixel};
 use crate::services::{self, KeepAwake, Metrics, MetricsProbe};
 use crate::settings::{tr, ClipEntry, KeepAwake as KeepAwakeMode, Lang, Settings, Store};
 use crate::updates::{self, Update};
-use chrono::{Local, Timelike, Utc};
+use chrono::{Datelike, Local, Timelike, Utc, Weekday};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -80,6 +80,8 @@ pub struct DeckApp {
     /// The picture of the day as it was drawn last, and what came of saving it.
     pub day_shown: Option<((Day, Lang, bool, crate::room::Decor), egui::TextureHandle)>,
     pub day_saved: Option<Result<PathBuf, String>>,
+    /// The page shows the week and not the day.
+    pub show_week: bool,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
     /// The request whose field for own words gets the keys next.
@@ -143,6 +145,7 @@ impl DeckApp {
         #[cfg(debug_assertions)]
         if shot_path.is_some() && std::env::var_os("DOTCREW_DEMO").is_some() {
             store.waited = day::demo().1;
+            day::demo_week(&mut Default::default(), &mut store.waited);
         }
         let offline = shot_path.is_some();
         if !offline && settings.answer_here {
@@ -206,12 +209,13 @@ impl DeckApp {
             waited_saved: Instant::now(),
             day_shown: None,
             day_saved: None,
+            show_week: cfg!(debug_assertions) && std::env::var_os("DOTCREW_WEEK").is_some(),
             ask_error: None,
             write_to: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
             last_clip_poll: Instant::now(),
-            figure_editing: None,
+            figure_editing: std::env::var("DOTCREW_FIGURE").ok().filter(|_| cfg!(debug_assertions)),
             confirm_clear: false,
             note_dirty_at: None,
             next_access_check: 0.0,
@@ -359,7 +363,11 @@ impl DeckApp {
         Day::new(snap, &self.store.waited)
     }
 
-    /// Once in the evening. A start of the app late at night still tells about the day.
+    pub fn week(&self, snap: &Snapshot) -> Day {
+        Day::week(snap, &self.store.waited)
+    }
+
+    /// Once in the evening, on Sunday about the week. A start of the app late at night still tells about the day.
     fn announce_day(&mut self, snap: &Snapshot) {
         if self.store.waited.look(snap) && self.waited_saved.elapsed() > Duration::from_secs(60) {
             self.waited_saved = Instant::now();
@@ -369,7 +377,9 @@ impl DeckApp {
         if !self.settings.tell_day || hour < self.settings.day_hour || self.store.day_told == today || self.settings.is_quiet(hour) {
             return;
         }
-        if let Some(note) = self.day(snap).note(self.settings.language) {
+        let sunday = Local::now().weekday() == Weekday::Sun;
+        let told = if self.settings.tell_week && sunday { self.week(snap) } else { self.day(snap) };
+        if let Some(note) = told.note(self.settings.language) {
             notify::send(note, "none".into());
             self.store.day_told = today;
             self.store.save();
@@ -413,8 +423,8 @@ impl DeckApp {
         if budget::take_wanted() {
             self.tab = Tab::Usage;
         }
-        if day::take_wanted() {
-            self.tab = Tab::Stats;
+        if let Some(week) = day::take_wanted() {
+            (self.tab, self.show_week) = (Tab::Stats, week);
         }
         if updates::take_wanted() {
             self.update_open = true;
@@ -647,6 +657,9 @@ fn spawn_monitor(
                     _ => {}
                 }
                 snap.stats.day = if demo == "empty" { vec![] } else { day::demo().0 };
+                if demo != "empty" {
+                    day::demo_week(&mut snap.stats, &mut Default::default());
+                }
                 let login = match demo.to_str() {
                     Some("missing") => Login::Missing,
                     Some("login") => Login::Out,

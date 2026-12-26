@@ -78,6 +78,7 @@ h3+ol,.open ol{margin-top:20px}
 .end{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin:0 10px;padding:11px 0 4px;font-weight:700}
 .end span{font-weight:500;color:var(--dim)}
 
+.demo{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line)}
 .window{display:block;width:100%;height:auto;border-radius:14px 14px 0 0;border:1px solid var(--line);border-bottom:0;box-shadow:0 -2px 60px #0005}
 .facts{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 48px;border-top:1px solid var(--line);padding-top:28px}
 dt{font-weight:700;font-size:18px;margin-bottom:6px}
@@ -100,6 +101,7 @@ li::before{content:counter(n);position:absolute;left:0;top:-2px;width:32px;heigh
 .alert.flat p{flex:1}
 .alert.flat span{flex:none}
 .why{color:var(--dim);font-size:15px;max-width:53em;margin-top:28px;padding-left:48px}
+.demo+.why{padding-left:0;margin-top:16px}
 .why b{color:var(--text)}
 .last{gap:24px;margin-top:36px;flex-wrap:wrap}
 .plain{color:var(--dim);text-decoration:underline;text-underline-offset:4px;padding:8px 0}

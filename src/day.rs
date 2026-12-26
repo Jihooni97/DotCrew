@@ -1,9 +1,9 @@
-//! The day in a few numbers, and as a picture to keep or to show to somebody: what got done, which project
+//! The day, or the last seven, in a few numbers, and as a picture to keep or to show to somebody: what got done, which project
 //! had the most work, and how long the agents waited for the person.
 
 use crate::board::Board;
 use crate::card::{BG, DIM, FAINT, GOLD, TEXT, TRACK};
-use crate::monitor::Snapshot;
+use crate::monitor::{Snapshot, DAYS};
 use crate::notify::Note;
 use crate::pixels::Image;
 use crate::room::{self, Decor, Guest, Place};
@@ -12,10 +12,10 @@ use crate::transcript;
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Rect};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// The work of one project today.
+/// The work of one project, today or in these days.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Worked {
     pub name: String,
@@ -31,6 +31,10 @@ pub struct Waited {
     pub day: i64,
     pub secs: f64,
     pub asked: u32,
+    /// The days before that, as far as the week needs them: seconds and questions.
+    before: BTreeMap<i64, (f64, u32)>,
+    /// The first day that was kept. Versions up to 0.1.13 forgot each day at midnight.
+    since: i64,
     #[serde(skip)]
     seen: HashSet<String>,
     #[serde(skip)]
@@ -45,8 +49,15 @@ impl Waited {
     pub fn look(&mut self, snap: &Snapshot) -> bool {
         let Some(now) = snap.scanned_at.filter(|t| self.last != Some(*t)) else { return false };
         let today = transcript::day(now.with_timezone(&Utc));
+        if self.since == 0 {
+            self.since = if self.day == 0 { today } else { self.day };
+        }
         if self.day != today {
-            *self = Waited { day: today, last: self.last, seen: std::mem::take(&mut self.seen), ..Default::default() };
+            if self.secs > 0.0 || self.asked > 0 {
+                self.before.insert(self.day, (self.secs, self.asked));
+            }
+            self.before.retain(|d, _| (0..DAYS).contains(&(today - d)));
+            (self.day, self.secs, self.asked) = (today, 0.0, 0);
         }
         let since = self.last.replace(now).map_or(0.0, |t| (now - t).num_milliseconds() as f64 / 1000.0);
         let mut waits = false;
@@ -63,16 +74,30 @@ impl Waited {
         }
         waits
     }
+
+    /// Seconds and questions of one day.
+    fn on(&self, day: i64) -> (f64, u32) {
+        if day == self.day { (self.secs, self.asked) } else { self.before.get(&day).copied().unwrap_or_default() }
+    }
 }
 
-/// Everything about the day.
+/// Everything about the day, or about the week that ends with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Day {
     pub date: NaiveDate,
+    pub week: Option<Week>,
     /// The most work first.
     pub projects: Vec<Worked>,
     pub waited: f64,
     pub asked: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Week {
+    /// Finished work, the oldest day first.
+    pub done: [u32; DAYS as usize],
+    /// How long they waited is known only from this day on.
+    pub known_from: Option<NaiveDate>,
 }
 
 /// "3시간 12분"
@@ -91,9 +116,22 @@ pub fn long(secs: f64, lang: Lang) -> String {
 impl Day {
     pub fn new(snap: &Snapshot, waited: &Waited) -> Day {
         let now = Local::now();
-        let same = waited.day == transcript::day(now.with_timezone(&Utc));
-        let (secs, asked) = if same { (waited.secs, waited.asked) } else { (0.0, 0) };
-        Day { date: now.date_naive(), projects: snap.stats.day.clone(), waited: secs, asked }
+        let (secs, asked) = waited.on(transcript::day(now.with_timezone(&Utc)));
+        Day { date: now.date_naive(), week: None, projects: snap.stats.day.clone(), waited: secs, asked }
+    }
+
+    /// The last seven days, today included.
+    pub fn week(snap: &Snapshot, waited: &Waited) -> Day {
+        let now = Local::now();
+        let (date, today) = (now.date_naive(), transcript::day(now.with_timezone(&Utc)));
+        let first = today - DAYS + 1;
+        let mut done = [0; DAYS as usize];
+        for (day, n) in snap.stats.done.iter().filter(|(d, _)| (first..=today).contains(d)) {
+            done[(day - first) as usize] = *n;
+        }
+        let known_from = (waited.since > first).then(|| date - chrono::Duration::days((today - waited.since).max(0)));
+        let (waited, asked) = (first..=today).map(|d| waited.on(d)).fold((0.0, 0), |sum, d| (sum.0 + d.0, sum.1 + d.1));
+        Day { date, week: Some(Week { done, known_from }), projects: snap.stats.week_work.clone(), waited, asked }
     }
 
     pub fn done(&self) -> u32 {
@@ -105,20 +143,31 @@ impl Day {
     }
 
     pub fn date_text(&self, lang: Lang) -> String {
-        const DAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
+        if self.week.is_some() {
+            let first = self.date - chrono::Duration::days(DAYS - 1);
+            return match lang {
+                Lang::Ko => format!("{}월 {}일 ~ {}월 {}일", first.month(), first.day(), self.date.month(), self.date.day()),
+                Lang::En => format!("{} – {}", first.format("%B %-d"), self.date.format("%B %-d")),
+            };
+        }
         match lang {
-            Lang::Ko => format!("{}월 {}일 {}요일", self.date.month(), self.date.day(), DAYS[self.date.weekday().num_days_from_monday() as usize]),
+            Lang::Ko => format!("{}월 {}일 {}요일", self.date.month(), self.date.day(), weekday(self.date, lang)),
             Lang::En => self.date.format("%A, %B %-d").to_string(),
         }
     }
 
     pub fn headline(&self, lang: Lang) -> String {
-        match (self.done(), lang) {
-            (0, Lang::Ko) => "아직 끝난 일이 없어요".into(),
-            (n, Lang::Ko) => format!("오늘 일 {n}개를 끝냈어요"),
-            (0, Lang::En) => "Nothing finished yet".into(),
-            (1, Lang::En) => "One piece of work got done today".into(),
-            (n, Lang::En) => format!("{n} pieces of work got done today"),
+        match (self.done(), self.week.is_some(), lang) {
+            (0, false, Lang::Ko) => "아직 끝난 일이 없어요".into(),
+            (0, true, Lang::Ko) => "7일 동안 끝난 일이 없어요".into(),
+            (n, false, Lang::Ko) => format!("오늘 일 {n}개를 끝냈어요"),
+            (n, true, Lang::Ko) => format!("7일 동안 일 {n}개를 끝냈어요"),
+            (0, false, Lang::En) => "Nothing finished yet".into(),
+            (0, true, Lang::En) => "Nothing finished in 7 days".into(),
+            (1, false, Lang::En) => "One piece of work got done today".into(),
+            (1, true, Lang::En) => "One piece of work got done in 7 days".into(),
+            (n, false, Lang::En) => format!("{n} pieces of work got done today"),
+            (n, true, Lang::En) => format!("{n} pieces of work got done in 7 days"),
         }
     }
 
@@ -128,28 +177,41 @@ impl Day {
         if let Some(p) = self.projects.first().filter(|_| names) {
             out.push((tr(lang, "가장 바빴던 프로젝트", "Busiest project").into(), p.name.clone()));
         }
-        let asked = match (self.asked, lang) {
-            (0, _) => String::new(),
-            (n, Lang::Ko) => format!(" (질문 {n}번)"),
-            (1, Lang::En) => " (1 question)".into(),
-            (n, Lang::En) => format!(" ({n} questions)"),
+        let known_from = self.week.and_then(|w| w.known_from);
+        let more = match (known_from, self.asked, lang) {
+            (Some(from), _, Lang::Ko) => format!(" ({}/{}부터)", from.month(), from.day()),
+            (Some(from), _, Lang::En) => format!(" (since {})", from.format("%b %-d")),
+            (None, 0, _) => String::new(),
+            (None, n, Lang::Ko) => format!(" (질문 {n}번)"),
+            (None, 1, Lang::En) => " (1 question)".into(),
+            (None, n, Lang::En) => format!(" ({n} questions)"),
         };
-        out.push((tr(lang, "나를 기다린 시간", "Time they waited for you").into(), format!("{}{asked}", long(self.waited, lang))));
+        out.push((tr(lang, "나를 기다린 시간", "Time they waited for you").into(), format!("{}{more}", long(self.waited, lang))));
         out
     }
 
-    /// One evening's notice. `None` on a day without work.
+    /// One evening's notice. `None` if nothing got done.
     pub fn note(&self, lang: Lang) -> Option<Note> {
         if self.done() == 0 {
             return None;
         }
         let busy = self.projects.first().map(|p| p.name.as_str()).unwrap_or_default();
         let waited = long(self.waited, lang);
-        let body = match lang {
-            Lang::Ko => format!("{busy}에서 가장 바빴고, 나를 {waited} 기다렸어요. 누르면 난롯가에서 하루를 볼 수 있어요"),
-            Lang::En => format!("Busiest in {busy}, and they waited for you for {waited}. Click to see the day by the fire"),
+        let (title, opens, body) = match (self.week, lang) {
+            (None, Lang::Ko) => ("오늘 하루", HERE, format!("{busy}에서 가장 바빴고, 나를 {waited} 기다렸어요. 누르면 난롯가에서 하루를 볼 수 있어요")),
+            (None, Lang::En) => ("Your day", HERE, format!("Busiest in {busy}, and they waited for you for {waited}. Click to see the day by the fire")),
+            // The first week would tell too little about the waiting.
+            (Some(Week { known_from: Some(_), .. }), Lang::Ko) => ("한 주 돌아보기", WEEK, format!("{busy}에서 가장 바빴어요. 누르면 난롯가에서 한 주를 볼 수 있어요")),
+            (Some(Week { known_from: Some(_), .. }), Lang::En) => ("Your week", WEEK, format!("Busiest in {busy}. Click to see the week by the fire")),
+            (Some(_), Lang::Ko) => ("한 주 돌아보기", WEEK, format!("{busy}에서 가장 바빴고, 나를 {waited} 기다렸어요. 누르면 난롯가에서 한 주를 볼 수 있어요")),
+            (Some(_), Lang::En) => ("Your week", WEEK, format!("Busiest in {busy}, and they waited for you for {waited}. Click to see the week by the fire")),
         };
-        Some(Note { id: "day".into(), title: tr(lang, "오늘 하루", "Your day").into(), subtitle: self.headline(lang), body, opens: HERE.into() })
+        Some(Note { id: "day".into(), title: title.into(), subtitle: self.headline(lang), body, opens: opens.into() })
+    }
+
+    /// Height of the picture in points.
+    pub fn high(&self) -> f64 {
+        if self.week.is_some() { HIGH + WEEK_HIGH } else { HIGH }
     }
 
     /// The room in the evening with everyone who worked today, and the numbers below it. `None` for a
@@ -158,7 +220,7 @@ impl Day {
         let guests: Vec<Guest> = self.projects.iter().map(|p| Guest { figure: figure(&p.name), place: if p.done > 0 { Place::Done } else { Place::Rests } }).collect();
         // The first is the busiest and sits in the middle, by the fire's side of the window.
         let room = room::draw(&guests, CELLS, decor, 1);
-        let picture = Board::new().paint(WIDE, HIGH, 2.0, |p| self.paint(p, &room, lang, names));
+        let picture = Board::new().paint(WIDE, self.high(), 2.0, |p| self.paint(p, &room, lang, names));
         // Nothing of it is see-through, so the colors are as they should be.
         Image { rgba: picture.rgba.into_iter().flatten().collect(), w: picture.w, h: picture.h }
     }
@@ -166,7 +228,7 @@ impl Day {
     fn paint(&self, p: &Painter, room: &Image, lang: Lang, names: bool) {
         let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
         let bold = |size| FontId::new(size, FontFamily::Name("bold".into()));
-        p.rect_filled(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDE as f32, HIGH as f32)), 0.0, ink(BG));
+        p.rect_filled(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDE as f32, self.high() as f32)), 0.0, ink(BG));
         for y in 0..room.h {
             let row = &room.rgba[y * room.w * 4..(y + 1) * room.w * 4];
             let mut x = 0;
@@ -205,7 +267,33 @@ impl Day {
             p.text(pos2(right, y), Align2::RIGHT_CENTER, w.done.to_string(), bold(14.0), ink(TEXT));
             y += 27.0;
         }
+        // The days, with a stack of pixels for what got done.
+        let Some(week) = self.week else { return };
+        let most = week.done.iter().copied().max().unwrap_or(0).max(1);
+        let step = (right - left) / DAYS as f32;
+        for (i, done) in week.done.into_iter().enumerate() {
+            let middle = left + step * (i as f32 + 0.5);
+            let lit = (done * STACK).div_ceil(most);
+            for row in 0..STACK {
+                for k in 0..6 {
+                    let at = pos2(middle - 32.0 + k as f32 * 11.0, HIGH as f32 + 8.0 + (STACK - 1 - row) as f32 * 11.0);
+                    p.rect_filled(Rect::from_min_size(at, vec2(8.0, 8.0)), 1.0, ink(if row < lit { GOLD } else { TRACK }));
+                }
+            }
+            let y = HIGH as f32 + 8.0 + STACK as f32 * 11.0 + 14.0;
+            let date = self.date - chrono::Duration::days(DAYS - 1 - i as i64);
+            p.text(pos2(middle - 4.0, y), Align2::RIGHT_CENTER, weekday(date, lang), FontId::proportional(14.0), ink(DIM));
+            p.text(pos2(middle + 4.0, y), Align2::LEFT_CENTER, done.to_string(), bold(14.0), ink(TEXT));
+        }
     }
+}
+
+fn weekday(date: NaiveDate, lang: Lang) -> &'static str {
+    let names = match lang {
+        Lang::Ko => ["월", "화", "수", "목", "금", "토", "일"],
+        Lang::En => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    };
+    names[date.weekday().num_days_from_monday() as usize]
 }
 
 /// Cut with "…" where it does not fit.
@@ -222,30 +310,41 @@ const CELL: f32 = 5.0;
 pub const WIDE: f64 = 800.0;
 pub const HIGH: f64 = 382.0;
 const SIDE: f32 = 32.0;
+/// What the picture of a week has below that of a day: a stack of pixels for each day.
+const WEEK_HIGH: f64 = 106.0;
+const STACK: u32 = 5;
 
-/// What a click on the notification opens: the page with the day.
+/// What a click on the notification opens: the page with the day, or with the week.
 const HERE: &str = "dotcrew:day";
-static WANTED: AtomicBool = AtomicBool::new(false);
+const WEEK: &str = "dotcrew:week";
+static WANTED: AtomicU8 = AtomicU8::new(0);
 
 /// `false` if this is not ours to open.
 pub fn open(what: &str) -> bool {
-    if what == HERE {
-        WANTED.store(true, Ordering::Relaxed);
-        crate::menubar::show_app();
-    }
-    what == HERE
+    let wanted = match what {
+        HERE => 1,
+        WEEK => 2,
+        _ => return false,
+    };
+    WANTED.store(wanted, Ordering::Relaxed);
+    crate::menubar::show_app();
+    true
 }
 
-/// Once for each click.
-pub fn take_wanted() -> bool {
-    WANTED.swap(false, Ordering::Relaxed)
+/// Once for each click: whether it is the week.
+pub fn take_wanted() -> Option<bool> {
+    match WANTED.swap(0, Ordering::Relaxed) {
+        0 => None,
+        n => Some(n == 2),
+    }
 }
 
 /// Puts the picture into the person's own folder for pictures. A second one of the same day replaces the first.
-pub fn save(image: &Image, date: NaiveDate) -> Result<std::path::PathBuf, String> {
+pub fn save(image: &Image, day: &Day) -> Result<std::path::PathBuf, String> {
     let dir = dirs::picture_dir().or_else(dirs::home_dir).ok_or("no folder for pictures")?.join("DotCrew");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("DotCrew {date}.png"));
+    let first = if day.week.is_some() { format!("{} ~ ", day.date - chrono::Duration::days(DAYS - 1)) } else { String::new() };
+    let file = dir.join(format!("DotCrew {first}{}.png", day.date));
     std::fs::write(&file, crate::pixels::png(image).ok_or("png")?).map_err(|e| e.to_string())?;
     Ok(file)
 }
@@ -257,6 +356,17 @@ pub fn demo() -> (Vec<Worked>, Waited) {
     (projects, Waited { day: transcript::day(Utc::now()), secs: 24.0 * 60.0, asked: 7, ..Default::default() })
 }
 
+/// The made-up week that ends with the made-up day.
+#[cfg(any(test, debug_assertions))]
+pub fn demo_week(stats: &mut crate::monitor::Stats, waited: &mut Waited) {
+    let today = transcript::day(Utc::now());
+    let work = |name: &str, done, hours: f64| Worked { name: name.into(), done, secs: hours * 3600.0 };
+    stats.week_work = vec![work("payment-server", 31, 11.2), work("mobile-app", 24, 8.4), work("blog", 9, 2.6), work("docs", 6, 1.4), work("runcat-snowfall", 2, 0.4)];
+    stats.done = [11, 6, 14, 9, 3, 11, 18].into_iter().enumerate().map(|(i, n)| (today - DAYS + 1 + i as i64, n)).collect();
+    waited.since = today - DAYS;
+    waited.before = (1..DAYS).map(|d| (today - d, (1500.0 + 300.0 * d as f64, 6))).collect();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,7 +374,7 @@ mod tests {
 
     fn day() -> Day {
         let (projects, waited) = demo();
-        Day { date: NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(), projects, waited: waited.secs, asked: waited.asked }
+        Day { date: NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(), week: None, projects, waited: waited.secs, asked: waited.asked }
     }
 
     #[test]
@@ -277,6 +387,27 @@ mod tests {
         let quiet = Day { projects: vec![], ..d.clone() };
         assert!(quiet.note(Lang::Ko).is_none(), "a day off is no news");
         assert!(!d.facts(Lang::En, false).iter().any(|f| f.1.contains("payment")), "names can stay out");
+    }
+
+    #[test]
+    fn the_week_adds_up() {
+        let mut snap = Snapshot::default();
+        let mut waited = demo().1;
+        demo_week(&mut snap.stats, &mut waited);
+        snap.stats.done.push((transcript::day(Utc::now()) - DAYS, 99));
+        let w = Day::week(&snap, &waited);
+        let days = w.week.unwrap();
+        assert_eq!((w.done(), days.done.iter().sum::<u32>(), days.known_from), (72, 72, None), "eight days ago is over");
+        assert_eq!((w.waited, w.asked), (24.0 * 60.0 + 6.0 * 1500.0 + 21.0 * 300.0, 43));
+        assert_eq!(w.note(Lang::Ko).unwrap().opens, WEEK);
+        let w = Day { date: NaiveDate::from_ymd_opt(2026, 12, 27).unwrap(), ..w };
+        assert_eq!((w.date_text(Lang::Ko).as_str(), w.headline(Lang::Ko).as_str()), ("12월 21일 ~ 12월 27일", "7일 동안 일 72개를 끝냈어요"));
+        assert_eq!(w.picture(Lang::En, true, Decor::default(), |_| 7).h, 976);
+        // An older version kept only today.
+        let new = Day::week(&snap, &Waited { since: transcript::day(Utc::now()), before: BTreeMap::new(), ..waited });
+        assert_eq!((new.week.unwrap().known_from, new.asked), (Some(new.date), 7));
+        assert!(!new.note(Lang::Ko).unwrap().body.contains("기다렸"), "too little is known");
+        assert!(new.facts(Lang::Ko, true).last().unwrap().1.ends_with("부터)"));
     }
 
     #[test]
@@ -299,6 +430,10 @@ mod tests {
         w.look(&look(902, 0));
         w.look(&look(86_400, 1));
         assert_eq!((w.secs, w.asked), (0.0, 1), "a new day");
+        let yesterday = w.day - 1;
+        assert_eq!((w.on(yesterday), w.since), ((4.0, 2), yesterday), "kept for the week");
+        w.look(&look(8 * 86_400, 0));
+        assert!(!w.before.contains_key(&yesterday), "and then forgotten");
         let kept: Waited = serde_json::from_str(&serde_json::to_string(&Waited { secs: 9.0, asked: 3, day: 5, ..w }).unwrap()).unwrap();
         assert_eq!((kept.day, kept.secs, kept.asked), (5, 9.0, 3));
     }

@@ -296,6 +296,10 @@ pub fn current() -> Model {
         if let Some(at) = demo.to_str().and_then(|d| d.strip_prefix("ask")) {
             crate::ask::demo_all(&mut snap.sessions, at.parse().ok(), ko);
         }
+        // The three moments of the moving picture on the web page: at work, a question, allowed.
+        if let Some(moment) = demo.to_str().and_then(|d| d.strip_prefix("story")) {
+            snap.sessions = crate::monitor::demo_story(moment, ko);
+        }
         update = (demo == "update").then(Update::demo);
     }
     let figure = |p: &str| crate::monitor::figure_of(&settings.figures, p);

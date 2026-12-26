@@ -14,7 +14,7 @@ use crate::notify;
 use crate::pixels::{self, Counts, Lights, Pixel};
 use crate::prices::CHECKED_ON;
 use crate::services::{self, Metrics};
-use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, SOUNDS};
+use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Settings, Tell, SOUNDS};
 use crate::theme::*;
 use crate::ui::{amounts, bold, card, cost_text, load_color, model_name, pixel_bar, progress_bar, section_title};
 use egui::{Align, Align2, CornerRadius, FontId, Layout, RichText, Sense, Vec2};
@@ -74,6 +74,33 @@ fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui
     ui.add_space(4.0);
     c
 }
+
+/// How much of a notification a project gets.
+fn tell_choice(ui: &mut egui::Ui, project: &str, tell: &mut Tell, lang: Lang) -> bool {
+    let mut c = false;
+    egui::ComboBox::from_id_salt(("tell", project)).selected_text(tell.name(lang)).show_ui(ui, |ui| {
+        for choice in Tell::ALL {
+            c |= ui.selectable_value(tell, choice, choice.name(lang)).changed();
+        }
+    });
+    c
+}
+
+/// The projects to choose notifications for: those with a choice already, then the ones of this week.
+fn projects(settings: &Settings, snap: &Snapshot) -> Vec<String> {
+    let mut out: Vec<String> = settings.tell_projects.keys().cloned().collect();
+    out.sort();
+    let open = snap.sessions.iter().map(|s| &s.project_name);
+    for name in open.chain(snap.stats.projects.iter().map(|p| &p.name)) {
+        if out.len() < MOST_PROJECTS && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// More would make the page too long. The others can be chosen for in the list of sessions.
+const MOST_PROJECTS: usize = 8;
 
 impl DeckApp {
     pub fn usage_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
@@ -268,10 +295,19 @@ impl DeckApp {
     fn day_part(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let lang = self.settings.language;
         let decor = self.decor();
-        let now = (self.day(snap), lang, self.settings.day_names, decor);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let before = self.show_week;
+            ui.selectable_value(&mut self.show_week, false, tr(lang, "오늘", "Today"));
+            ui.selectable_value(&mut self.show_week, true, tr(lang, "최근 7일", "Last 7 days"));
+            if self.show_week != before {
+                self.day_saved = None;
+            }
+        });
+        let now = (if self.show_week { self.week(snap) } else { self.day(snap) }, lang, self.settings.day_names, decor);
         // Whole minutes are enough: every new look at the sessions moves the seconds a little.
         let same = |a: &Day, b: &Day| {
-            let short = |d: &Day| (d.date, d.done(), d.asked, (d.waited / 60.0) as u64, d.projects.iter().map(|p| (p.name.clone(), (p.secs / 60.0) as u64)).collect::<Vec<_>>());
+            let short = |d: &Day| (d.date, d.week, d.done(), d.asked, (d.waited / 60.0) as u64, d.projects.iter().map(|p| (p.name.clone(), (p.secs / 60.0) as u64)).collect::<Vec<_>>());
             short(a) == short(b)
         };
         if self.day_shown.as_ref().is_none_or(|((d, l, n, s), _)| !same(d, &now.0) || (*l, *n, *s) != (now.1, now.2, now.3)) {
@@ -283,14 +319,14 @@ impl DeckApp {
         let Some(((day, ..), tex)) = &self.day_shown else { return };
         let day = day.clone();
         let wide = ui.available_width().min(day::WIDE as f32);
-        let picture = egui::Image::new((tex.id(), Vec2::new(wide, wide * (day::HIGH / day::WIDE) as f32))).corner_radius(10);
-        ui.add_space(12.0);
+        let picture = egui::Image::new((tex.id(), Vec2::new(wide, wide * (day.high() / day::WIDE) as f32))).corner_radius(10);
+        ui.add_space(6.0);
         ui.add(picture).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{}. {}", day.date_text(lang), day.headline(lang))));
         ui.add_space(4.0);
         let mut names = self.settings.day_names;
         ui.horizontal(|ui| {
             if ui.button(tr(lang, "그림으로 저장", "Save as a picture")).clicked() {
-                let saved = day::save(&day.picture(lang, names, decor, |p| self.figure_of(p)), day.date);
+                let saved = day::save(&day.picture(lang, names, decor, |p| self.figure_of(p)), &day);
                 if let Ok(file) = &saved {
                     services::show_file(file);
                 }
@@ -650,7 +686,7 @@ impl DeckApp {
         }
     }
 
-    pub fn settings_tab(&mut self, ui: &mut egui::Ui) {
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         // The person may switch notifications on or off in System Settings while this page is open.
         let now = ui.input(|i| i.time);
         if now >= self.next_access_check {
@@ -675,6 +711,7 @@ impl DeckApp {
         let openers = self.openers.clone();
         let key_taken = self.keys.is_taken();
         let mut show_guide = false;
+        let projects = projects(&self.settings, snap);
         let s = &mut self.settings;
         let switch = |ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str| row(ui, title, sub, |ui| ui.checkbox(value, "").changed());
         ui.columns(2, |cols| {
@@ -802,6 +839,7 @@ impl DeckApp {
                 changed |= switch(ui, &mut s.tell_day, tr(lang, "저녁에 하루 돌아보기", "Look back at the day in the evening"), tr(lang, "오늘 끝낸 일과 나를 기다린 시간을 한 번 알려 줘요", "Tells once what got done and how long they waited for you"));
                 if s.tell_day {
                     changed |= row(ui, tr(lang, "알려 줄 시각", "At"), "", |ui| ui.add(egui::DragValue::new(&mut s.day_hour).range(15..=23).suffix(tr(lang, "시", ":00"))).changed());
+                    changed |= switch(ui, &mut s.tell_week, tr(lang, "일요일엔 한 주 돌아보기", "On Sunday, look back at the week"), tr(lang, "하루 대신 지난 7일을 알려 줘요", "Tells about the last 7 days in place of the day"));
                 }
                 for (id, title, value) in [
                     ("sound_turn", tr(lang, "내 차례 소리", "Sound for my turn"), &mut s.sound_turn),
@@ -833,6 +871,20 @@ impl DeckApp {
                         ui.label(RichText::new(tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time")).color(WARN).size(11.0));
                     }
                 }
+            });
+            cols[1].add_space(10.0);
+            card(&mut cols[1], |ui| {
+                section_title(ui, tr(lang, "프로젝트별 알림", "Notifications by project"));
+                ui.label(RichText::new(tr(lang, here("목록과 메뉴 막대에는 그대로 보여요", "목록과 시계 옆 아이콘에는 그대로 보여요"), here("Shown in the list and the menu bar either way", "Shown in the list and next to the clock either way"))).color(FAINT).size(11.0));
+                ui.add_space(4.0);
+                for name in &projects {
+                    let mut tell = s.tell(name);
+                    if row(ui, name, "", |ui| tell_choice(ui, name, &mut tell, lang)) {
+                        s.tell_projects.insert(name.clone(), tell);
+                        changed = true;
+                    }
+                }
+                changed |= row(ui, tr(lang, "그 밖의 프로젝트", "All other projects"), tr(lang, "따로 고르지 않은 프로젝트와 새 프로젝트", "New ones, and those you have not chosen for"), |ui| tell_choice(ui, "", &mut s.tell_others, lang));
             });
             cols[1].add_space(10.0);
             card(&mut cols[1], |ui| {

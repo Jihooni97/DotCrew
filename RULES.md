@@ -157,8 +157,11 @@ quiet, not that it hangs, because nobody can know that from outside.
 - The agents' time is the time between the entries of a turn. A gap of more than ten minutes does not count: it
   was a question, or the computer slept. The project with the most time is the busiest one.
 - How long the agents waited is what the app itself has seen while it ran. Two that wait at the same time count
-  once. It is kept over a restart, for this day only.
+  once. It is kept over a restart, and for seven days.
 - The notice comes once a day, at the chosen hour or later, unless nothing got done or it is quiet time.
+- The week is the last seven days, today included. On Sunday, which makes that Monday to Sunday, the notice tells
+  about the week in place of the day; a switch turns that off. Versions up to 0.1.13 forgot at midnight how long
+  the agents had waited, so the first week says from which day on it is known, and its notice leaves it out.
 
 ## Permission questions (`src/ask.rs`)
 
@@ -261,6 +264,10 @@ DotCrew reads no login data.
 Every question, error and finished turn is told once. Finished turns only if they took longer than the
 chosen time and the person did not stop them. Nothing is told that was there when the app started, and
 no result older than a minute.
+
+A project can have its notifications with sound, without sound, or not at all; one setting is for all the projects
+without a choice of their own. What was held back counts as told. The list, the menu bar and the card show
+every project either way, and notices about limits, the day and new versions do not belong to a project.
 
 - A click opens the project with the chosen program, or the Claude app for Cowork. If the folder has gone,
   DotCrew itself comes to the front.

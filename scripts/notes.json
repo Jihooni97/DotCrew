@@ -1,23 +1,23 @@
 {
-  "version": "0.1.13",
+  "version": "0.1.14",
   "mac": {
     "ko": [
-      "비밀번호 관리 앱이 숨긴 비밀번호는 클립보드 히스토리에 저장하지 않아요",
-      "전에 저장된 비밀번호가 있을 수 있어요. 클립보드 히스토리를 켜고 썼다면 도구에서 \"전체 삭제\"를 눌러 주세요"
+      "프로젝트마다 알림을 소리까지, 소리 없이, 안 함 중에 골라요",
+      "최근 7일을 난롯가 그림 한 장으로 돌아보고, 일요일 저녁에 알려줘요"
     ],
     "en": [
-      "The clipboard history no longer saves passwords that a password manager hides",
-      "If you had the clipboard history on, passwords may have been saved before: click \"Clear all\" in Tools"
+      "Choose for each project: notifications with sound, without sound, or none",
+      "Look back at the last 7 days in one picture, with a notice on Sunday evening"
     ]
   },
   "windows": {
     "ko": [
-      "비밀번호 관리 앱이 숨긴 비밀번호는 클립보드 히스토리에 저장하지 않아요",
-      "전에 저장된 비밀번호가 있을 수 있어요. 클립보드 히스토리를 켜고 썼다면 도구에서 \"전체 삭제\"를 눌러 주세요"
+      "프로젝트마다 알림을 소리까지, 소리 없이, 안 함 중에 골라요",
+      "최근 7일을 난롯가 그림 한 장으로 돌아보고, 일요일 저녁에 알려줘요"
     ],
     "en": [
-      "The clipboard history no longer saves passwords that a password manager hides",
-      "If you had the clipboard history on, passwords may have been saved before: click \"Clear all\" in Tools"
+      "Choose for each project: notifications with sound, without sound, or none",
+      "Look back at the last 7 days in one picture, with a notice on Sunday evening"
     ]
   }
 }
