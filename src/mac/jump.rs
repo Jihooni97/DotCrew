@@ -33,18 +33,27 @@ fn parse(list: &str) -> HashMap<u32, Process> {
     list.lines().filter_map(line).collect()
 }
 
-/// The app that started this process: "/Applications/iTerm.app". Helpers inside of it count as the app.
-fn app_of(all: &HashMap<u32, Process>, pid: u32) -> Option<&str> {
-    let mut at = all.get(&pid)?.parent;
+/// The apps above this process, the closest first: "/Applications/iTerm.app". Helpers inside of one count as it.
+fn apps_of(all: &HashMap<u32, Process>, pid: u32) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut at = pid;
     // Longer than any real line of parents.
     for _ in 0..40 {
-        let p = all.get(&at)?;
-        if let Some(end) = p.program.find(".app/Contents/") {
-            return Some(&p.program[..end + 4]);
+        let Some(p) = all.get(&at).and_then(|p| all.get(&p.parent).inspect(|_| at = p.parent)) else { break };
+        // Codex comes in an app of its own, also when it runs in a terminal.
+        if let Some(end) = p.program.find(".app/Contents/").filter(|_| !p.program.ends_with("/codex")) {
+            let app = &p.program[..end + 4];
+            if out.last() != Some(&app) {
+                out.push(app);
+            }
         }
-        at = p.parent;
     }
-    None
+    out
+}
+
+/// The app that started this process.
+fn app_of(all: &HashMap<u32, Process>, pid: u32) -> Option<&str> {
+    apps_of(all, pid).first().copied()
 }
 
 fn name_of(app: &str) -> String {
@@ -54,6 +63,33 @@ fn name_of(app: &str) -> String {
 pub fn hosts(pids: &[u32]) -> HashMap<u32, Host> {
     let all = processes();
     pids.iter().filter_map(|pid| Some((*pid, Host::new(*pid, &name_of(app_of(&all, *pid)?))))).collect()
+}
+
+/// The apps around these processes that a person can bring to the front.
+pub fn places(pids: &[u32]) -> Vec<String> {
+    let all = processes();
+    // The closest can be one without a window, such as Python.
+    let mut out: Vec<String> = pids.iter().flat_map(|p| apps_of(&all, *p)).map(String::from).collect();
+    out.sort();
+    out.dedup();
+    objc2::rc::autoreleasepool(|_| {
+        let running = objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications();
+        let shown: Vec<String> = running
+            .iter()
+            .filter(|a| a.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular)
+            .filter_map(|a| Some(a.bundleURL()?.path()?.to_string()))
+            .collect();
+        out.retain(|a| shown.contains(a));
+    });
+    out
+}
+
+/// The app that the person uses now, in the same words.
+pub fn front() -> Option<String> {
+    objc2::rc::autoreleasepool(|_| {
+        let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        Some(app.bundleURL()?.path()?.to_string())
+    })
 }
 
 const TERMINAL: &str = r#"on run argv
@@ -147,6 +183,9 @@ mod tests {
   503   502 ttys004  /Users/me/a b/claude.app/Contents/MacOS/claude
   600     1 ??       tmux
   601   600 ttys009  claude
+  700   402 ttys003  /opt/Python.app/Contents/MacOS/Python
+  701   700 ttys003  /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex
+  702   701 ttys003  /bin/zsh
 ";
 
     #[test]
@@ -157,6 +196,8 @@ mod tests {
         // The agent itself can be an app as well.
         assert_eq!(app_of(&all, 503), Some("/Applications/Visual Studio Code.app"));
         assert_eq!((app_of(&all, 601), app_of(&all, 7)), (None, None), "no window belongs to tmux");
+        // From the hook of a Codex that somebody started in a terminal.
+        assert_eq!(apps_of(&all, 702), ["/opt/Python.app", "/System/Applications/Utilities/Terminal.app"]);
         assert!(processes().contains_key(&std::process::id()));
     }
 

@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleWindow, SetConsoleCtrlHandler};
 use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GA_ROOTOWNER, GW_OWNER, SW_RESTORE,
+    EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GA_ROOTOWNER, GW_OWNER, SW_RESTORE,
 };
 
 fn processes() -> System {
@@ -102,6 +102,27 @@ fn find(pid: u32) -> Option<HWND> {
     let line = above(&processes(), pid);
     // In an editor the console belongs to a part of it without a window.
     console_window(pid).or_else(|| line.iter().filter(|(_, n)| !n.eq_ignore_ascii_case("explorer")).find_map(|(pid, _)| window_of(*pid)))
+}
+
+fn owner(window: HWND) -> Option<String> {
+    let mut pid = 0;
+    // SAFETY: a plain call; a window that has gone by now has no owner.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    (pid != 0).then(|| pid.to_string())
+}
+
+/// The programs whose windows show these processes, by their numbers.
+pub fn places(pids: &[u32]) -> Vec<String> {
+    let mut out: Vec<String> = pids.iter().filter_map(|p| find(*p)).filter_map(owner).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The program that the person uses now, in the same words.
+pub fn front() -> Option<String> {
+    // SAFETY: a plain call without arguments.
+    owner(unsafe { GetForegroundWindow() })
 }
 
 /// Brings the window of this process to the front. `false` if there is none.
