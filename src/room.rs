@@ -220,12 +220,13 @@ pub fn draw(guests: &[Guest], w: usize, decor: Decor, tick: u64) -> Image {
                 c.fill(x - 2, 14, 13, 8, LIGHT);
                 c.fill(x + 3, 23, 3, 1, LIGHT);
                 c.fill(x + 4, 24, 1, 1, LIGHT);
-                // One of the crew, a bell, and a tick.
+                // One of the crew, an arrow, a bell, a tick, and two lines of a talk.
                 let sign = match scene {
                     Scene::Sessions => ["b.....b", ".bbbbb.", "bb.b.bb", "bbbbbbb", ".b...b."],
                     Scene::Icon => ["...b...", "...b...", ".bbbbb.", "..bbb..", "...b..."],
                     Scene::Notes => ["..bbb..", ".bbbbb.", ".bbbbb.", "bbbbbbb", "...b..."],
                     Scene::Answers => ["......b", ".....bb", "b...bb.", "bb.bb..", ".bbb..."],
+                    Scene::Chat => ["bbbbb..", "bbbbb..", ".......", "..bbbbb", "..bbbbb"],
                 };
                 c.map(x + 1, 15, &sign, |_| WOOD_LIGHT);
             }

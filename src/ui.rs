@@ -7,7 +7,7 @@ use crate::menubar;
 use crate::accounts::{Accounts, Login};
 use crate::crew::{self, Pose};
 use crate::install::{Step, Trouble};
-use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Agent, Session, Snapshot};
+use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
 use crate::notify;
 use crate::past::{Finding, Past};
 use crate::room::{self, Decor, Guest, Place, Season};
@@ -1272,9 +1272,7 @@ impl DeckApp {
 
     /// A field for what this session is to do next, or what became of it. Nothing if the session cannot take it.
     fn next_task(&mut self, ui: &mut egui::Ui, s: &Session) {
-        // Sessions inside of a Linux read the settings of Claude Code there.
-        let may = s.agent == Agent::Claude && s.open && !crate::wsl::is_inside(&s.key) && s.project_path != services::CLAUDE_APP;
-        if !self.settings.send_tasks || !may {
+        if !self.settings.send_tasks || !crate::guide::takes_words(s) {
             return;
         }
         let busy = s.status == Status::Working;
