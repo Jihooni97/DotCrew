@@ -55,7 +55,8 @@ is all it does over the network itself, and a switch in the settings turns it of
 
 ## Install
 
-For Macs with an Apple chip (M1 or later) and macOS 11 or later.
+For Macs with an Apple chip (M1 or later) and macOS 11 or later. This is an early version: it was tried on
+macOS 27. If something is wrong on an older one, please [tell us](https://github.com/Jihooni97/DotCrew/issues).
 
 1. Download the `.dmg` file from the [newest release](https://github.com/Jihooni97/DotCrew/releases/latest).
 2. Open it and drag DotCrew onto the Applications folder. Do not start it from inside the DMG window.

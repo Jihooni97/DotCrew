@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/Jihooni97/DotCrew/releases/latest"><strong>↓ Mac용 DMG 다운로드</strong></a> &nbsp;&nbsp;|&nbsp;&nbsp; <a href="https://jihooni97.github.io/DotCrew/#windows"><strong>↓ Windows 시험판 설치 파일 받기</strong></a><br>
-  <sub>Mac은 Apple 칩(M1 이후), macOS 11 이상이 필요해요.</sub>
+  <sub>Mac은 Apple 칩(M1 이후), macOS 11 이상이 필요해요.<br>초기 버전이에요. macOS 27에서 확인했고, 더 오래된 macOS에서 문제가 있으면 <a href="https://github.com/Jihooni97/DotCrew/issues">알려 주세요</a>.</sub>
 </p>
 
 ## 10초로 보는 DotCrew
