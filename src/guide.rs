@@ -115,6 +115,7 @@ impl DeckApp {
         self.send_error = if self.shot_path.is_some() { None } else { crate::send::set(on).err() };
         if self.send_error.is_none() {
             self.settings.send_tasks = on;
+            self.lines.halt_all();
             if self.shot_path.is_none() {
                 self.outbox = Default::default();
                 if on {

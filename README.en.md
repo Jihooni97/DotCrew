@@ -41,8 +41,8 @@
 - **Every session as a chat**: click one to read what was said, what the agent did and which lines it changed.
   One more click shows every file that the session has changed. Links open with a click, and a button copies an
   answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A
-  message begins at once, or when the current work is done. Words you send often can be kept, and go out with
-  one click. Codex sessions can only be read.
+  message begins at once. While the session works, your messages line up, and the next one goes out each time a
+  task has ended well. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
@@ -54,7 +54,7 @@
 DotCrew reads the transcripts that the agents write on your computer. It sends nothing about you or
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
 agents' own commands (`claude auth status`, `codex login status`). It answers an agent or gives it
-a task only if you turned that on in the settings, and only when you click.
+a task only if you turned that on in the settings, and only what you have clicked or put into the queue yourself.
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
@@ -143,7 +143,10 @@ runs inside of Claude Code, into `~/.claude/skills/dotcrew`. A session with this
 there are words for it in DotCrew's folder, and takes them.
 
 - Claude takes your words as if you had typed them in the terminal. It still asks for each permission that it needs.
-- If the session is at work or has a question open, it begins after that. What you have typed in the terminal stays.
+- If the session is at work or has a question open, your words join the queue of next tasks. Each time one has ended
+  well, the next goes out. The window can be closed, but DotCrew has to run. What you have typed in the terminal stays.
+- The queue halts after an error, when you stop the agent, when more than 90% of a limit is used, and when DotCrew was
+  closed. "Go on" starts it again. The limit is only known if Claude's limits are turned on in the settings.
 - If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes
   them once you have said something where it is open.
 - Commands that start with `/`, such as `/clear`, only work where the session is open.
