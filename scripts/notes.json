@@ -1,23 +1,23 @@
 {
-  "version": "0.1.17",
+  "version": "0.1.18",
   "mac": {
     "ko": [
-      "처음 안내가 움직이는 그림으로 카드 열기, 알림, 답하기를 보여줘요",
-      "설정에서 처음 안내 다시 보기를 누르면 볼 수 있어요"
+      "Codex의 허락 요청도 카드와 창에서 허락하거나 거절할 수 있어요",
+      "설정에서 “Codex도 여기서 허락하기”를 켜고, Codex에서 훅을 한 번 믿는다고 해 주세요"
     ],
     "en": [
-      "The first steps show with moving pictures how to open the card, what a notification looks like, and how to answer",
-      "To see them again, click “Show me around again” in the settings"
+      "Allow or deny Codex's permission requests on the card and in the window as well",
+      "Switch on “Allow for Codex here as well” in the settings, and trust the hook once in Codex"
     ]
   },
   "windows": {
     "ko": [
-      "처음 안내가 움직이는 그림으로 카드 열기, 알림, 답하기를 보여줘요",
-      "설정에서 처음 안내 다시 보기를 누르면 볼 수 있어요"
+      "Codex의 허락 요청도 카드와 창에서 허락하거나 거절할 수 있어요",
+      "설정에서 “Codex도 여기서 허락하기”를 켜고, Codex에서 훅을 한 번 믿는다고 해 주세요"
     ],
     "en": [
-      "The first steps show with moving pictures how to open the card, what a notification looks like, and how to answer",
-      "To see them again, click “Show me around again” in the settings"
+      "Allow or deny Codex's permission requests on the card and in the window as well",
+      "Switch on “Allow for Codex here as well” in the settings, and trust the hook once in Codex"
     ]
   }
 }

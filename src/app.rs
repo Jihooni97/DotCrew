@@ -87,6 +87,9 @@ pub struct DeckApp {
     pub show_week: bool,
     /// What went wrong when Claude Code was told to hand over its permission questions.
     pub ask_error: Option<String>,
+    /// Why Codex could not be connected, and whether the person has told it to trust the hook.
+    pub codex_error: Option<String>,
+    pub codex_trusted: bool,
     /// The request whose field for own words gets the keys next.
     pub write_to: Option<String>,
     /// Where the first steps are, while they are shown.
@@ -164,12 +167,19 @@ impl DeckApp {
                 settings.save();
             }
         }
+        if !offline && settings.answer_codex {
+            crate::codex_link::keep(settings.language == Lang::Ko);
+            if !crate::codex_link::is_on() {
+                settings.answer_codex = false;
+                settings.save();
+            }
+        }
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
             watch_wsl: settings.watch_wsl,
             claude_limits: settings.claude_limits,
-            answer_here: settings.answer_here,
+            answer_here: settings.takes_asks(),
             ko: settings.language == Lang::Ko,
             look_for_updates: settings.look_for_updates,
         }));
@@ -220,6 +230,8 @@ impl DeckApp {
             day_saved: None,
             show_week: cfg!(debug_assertions) && std::env::var_os("DOTCREW_WEEK").is_some(),
             ask_error: None,
+            codex_error: None,
+            codex_trusted: false,
             write_to: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
@@ -264,7 +276,7 @@ impl DeckApp {
         c.watch_codex = self.settings.watch_codex;
         c.watch_wsl = self.settings.watch_wsl;
         c.claude_limits = self.settings.claude_limits;
-        c.answer_here = self.settings.answer_here;
+        c.answer_here = self.settings.takes_asks();
         c.ko = self.settings.language == Lang::Ko;
         c.look_for_updates = self.settings.look_for_updates;
     }
@@ -291,7 +303,7 @@ impl DeckApp {
     pub fn snapshot(&self) -> Snapshot {
         let shared = self.shared.lock().unwrap();
         let mut snap = shared.snapshot.clone();
-        if self.settings.answer_here {
+        if self.settings.takes_asks() {
             shared.asks.apply(&mut snap.sessions, self.settings.language == Lang::Ko);
         }
         if !self.settings.go_to_terminal {
@@ -533,7 +545,7 @@ impl DeckApp {
             self.store.save();
         }
         self.quitting = true;
-        if self.settings.answer_here {
+        if self.settings.takes_asks() {
             ask::close();
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -739,13 +751,14 @@ fn spawn_monitor(
     });
 }
 
-/// Takes Claude Code's permission questions, as long as the settings allow it.
+/// Takes the permission questions of the agents, as long as the settings allow it.
 fn spawn_asks(ctx: egui::Context, shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>) {
     std::thread::spawn(move || {
         let mut desk = None;
         loop {
             if cfg.lock().unwrap().answer_here {
-                let open = desk.get_or_insert_with(ask::Desk::new).look();
+                let listed: Vec<String> = shared.lock().unwrap().snapshot.sessions.iter().map(|s| s.key.clone()).collect();
+                let open = desk.get_or_insert_with(ask::Desk::new).look_with(|key| listed.iter().any(|l| l == key));
                 let mut s = shared.lock().unwrap();
                 let new = s.asks.open != open;
                 s.asks.take(open);
