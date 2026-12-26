@@ -785,7 +785,14 @@ impl DeckApp {
         if let Some(all) = ask.questions() {
             return self.questions(ui, ask, &all);
         }
-        let full = ask.full();
+        if let Some(plan) = ask.plan() {
+            return self.plan(ui, ask, &plan);
+        }
+        // Worked out once and not for every picture.
+        type Text = std::sync::Arc<(String, Option<crate::ask::Change>)>;
+        let id = ui.scope_id().with(("ask text", &ask.id));
+        let text: Text = ui.data_mut(|d| d.get_temp_mut_or_insert_with(id, || std::sync::Arc::new((ask.full(), ask.change()))).clone());
+        let (full, change) = &*text;
         let lines = full.lines().count();
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
         let mut said = None;
@@ -794,7 +801,10 @@ impl DeckApp {
             Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::ScrollArea::vertical().id_salt(("ask", &ask.id)).max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&full).font(FontId::monospace(12.5)).color(TEXT)).wrap());
+                    match change {
+                        Some(change) => crate::reading::change(ui, change),
+                        None => drop(ui.add(egui::Label::new(RichText::new(full).font(FontId::monospace(12.5)).color(TEXT)).wrap())),
+                    }
                 });
             });
             ui.add_space(4.0);
@@ -819,6 +829,17 @@ impl DeckApp {
                         if ask.is_risky() {
                             let text = self.t("되돌리기 어려운 명령일 수 있어요. 끝까지 읽고 정해 주세요", "This may be hard to undo. Please read it to the end");
                             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(WARN)).truncate());
+                        } else if let Some((new, gone)) = change.as_ref().map(crate::ask::Change::count) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                let ko = self.ko();
+                                let word = |n: usize, ko_word: &str, en_word: &str| if ko { format!("{ko_word} {n}줄") } else { format!("{n} {}{en_word}", if n == 1 { "line " } else { "lines " }) };
+                                for (n, text, color) in [(new, word(new, "추가", "added"), ADDED), (gone, word(gone, "삭제", "removed"), REMOVED)] {
+                                    if n > 0 {
+                                        ui.label(RichText::new(text).size(12.0).color(color));
+                                    }
+                                }
+                            });
                         } else if lines > 12 {
                             let text = if self.ko() { format!("모두 {lines}줄이에요") } else { format!("{lines} lines in all") };
                             ui.label(RichText::new(text).size(12.0).color(FAINT));
@@ -849,6 +870,61 @@ impl DeckApp {
         });
         if let Some(said) = said {
             self.answer(&ask.id, &said);
+        }
+        if !calm {
+            ui.ctx().request_repaint_after(crate::ask::CALM);
+        }
+    }
+
+    /// The whole plan, and the two ways on: go ahead, or say what should be different.
+    fn plan(&mut self, ui: &mut egui::Ui, ask: &crate::ask::Ask, plan: &str) {
+        let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
+        let mut said = Vec::new();
+        Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(14, 11)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let height = (ui.ctx().content_rect().height() - 330.0).clamp(200.0, 460.0);
+                egui::ScrollArea::vertical().id_salt(("plan", &ask.id)).max_height(height).auto_shrink([false, true]).show(ui, |ui| crate::reading::plan(ui, plan));
+            });
+            ui.add_space(4.0);
+            let mut own = ask.draft.given(0).own;
+            let hint = self.t("고칠 점이 있으면 적어 주세요", "Say what should be different");
+            let id = ui.scope_id().with(("own", &ask.id));
+            let field = egui::TextEdit::multiline(&mut own).id(id).hint_text(hint).desired_rows(2).char_limit(4000).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
+            if ui.add(field).changed() {
+                said.push(Said::Write(0, own.clone()));
+            }
+            ui.add_space(2.0);
+            let words = !own.trim().is_empty();
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // The next thing to do is gold. With words in the field that is to send them.
+                    let button = |text: &str, next: bool| {
+                        let label = RichText::new(text).font(bold(13.0)).color(if next { BG } else { FAINT });
+                        egui::Button::new(label).fill(if next { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0))
+                    };
+                    let go = ui.add_enabled(calm && !words, button(self.t("진행", "Go ahead"), !words));
+                    if go.on_disabled_hover_text(self.t("적은 말을 먼저 보내거나 지워 주세요", "Send or delete your words first")).clicked() {
+                        said.push(Said::Allow);
+                    }
+                    if ui.add_enabled(calm && words, button(self.t("고칠 점 보내기", "Send changes"), words)).clicked() {
+                        said.push(Said::Next(0));
+                    }
+                    let text = if words {
+                        self.t("Claude가 읽고 계획을 고쳐요", "Claude reads this and changes the plan")
+                    } else {
+                        self.t("진행해도 허락이 필요한 일은 그때마다 물어요", "Claude still asks for each permission that it needs")
+                    };
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(DIM)).truncate()));
+                });
+            });
+        });
+        for said in &said {
+            self.answer(&ask.id, said);
+        }
+        if !said.is_empty() {
+            ui.ctx().request_repaint();
         }
         if !calm {
             ui.ctx().request_repaint_after(crate::ask::CALM);

@@ -228,6 +228,9 @@ fn answers(s: &Session, lang: Lang) -> Vec<Entry> {
     if ask.questions().is_some() {
         return question(ask, lang).unwrap_or_else(|| look(tr(lang, "전부 읽고 고르기", "Read it all and choose")));
     }
+    if ask.plan().is_some() {
+        return look(tr(lang, "계획 읽고 정하기", "Read the plan and decide"));
+    }
     match ask.short() {
         Some(lines) => {
             let mut out = vec![

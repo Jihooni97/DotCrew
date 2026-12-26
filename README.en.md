@@ -11,7 +11,7 @@
 
 ![While somebody writes notes, a notification says that an agent asks whether it may run a command. They open the card from the menu bar, read the command and click Allow](docs/images/demo-en.webp)
 
-<sub><a href="docs/images/demo-win-en.webp">See it on Windows</a>. A scene made with example sessions. Answering on the card is off at first and works with Claude Code.</sub>
+<sub><a href="docs/images/demo-win-en.webp">See it on Windows</a>. A scene made with example sessions. Answering on the card is off at first, and Codex has a switch of its own.</sub>
 
 ![The DotCrew window: pixel figures in a room with a fire, and the list of sessions below](docs/images/window-en.png)
 
@@ -35,7 +35,8 @@
 - **Usage** for today and the last seven days, with what it would cost at the official API prices.
 - **Allow or deny from the card**, if you turn it on: you see Claude Code's command word for word and click.
   What you use often can be allowed for good in that project.
-  When Claude has questions, you pick the answers there too, or write your own.
+  When Claude has questions, you pick the answers there too, or write your own. You read its plans in the window
+  and go ahead or write what should be different.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
@@ -108,6 +109,8 @@ limits" off and on again, or run:
 
 - The terminal goes on asking. The first answer counts, and the other question goes away.
 - The card shows short commands in full. Longer ones, and those that may be hard to undo, open in the window.
+- Plans are read in the window. **Go ahead** is the same as "manually approve edits" in the terminal, so Claude
+  still asks for each permission that it needs. If you write what should be different, Claude changes the plan.
 - Several questions come one after the other. You see all your answers before you send them. Your own words go
   into a field in the window.
 - "Allow" is for one command. "Always allow" writes the rule that Claude Code suggests, such as `npm run *`, into
