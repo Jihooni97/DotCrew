@@ -475,6 +475,12 @@ fn demo(lang: crate::settings::Lang, key: &str) -> Talk {
     if key.starts_with("demo-blog") {
         all.extend([What::Note(Note::Stopped), What::Mine(t("아니다, 제목부터 정하자. 이 그림 느낌으로.", "No, let us find a title first. In the mood of this picture."), 1), What::Error("API Error: 529 overloaded".into())]);
     }
+    if key.starts_with("demo-docs") {
+        all.push(What::Agents(t(
+            "파일 세 개를 고쳤어요.\n\n| 파일 | 바뀐 것 | 시험 |\n|---|---|--:|\n| `refund.ts` | 0원 환불을 막아요 | 4개 |\n| `orders.ts` | 수량을 곱해서 더해요 | 2개 |\n| `mail.ts` | 환불 메일을 보내요 | 1개 |\n\n남은 일은 두 가지예요.\n\n| 일 | 왜 | 어디 | 언제 |\n|---|---|---|---|\n| **문서 고치기** | 부분 환불이 빠져 있어서 고객이 어떻게 신청하는지 알 수 없어요 | [환불 안내](https://example.com/refunds) | 이번 주 |\n| 색인 추가 | 환불이 많아지면 목록이 느려져요 | `migrations/0043_refunds.sql` | 다음 배포<br>전까지 |",
+            "I changed three files.\n\n| File | What is new | Tests |\n|---|---|--:|\n| `refund.ts` | Stops refunds of 0 | 4 |\n| `orders.ts` | Counts the items | 2 |\n| `mail.ts` | Sends a mail | 1 |\n\nTwo things are left.\n\n| Task | Why | Where | When |\n|---|---|---|---|\n| **Update the docs** | Partial refunds are missing, so customers cannot find out how to ask for one | [Refunds](https://example.com/refunds) | This week |\n| Add an index | The list gets slow with many refunds | `migrations/0043_refunds.sql` | Before the<br>next release |",
+        )));
+    }
     if key.starts_with("demo-payment-server-3") {
         all = vec![
             What::Mine(t("결제 테이블 마이그레이션을 스테이징에서 먼저 돌려줘.", "Run the migration of the payments table on staging first."), 0),

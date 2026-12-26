@@ -215,6 +215,11 @@ impl DeckApp {
             spawn_asks(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
             spawn_limits(shared.clone(), cfg.clone(), refresh_now.clone());
         }
+        crate::chat::start(&cc.egui_ctx);
+        // Tries can click a notification that nobody has sent.
+        if let Some(what) = std::env::var("DOTCREW_CLICK").ok().filter(|_| cfg!(debug_assertions)) {
+            notify::clicked(&what);
+        }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
         DeckApp {
             guide: crate::guide::demo().or((store.guide && shot_path.is_none()).then_some(crate::guide::Scene::Sessions)),
@@ -359,6 +364,23 @@ impl DeckApp {
         }
     }
 
+    /// Brings the chat with this session to the front. `false` if the person wants something else, or if the
+    /// question can only be answered where it was asked.
+    fn lead_to_chat(&mut self, snap: &Snapshot, key: &str) -> bool {
+        // Those that rest can be left out of the list.
+        let is_it = |s: &&monitor::Session| s.key == key;
+        let found = snap.sessions.iter().find(is_it).cloned().or_else(|| self.shared.lock().unwrap().snapshot.sessions.iter().find(is_it).cloned());
+        let Some(s) = found.filter(|s| crate::chat::is_for(s, &self.settings)) else { return false };
+        self.tab = Tab::Sessions;
+        self.finding = None;
+        match &mut self.chat {
+            Some(chat) if chat.key == s.key => chat.to_the_end(),
+            _ => self.open_chat(&s),
+        }
+        menubar::show_app();
+        true
+    }
+
     /// The list has every question. The talk stays if it is the one that is meant.
     fn show_ask(&mut self, snap: &Snapshot, id: Option<&str>) {
         let key = self.chat.as_ref().map(|c| c.key.as_str());
@@ -493,6 +515,11 @@ impl DeckApp {
             self.look_at(&snap.sessions.iter().filter(|s| s.key == key).cloned().collect::<Vec<_>>());
         }
         if snap.scanned_at.is_some() {
+            if let Some((key, otherwise)) = crate::chat::take_wanted() {
+                if !self.lead_to_chat(&snap, &key) {
+                    notify::clicked(&otherwise);
+                }
+            }
             self.end_hush(&snap);
             self.announce_limits(&snap);
             self.announce_day(&snap);
@@ -539,10 +566,12 @@ impl DeckApp {
                         updates::open(&update.opens());
                     }
                 }
-                menubar::Action::OpenProject(path) => services::open_project(&path, &self.settings.opener),
                 menubar::Action::GoTo(key) => {
-                    if let Some(s) = snap.sessions.iter().find(|s| s.key == key) {
-                        self.go_to(s);
+                    if !self.lead_to_chat(&snap, &key) {
+                        match snap.sessions.iter().find(|s| s.key == key) {
+                            Some(s) if s.host.is_some() || !s.project_path.is_empty() => self.go_to(s),
+                            _ => menubar::show_app(),
+                        }
                     }
                 }
                 menubar::Action::Answer(id, said) => {

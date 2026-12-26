@@ -85,7 +85,7 @@ impl Hush {
             body,
             // The only one is opened at once. With more of them, the list is the place to go.
             opens: match waiting[..] {
-                [one] if done == 0 => crate::jump::opens(one),
+                [one] if done == 0 => crate::chat::opens(one),
                 _ => String::new(),
             },
         };

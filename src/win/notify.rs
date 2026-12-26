@@ -1,4 +1,4 @@
-//! Sends notifications on Windows. A click opens the project as long as DotCrew runs.
+//! Sends notifications on Windows. A click reaches it as long as DotCrew runs.
 
 use crate::notify::Note;
 use crate::pixels;
@@ -6,7 +6,6 @@ use crate::services;
 use crate::settings::{data_dir, Settings};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use windows::core::{IInspectable, HSTRING};
@@ -86,15 +85,6 @@ fn xml(note: &Note, own_sound: bool) -> String {
     format!("<toast><visual><binding template=\"ToastGeneric\">{lines}</binding></visual>{audio}</toast>")
 }
 
-fn clicked(path: &str) {
-    if path == services::CLAUDE_APP || Path::new(path).is_dir() {
-        services::open_project(path, &Settings::load().opener);
-    } else if !crate::jump::open(path) && !crate::seen::open(path) && !crate::budget::open(path) && !crate::day::open(path) && !crate::updates::open(path) {
-        // Nothing to open, or the folder has gone.
-        super::menubar::show_app();
-    }
-}
-
 fn show(note: &Note, sound: &str) -> windows::core::Result<()> {
     let page = XmlDocument::new()?;
     page.LoadXml(&HSTRING::from(xml(note, sound != "default")))?;
@@ -106,7 +96,7 @@ fn show(note: &Note, sound: &str) -> windows::core::Result<()> {
     toast.SetTag(&HSTRING::from(&tag))?;
     let opens = note.opens.clone();
     toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, _| {
-        clicked(&opens);
+        crate::notify::clicked(&opens);
         Ok(())
     }))?;
     notifier()?.Show(&toast)?;

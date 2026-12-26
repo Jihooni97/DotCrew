@@ -239,6 +239,10 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Codex, Cowork and sessions inside of WSL can only be read.
 - Only addresses that begin with `http://` or `https://` open with a click, because an agent can write anything. The
   pointer shows the address first. That of a file is shown in the same way, but opens nothing.
+- A table (`src/table.rs`) has thin lines between its rows and takes the whole width. Where a column would get narrower
+  than 120 points although it has more to say, each row becomes a group: its first cell in bold, the others below it,
+  each with the name of its column. Nothing is cut off and nothing has to be scrolled sideways. Cells beyond the last
+  column are added to the last one. Lines with `|` that are no table stay as they are written.
 - The time and the button for copying stand under the last words of a turn. It copies them as the agent wrote them, with
   their marks. Each box of program text copies itself.
 - `DOTCREW_CHAT=<session>` shows a chat in the pictures of a debug build, with `+` everything is open, and `new` is the
@@ -357,8 +361,12 @@ notification counts the questions and errors that began since and still wait, an
 looked at. There is none if nothing is left, if the person ended it by hand, or if the night's quiet hours
 have begun. Projects that are silent or off stay so in it.
 
-- A click opens the project with the chosen program, or the Claude app for Cowork. If the folder has gone,
-  DotCrew itself comes to the front.
+- A click opens the chat with the session (`src/chat.rs`). Whether it does shows at the click, not when the
+  notification is sent: by then the question can be answered, or the setting changed.
+- A question that cannot be answered in DotCrew leads to where it was asked, because the chat would be a dead end.
+  So does everything if "Open the chat from notifications and the card" is off, or if the session has gone:
+  a question to its terminal, all else to the project with the chosen program, or to the Claude app for Cowork.
+  If the folder has gone, DotCrew itself comes to the front.
 
 ## Login
 
@@ -379,7 +387,7 @@ more agents. It stands still when macOS is set to reduce motion.
   stopped by an error, with the project and title below.
 - Only the time that an agent has been waiting stands on fire red. Everything else shows in the figure's
   pose and in words.
-- A click on a session opens its project, on the limits the usage page. A click elsewhere or Esc closes the
+- A click on a session leads to the same place as one on its notification, on the limits to the usage page. A click elsewhere or Esc closes the
   card; the arrow keys and Return work as in a menu.
 - It opens without bringing the window to the front, also while the window is hidden.
 - While the item is in the menu bar, closing the window and Command-Q only hide the app. "Quit" on the card,

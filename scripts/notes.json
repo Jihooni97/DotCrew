@@ -1,23 +1,23 @@
 {
-  "version": "0.1.24",
+  "version": "0.1.25",
   "mac": {
     "ko": [
-      "대화의 링크를 누르면 열리고, 답과 코드를 버튼으로 복사해요. 말한 시각과 날짜도 나와요",
-      "위를 읽는 동안 새 답이 오면 알려주고, 앞의 대화를 더 보면 전보다 많이 나와요"
+      "알림이나 카드에서 세션을 누르면 대화가 바로 열려요. 예전처럼 프로젝트나 터미널을 열려면 설정에서 끄세요",
+      "에이전트가 쓴 표가 표로 보여요. 창이 좁으면 한 줄씩 묶어서 보여줘요"
     ],
     "en": [
-      "Links in a chat open with a click, and a button copies an answer or a piece of code. You also see when something was said",
-      "While you read further up, a button tells you about a new answer. \"Show what was before\" brings more at a time"
+      "A click on a session in a notification or on the card opens its chat. To open the project or the terminal as before, switch that off in the settings",
+      "Tables of an agent look like tables. In a narrow window each row becomes a small group"
     ]
   },
   "windows": {
     "ko": [
-      "대화의 링크를 누르면 열리고, 답과 코드를 버튼으로 복사해요. 말한 시각과 날짜도 나와요",
-      "위를 읽는 동안 새 답이 오면 알려주고, 앞의 대화를 더 보면 전보다 많이 나와요"
+      "알림이나 카드에서 세션을 누르면 대화가 바로 열려요. 예전처럼 프로젝트나 터미널을 열려면 설정에서 끄세요",
+      "에이전트가 쓴 표가 표로 보여요. 창이 좁으면 한 줄씩 묶어서 보여줘요"
     ],
     "en": [
-      "Links in a chat open with a click, and a button copies an answer or a piece of code. You also see when something was said",
-      "While you read further up, a button tells you about a new answer. \"Show what was before\" brings more at a time"
+      "A click on a session in a notification or on the card opens its chat. To open the project or the terminal as before, switch that off in the settings",
+      "Tables of an agent look like tables. In a narrow window each row becomes a small group"
     ]
   }
 }

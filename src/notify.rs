@@ -1,6 +1,19 @@
 //! Notifications: what they say. How they are sent depends on the system.
 
 pub use crate::os::notify::*;
+use crate::services;
+use crate::settings::Settings;
+use std::path::Path;
+
+/// The person clicked a notification that opens this.
+pub fn clicked(path: &str) {
+    if path == services::CLAUDE_APP || Path::new(path).is_dir() {
+        services::open_project(path, &Settings::load().opener);
+    } else if !crate::chat::open(path) && !crate::jump::open(path) && !crate::seen::open(path) && !crate::budget::open(path) && !crate::day::open(path) && !crate::updates::open(path) {
+        // Nothing to open, or the folder has gone.
+        crate::menubar::show_app();
+    }
+}
 
 /// Longest body in characters: about two lines of a banner.
 const MAX_BODY: usize = 70;
@@ -11,7 +24,7 @@ pub struct Note {
     pub title: String,
     pub subtitle: String,
     pub body: String,
-    /// The project that a click opens; DotCrew itself if empty.
+    /// What a click opens: a folder, or a name that one of the parts of DotCrew knows. DotCrew itself if empty.
     pub opens: String,
 }
 
