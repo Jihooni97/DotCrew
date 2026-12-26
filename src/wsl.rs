@@ -74,6 +74,11 @@ pub fn path_in(distro: &str, path: &str) -> String {
 /// Windows 10 knows the older name of this as well, but every WSL from the store has this one.
 const ROOT: &str = r"\\wsl.localhost\";
 
+/// This file is in a Linux.
+pub fn is_inside(path: &str) -> bool {
+    path.starts_with(ROOT)
+}
+
 /// The Linux and the path in it that "\\wsl.localhost\…" stands for.
 #[cfg(any(windows, test))]
 pub fn place_of(path: &str) -> Option<(String, String)> {

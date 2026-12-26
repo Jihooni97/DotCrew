@@ -34,6 +34,7 @@ mod pixels;
 mod prices;
 mod reading;
 mod room;
+mod send;
 mod ui;
 mod monitor;
 mod seen;
@@ -170,6 +171,13 @@ fn main() -> eframe::Result {
         } else if args[i] == "--connect-codex" || args[i] == "--disconnect-codex" {
             // Codex hands over its permission questions, once the person has told it to trust the hook.
             match codex_link::set(args[i] == "--connect-codex", settings::Settings::load().language == settings::Lang::Ko) {
+                Ok(()) => println!("done"),
+                Err(e) => eprintln!("nothing was changed: {e}"),
+            }
+            return Ok(());
+        } else if args[i] == "--connect-send" || args[i] == "--disconnect-send" {
+            // Sessions of Claude Code that start from now on take what is written in the window.
+            match send::set(args[i] == "--connect-send") {
                 Ok(()) => println!("done"),
                 Err(e) => eprintln!("nothing was changed: {e}"),
             }

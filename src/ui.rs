@@ -7,10 +7,11 @@ use crate::menubar;
 use crate::accounts::{Accounts, Login};
 use crate::crew::{self, Pose};
 use crate::install::{Step, Trouble};
-use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
+use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Agent, Session, Snapshot};
 use crate::notify;
 use crate::past::{Finding, Past};
 use crate::room::{self, Decor, Guest, Place, Season};
+use crate::send::{self, Outbox, Why};
 use crate::services;
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Tell};
 use crate::signed::Offer;
@@ -774,6 +775,8 @@ impl DeckApp {
         });
         if let Some(ask) = &s.ask {
             self.request(ui, ask);
+        } else if failed || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
+            Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
             self.figure_picker(ui, &s.project_name);
@@ -1172,7 +1175,7 @@ impl DeckApp {
         }
     }
 
-    fn session_details(&self, ui: &mut egui::Ui, s: &Session) {
+    fn session_details(&mut self, ui: &mut egui::Ui, s: &Session) {
         let lang = self.settings.language;
         let ko = self.ko();
         Frame::NONE.inner_margin(Margin { left: 54, right: 60, top: 4, bottom: 12 }).show(ui, |ui| {
@@ -1231,7 +1234,106 @@ impl DeckApp {
             for sub in &s.helpers {
                 two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), DIM, &fmt_ago(sub.modified, ko), FAINT, 12.5);
             }
+            self.next_task(ui, s);
         });
+    }
+
+    /// A field for what this session is to do next, or what became of it. Nothing if the session cannot take it.
+    fn next_task(&mut self, ui: &mut egui::Ui, s: &Session) {
+        // Sessions inside of a Linux read the settings of Claude Code there.
+        let may = s.agent == Agent::Claude && s.open && !crate::wsl::is_inside(&s.key) && s.project_path != services::CLAUDE_APP;
+        if !self.settings.send_tasks && self.shot_path.is_none() || !may {
+            return;
+        }
+        let busy = s.status == Status::Working;
+        ui.spacing_mut().item_spacing.y = 6.0;
+        if let Some(message) = self.outbox.sent.get(&s.key) {
+            let step = message.step;
+            let mut back = false;
+            Frame::NONE.fill(CARD_HI).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical().id_salt(("sent", &s.key)).max_height(110.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(&message.text).size(13.0).color(TEXT)).wrap());
+                });
+                ui.horizontal(|ui| {
+                    let text = match step {
+                        send::Step::Sent => self.t("보내는 중", "Sending"),
+                        send::Step::Begun => self.t("시작했어요", "It has begun"),
+                        send::Step::Taken if s.status == Status::YourTurn => self.t("받았어요. 터미널의 질문에 답하면 그다음에 시작해요", "It has this. It begins once you have answered the question in the terminal"),
+                        send::Step::Taken if busy => self.t("받았어요. 지금 일이 끝나면 시작해요", "It has this and begins when the current work is done"),
+                        send::Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
+                    };
+                    ui.label(RichText::new(text).size(12.0).color(ACCENT));
+                    if step == send::Step::Sent {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| back = quiet_button(ui, self.t("되돌리기", "Take it back")));
+                    }
+                });
+            });
+            if back {
+                self.outbox.take_back(&s.key);
+            }
+            return;
+        }
+        let here = self.outbox.is_here(&s.key);
+        let mut draft = self.outbox.drafts.get(&s.key).cloned().unwrap_or_default();
+        let faint = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
+        if !here && draft.is_empty() {
+            faint(ui, self.t(
+                "이 세션을 다시 열면 여기서 다음 할 일을 보낼 수 있어요. 터미널에 /reload-plugins를 입력해도 돼요",
+                "Open this session again to send it its next task from here. Or type /reload-plugins in its terminal",
+            ), FAINT);
+            return;
+        }
+        if let Some(why) = self.outbox.returned.get(&s.key) {
+            let text = match why {
+                Why::NotTaken => self.t("세션이 받지 않아서 글을 되돌려 놓았어요", "The session did not take this, so here it is again").to_string(),
+                Why::Stopped => self.t("직접 멈춘 세션이에요. 터미널에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something in its terminal first, then send this again").to_string(),
+                Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
+                Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
+                Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
+            };
+            faint(ui, &text, WARN);
+        }
+        let id = ui.scope_id().with(("next", &s.key));
+        let send_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
+        // Before the field sees it, which would begin a new line.
+        let by_key = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_shortcut(&send_key));
+        let hint = self.t("다음에 할 일을 적어 주세요", "Write what it should do next");
+        let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).char_limit(send::LONGEST).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
+        let height = (ui.ctx().content_rect().height() * 0.4).max(90.0);
+        let changed = egui::ScrollArea::vertical().id_salt(("next", &s.key)).max_height(height).auto_shrink([false, true]).show(ui, |ui| ui.add(field).changed()).inner;
+        if changed {
+            self.outbox.returned.remove(&s.key);
+            if draft.is_empty() {
+                self.outbox.drafts.remove(&s.key);
+            } else {
+                self.outbox.drafts.insert(s.key.clone(), draft.clone());
+            }
+        }
+        let trouble = Outbox::trouble(&draft);
+        let ready = trouble.is_none() && here;
+        let mut send = by_key;
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = RichText::new(self.t("보내기", "Send")).font(bold(13.0)).color(if ready { BG } else { FAINT });
+                let button = egui::Button::new(label).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
+                let button = ui.add_enabled(ready, button).on_hover_text(if cfg!(windows) { "Ctrl+Enter" } else { "⌘ Enter" });
+                send |= button.clicked();
+                let (text, color) = match trouble {
+                    _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
+                    Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 터미널에서만 할 수 있어요", "Commands that start with / only work in the terminal"), WARN),
+                    _ if s.status == Status::YourTurn => (self.t("터미널의 질문에 답하면 그다음에 시작해요", "It begins once you have answered the question in the terminal"), DIM),
+                    _ if busy => (self.t("지금 일이 끝나면 시작해요", "It begins when the current work is done"), DIM),
+                    _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), DIM),
+                };
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate()));
+            });
+        });
+        if send && ready {
+            self.look_at(std::slice::from_ref(s));
+            self.outbox.send(&s.key);
+            ui.ctx().request_repaint();
+        }
     }
 
     /// One line with the weekly totals; the Stats page has the details.
