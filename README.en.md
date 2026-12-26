@@ -141,4 +141,5 @@ well the numbers behind it were checked.
 
 ## License
 
-[MIT](LICENSE).
+The code is under the [MIT License](LICENSE). The name DotCrew, the icon and the figures are not part of it:
+[what you may do with them](BRAND.md).

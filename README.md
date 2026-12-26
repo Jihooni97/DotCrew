@@ -176,4 +176,5 @@ scripts/install.sh
 ---
 
 [아이디어나 오류 제보](https://github.com/Jihooni97/DotCrew/issues) · [MIT 라이선스](LICENSE)<br>
+코드는 MIT 라이선스예요. DotCrew라는 이름과 아이콘, 캐릭터는 여기에 들어가지 않아요. [쓸 수 있는 범위](BRAND.md)를 봐 주세요.<br>
 DotCrew는 Anthropic, OpenAI와 관계없는 앱이에요.
