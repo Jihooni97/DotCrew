@@ -261,6 +261,14 @@ pub fn run_in_terminal(folder: &str, command: &str) -> std::io::Result<()> {
     Command::new("cmd.exe").arg("/k").args(command.split(' ')).current_dir(folder).creation_flags(CREATE_NEW_CONSOLE).spawn().map(drop)
 }
 
+/// Shows a file in an editor.
+pub fn edit_file(file: &Path, editor: &str) {
+    let Some(app) = program(editor) else { return };
+    if let Err(e) = Command::new(app).arg(file.to_string_lossy().replace('/', "\\")).spawn() {
+        eprintln!("could not open the file: {e}");
+    }
+}
+
 /// Show a file in Explorer.
 pub fn show_file(file: &Path) {
     use std::os::windows::process::CommandExt;

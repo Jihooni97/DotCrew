@@ -151,6 +151,11 @@ pub fn run_in_terminal(folder: &str, command: &str) -> std::io::Result<()> {
     Command::new("/usr/bin/open").arg(&file).spawn().map(drop)
 }
 
+/// Shows a file in an editor.
+pub fn edit_file(file: &std::path::Path, editor: &str) {
+    let _ = Command::new("/usr/bin/open").args(["-b", editor]).arg(file).spawn();
+}
+
 /// Show a file in the Finder.
 pub fn show_file(file: &std::path::Path) {
     let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();

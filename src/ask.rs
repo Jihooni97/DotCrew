@@ -539,7 +539,7 @@ fn compare(old: &str, new: &str) -> Vec<(char, String)> {
 }
 
 /// Signs that show nothing, or that turn the order of the others around, are written as their number.
-fn visible(s: &str) -> String {
+pub fn visible(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

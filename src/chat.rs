@@ -7,6 +7,7 @@ use crate::icons::{self, Icon};
 use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
 use crate::past::Finding;
 use crate::reading;
+use crate::review::Review;
 use crate::search::{self, Wanted};
 use crate::send::{self, Outbox, Step};
 use crate::services;
@@ -54,6 +55,8 @@ pub struct Chat {
     from: Option<u64>,
     /// Where the words are marked that were looked for.
     marks: Option<(u64, Wanted)>,
+    /// What the agent did there, as it was found among the changes.
+    done: Option<u64>,
     /// The end of the talk when the person was last there.
     seen: u64,
     /// The person wants to know more about the session itself.
@@ -66,6 +69,9 @@ pub struct Chat {
     copied: Option<Instant>,
     /// The person takes words away that were kept.
     trims: bool,
+    /// What the session has changed, and whether that is on the screen in place of the talk.
+    pub review: Option<Review>,
+    pub reviews: bool,
 }
 
 /// A place in what was said: the piece, how far down in it, and the words that were looked for.
@@ -73,6 +79,8 @@ pub struct Goal {
     pub id: u64,
     pub down: f32,
     pub wanted: Wanted,
+    /// A single thing the agent did there.
+    pub call: Option<u64>,
 }
 
 /// A new conversation: first its folder is chosen, then a terminal opens.
@@ -107,6 +115,7 @@ impl Chat {
             goal: None,
             from: None,
             marks: None,
+            done: None,
             seen: 0,
             about: false,
             fresh: None,
@@ -114,6 +123,8 @@ impl Chat {
             again: None,
             copied: None,
             trims: false,
+            review: None,
+            reviews: false,
         }
     }
 
@@ -121,9 +132,17 @@ impl Chat {
         self.jump = Some(self.end);
     }
 
+    /// Reads the talk from this place on, and shows it.
+    pub fn go_to(&mut self, goal: Goal) {
+        (self.open, self.from) = (None, Some(goal.id));
+        (self.marks, self.done, self.start) = (None, goal.call, 0);
+        self.goal = Some(goal);
+    }
+
     /// Nobody can see it: the text goes out of the memory, and nothing is read.
     pub fn rest(&mut self) {
         self.open = None;
+        self.review = None;
     }
 }
 
@@ -174,8 +193,9 @@ pub fn demo() -> Option<Chat> {
     }
     // A place in the sample, and what was looked for: "3 refund".
     if let Some((id, words)) = std::env::var("DOTCREW_GOAL").ok().as_deref().and_then(|g| g.split_once(' ')) {
-        chat.goal = Some(Goal { id: id.parse().unwrap_or(0), down: 0.5, wanted: Wanted::new(words) });
+        chat.goal = Some(Goal { id: id.parse().unwrap_or(0), down: 0.5, wanted: Wanted::new(words), call: None });
     }
+    chat.reviews = std::env::var_os("DOTCREW_EDITS").is_some();
     if key.ends_with('+') {
         chat.full.extend(0..100);
         chat.about = true;
@@ -193,7 +213,7 @@ fn start_of(text: &str) -> Option<String> {
     })
 }
 
-fn button(ui: &mut Ui, text: &str, gold: bool, enabled: bool) -> egui::Response {
+pub fn button(ui: &mut Ui, text: &str, gold: bool, enabled: bool) -> egui::Response {
     let (ink, fill) = match (gold, enabled) {
         (true, true) => (BG, ACCENT),
         (true, false) => (FAINT, TRACK),
@@ -266,6 +286,15 @@ fn under_answer(ui: &mut Ui, look: &Look, text: &str, when: &str) {
     }
 }
 
+/// About how far down in a stretch of work something was done, from 0 to 1.
+fn down_to(what: &What, call: u64) -> f32 {
+    let What::Did(all) = what else { return 0.0 };
+    let high = |d: &Deed| 21.0 + d.change.as_ref().map_or(0.0, |c| 22.0 + 18.0 * c.lines.len() as f32);
+    let before: f32 = all.iter().take_while(|d| d.at != call).map(high).sum();
+    let whole: f32 = all.iter().map(high).sum();
+    if all.iter().any(|d| d.at == call) { (26.0 + before) / (26.0 + whole) } else { 0.0 }
+}
+
 /// Something that the person has said, at the right side, and when.
 fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32, when: &str) -> egui::Response {
     let most = (ui.available_width() * 0.72).max(200.0);
@@ -306,14 +335,15 @@ fn fold(ui: &mut Ui, text: &str, is_open: bool) -> bool {
 }
 
 /// What the agent did, one by one.
-fn deeds(ui: &mut Ui, all: &[Deed], ko: bool) {
+fn deeds(ui: &mut Ui, all: &[Deed], ko: bool, done: Option<u64>) {
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.spacing_mut().interact_size.y = 17.0;
     for deed in all {
+        let is_it = done == Some(deed.at);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new(deed.kind.name(ko)).size(12.0).color(FAINT));
-            ui.add(Label::new(RichText::new(&deed.about).font(FontId::monospace(12.0)).color(DIM)).truncate()).on_hover_text(&deed.about);
+            ui.label(RichText::new(deed.kind.name(ko)).size(12.0).color(if is_it { ACCENT } else { FAINT }));
+            ui.add(Label::new(RichText::new(&deed.about).font(FontId::monospace(12.0)).color(if is_it { ACCENT } else { DIM })).truncate()).on_hover_text(&deed.about);
         });
         if let Some(change) = &deed.change {
             Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
@@ -330,6 +360,8 @@ struct Look {
     lang: Lang,
     figure: u32,
     width: f32,
+    /// What the person has come to see.
+    done: Option<u64>,
 }
 
 /// One piece of the talk. Says whether the person wants to see more or less of it.
@@ -370,7 +402,7 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
             inside(ui, &mut |ui| {
                 toggled = fold(ui, &sum_up(all, ko), is_full);
                 if is_full {
-                    deeds(ui, all, ko);
+                    deeds(ui, all, ko, look.done);
                 }
             });
         }
@@ -420,8 +452,7 @@ impl DeckApp {
     pub fn open_chat_at(&mut self, s: &Session, goal: Goal) {
         self.open_chat(s);
         if let Some(chat) = &mut self.chat {
-            chat.from = Some(goal.id);
-            chat.goal = Some(goal);
+            chat.go_to(goal);
         }
     }
 
@@ -442,6 +473,14 @@ impl DeckApp {
         if chat.fresh.is_none() && ui.input(|i| i.focused) {
             if let Some(s) = chat.last.as_ref().filter(|s| s.unseen) {
                 self.look_at(std::slice::from_ref(s));
+            }
+        }
+        if chat.reviews {
+            if let Some(s) = chat.last.clone().filter(|_| chat.fresh.is_none()) {
+                chat.review.get_or_insert_with(|| Review::new(&s, self.settings.language, ui.ctx()));
+                self.review_page(ui, &mut chat, &s);
+                self.chat = Some(chat);
+                return;
             }
         }
         let mut next = None;
@@ -586,6 +625,21 @@ impl DeckApp {
                 if quiet_button(ui, more) {
                     chat.about = !chat.about;
                 }
+                // Looking for changes would wake up a Linux, so there it waits for the click.
+                let asleep = crate::wsl::is_inside(&s.key);
+                if chat.review.is_none() && !asleep {
+                    chat.review = Some(Review::new(s, self.settings.language, ui.ctx()));
+                }
+                let n = chat.review.as_ref().and_then(Review::count);
+                if asleep || n.is_some_and(|n| n > 0) {
+                    let label = match n {
+                        Some(n) if self.ko() => format!("고친 파일 {n}"),
+                        Some(1) => "1 changed file".into(),
+                        Some(n) => format!("{n} changed files"),
+                        None => self.t("고친 파일", "Changed files").into(),
+                    };
+                    chat.reviews = quiet_button(ui, &label);
+                }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add(Label::new(RichText::new(&s.project_name).font(bold(16.0)).color(TEXT)).truncate());
@@ -617,7 +671,7 @@ impl DeckApp {
         open.changed(s.modified);
         let talk = open.talk();
         let room = ui.available_height();
-        let look = Look { lang: self.settings.language, figure: self.figure_of(&s.project_name), width: ui.available_width() - 10.0 };
+        let look = Look { lang: self.settings.language, figure: self.figure_of(&s.project_name), width: ui.available_width() - 10.0, done: chat.done };
         if chat.heights.0 != look.width {
             chat.heights = (look.width, HashMap::new());
         }
@@ -639,7 +693,7 @@ impl DeckApp {
             area = area.vertical_scroll_offset(y);
         }
         // The piece itself, or the stretch that it has become a part of.
-        let goal = chat.goal.as_ref().filter(|_| talk.ready).and_then(|g| Some((talk.pieces[..talk.pieces.partition_point(|p| p.id <= g.id)].last()?.id, g.down)));
+        let goal = chat.goal.as_ref().filter(|_| talk.ready).and_then(|g| Some((talk.pieces[..talk.pieces.partition_point(|p| p.id <= g.id)].last()?, g))).map(|(p, g)| (p.id, g.call.map_or(g.down, |call| down_to(&p.what, call))));
         if let Some((id, _)) = goal {
             chat.full.insert(id);
         }

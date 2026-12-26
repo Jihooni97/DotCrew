@@ -1,23 +1,23 @@
 {
-  "version": "0.1.26",
+  "version": "0.1.27",
   "mac": {
     "ko": [
-      "지난 세션 찾기가 나눈 말까지 모두 찾아요. 찾은 곳을 누르면 대화가 바로 그 자리에서 열려요",
-      "대화에서 자주 쓰는 말을 저장해 두고 버튼 한 번으로 보내요"
+      "세션이 고친 파일을 한곳에 모아 봐요. 대화 위의 \"고친 파일\"을 누르면 파일마다 바뀐 줄이 나와요",
+      "바뀐 줄에서 \"대화에서 보기\"를 누르면 그 일을 한 자리가 대화에서 열려요"
     ],
     "en": [
-      "The search for past sessions now covers everything that was said, and a click opens the chat at that place",
-      "Keep words you send often, and send them from a chat with one click"
+      "See every file that a session has changed: click \"changed files\" above a chat for the lines of each one",
+      "\"See it in the chat\" next to a change opens the chat where it was made"
     ]
   },
   "windows": {
     "ko": [
-      "지난 세션 찾기가 나눈 말까지 모두 찾아요. 찾은 곳을 누르면 대화가 바로 그 자리에서 열려요",
-      "대화에서 자주 쓰는 말을 저장해 두고 버튼 한 번으로 보내요"
+      "세션이 고친 파일을 한곳에 모아 봐요. 대화 위의 \"고친 파일\"을 누르면 파일마다 바뀐 줄이 나와요",
+      "바뀐 줄에서 \"대화에서 보기\"를 누르면 그 일을 한 자리가 대화에서 열려요"
     ],
     "en": [
-      "The search for past sessions now covers everything that was said, and a click opens the chat at that place",
-      "Keep words you send often, and send them from a chat with one click"
+      "See every file that a session has changed: click \"changed files\" above a chat for the lines of each one",
+      "\"See it in the chat\" next to a change opens the chat where it was made"
     ]
   }
 }

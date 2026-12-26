@@ -11,7 +11,7 @@ pub struct Changes {
 }
 
 /// Counts "+" and "-" in the parts of a patch.
-fn patch(parts: &Value) -> (u32, u32) {
+pub fn patch(parts: &Value) -> (u32, u32) {
     let lines = parts.as_array().into_iter().flatten().filter_map(|h| h.get("lines")?.as_array()).flatten().filter_map(Value::as_str);
     lines.fold((0, 0), |(a, r), l| match l.as_bytes().first() {
         Some(b'+') => (a + 1, r),
@@ -27,13 +27,18 @@ fn is_scratch(path: &str) -> bool {
         || ["/AppData/Local/Temp/", "/.claude/"].iter().any(|d| p.contains(d))
 }
 
-fn is_below(path: &str, folder: &str) -> bool {
+pub fn is_below(path: &str, folder: &str) -> bool {
     !folder.is_empty() && path.strip_prefix(folder).is_some_and(|rest| rest.starts_with(['/', '\\']))
+}
+
+/// Whether a change belongs to the work on this project.
+pub fn is_work(project: &str, path: &str) -> bool {
+    !path.is_empty() && (!is_scratch(path) || is_below(path, project))
 }
 
 impl Changes {
     fn add(&mut self, project: &str, path: &str, (added, removed): (u32, u32)) {
-        if path.is_empty() || is_scratch(path) && !is_below(path, project) {
+        if !is_work(project, path) {
             return;
         }
         let f = self.files.entry(path.into()).or_default();
