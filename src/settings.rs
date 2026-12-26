@@ -312,6 +312,8 @@ pub struct Store {
     pub day_told: i64,
     /// The finished work that the person has looked at.
     pub seen: crate::seen::Seen,
+    /// Words that the person sends often.
+    pub sayings: Vec<String>,
     /// Quiet for a while, by hand.
     pub hush: crate::hush::Hush,
     /// All the work that got done.

@@ -178,7 +178,7 @@ pub fn line_of_words(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color3
 
 /// Draws a line. A link says where it leads. Gives the address of the one that was clicked.
 fn line<'a>(ui: &mut egui::Ui, spans: &[Span<'a>], size: f32, color: Color32) -> Option<&'a str> {
-    let mut job = job(spans, size, color);
+    let mut job = crate::search::marked(ui, job(spans, size, color));
     if spans.iter().all(|s| s.link.is_empty()) {
         ui.add(Label::new(job).wrap());
         return None;
@@ -256,7 +256,7 @@ fn code(ui: &mut egui::Ui, about: &str, lines: &[&str], lang: Lang) {
         if !matches!(about, "" | "diff") {
             ui.add(Label::new(RichText::new(about).size(11.0).color(FAINT)).wrap());
         }
-        ui.add(Label::new(job).wrap());
+        ui.add(Label::new(crate::search::marked(ui, job)).wrap());
     });
     let corner = shown.response.rect.right_top();
     let sign = Rect::from_min_size(Pos2::new(corner.x - 23.0, corner.y + 9.0), Vec2::splat(13.0));

@@ -1,23 +1,23 @@
 {
-  "version": "0.1.25",
+  "version": "0.1.26",
   "mac": {
     "ko": [
-      "알림이나 카드에서 세션을 누르면 대화가 바로 열려요. 예전처럼 프로젝트나 터미널을 열려면 설정에서 끄세요",
-      "에이전트가 쓴 표가 표로 보여요. 창이 좁으면 한 줄씩 묶어서 보여줘요"
+      "지난 세션 찾기가 나눈 말까지 모두 찾아요. 찾은 곳을 누르면 대화가 바로 그 자리에서 열려요",
+      "대화에서 자주 쓰는 말을 저장해 두고 버튼 한 번으로 보내요"
     ],
     "en": [
-      "A click on a session in a notification or on the card opens its chat. To open the project or the terminal as before, switch that off in the settings",
-      "Tables of an agent look like tables. In a narrow window each row becomes a small group"
+      "The search for past sessions now covers everything that was said, and a click opens the chat at that place",
+      "Keep words you send often, and send them from a chat with one click"
     ]
   },
   "windows": {
     "ko": [
-      "알림이나 카드에서 세션을 누르면 대화가 바로 열려요. 예전처럼 프로젝트나 터미널을 열려면 설정에서 끄세요",
-      "에이전트가 쓴 표가 표로 보여요. 창이 좁으면 한 줄씩 묶어서 보여줘요"
+      "지난 세션 찾기가 나눈 말까지 모두 찾아요. 찾은 곳을 누르면 대화가 바로 그 자리에서 열려요",
+      "대화에서 자주 쓰는 말을 저장해 두고 버튼 한 번으로 보내요"
     ],
     "en": [
-      "A click on a session in a notification or on the card opens its chat. To open the project or the terminal as before, switch that off in the settings",
-      "Tables of an agent look like tables. In a narrow window each row becomes a small group"
+      "The search for past sessions now covers everything that was said, and a click opens the chat at that place",
+      "Keep words you send often, and send them from a chat with one click"
     ]
   }
 }

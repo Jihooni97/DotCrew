@@ -102,12 +102,13 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn new(key: &str, codex: bool, ctx: egui::Context) -> Open {
+    /// `from` is a piece that has to be there from the start.
+    pub fn new(key: &str, codex: bool, from: Option<u64>, ctx: egui::Context) -> Open {
         let talk = Arc::new(Mutex::new(Talk::default()));
         let changed = Arc::new(Mutex::new(None));
         let (to, seen, path) = (Arc::downgrade(&talk), changed.clone(), PathBuf::from(key));
         let careful = crate::wsl::is_inside(key);
-        std::thread::spawn(move || follow(&path, codex, &to, &seen, careful, &ctx));
+        std::thread::spawn(move || follow(&path, codex, from, &to, &seen, careful, &ctx));
         Open { talk, changed }
     }
 
@@ -131,13 +132,14 @@ impl Open {
     }
 }
 
-fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Option<SystemTime>>, careful: bool, ctx: &egui::Context) {
+fn follow(path: &Path, codex: bool, from: Option<u64>, to: &Weak<Mutex<Talk>>, changed: &Mutex<Option<SystemTime>>, careful: bool, ctx: &egui::Context) {
     let len = || std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let mut span = FIRST;
+    // Something from before it as well, so that the person sees what it was about.
+    let mut span = from.map_or(FIRST, |id| len().saturating_sub(id / PARTS) + FIRST);
     let mut reader = Reader::new(len().saturating_sub(span), codex);
     let mut seen = None;
     let mut first = true;
-    let mut keep = AT_MOST;
+    let mut keep = if from.is_some() { usize::MAX } else { AT_MOST };
     loop {
         let stamp = *changed.lock().unwrap();
         let Some(talk) = to.upgrade() else { return };
@@ -189,6 +191,8 @@ fn follow(path: &Path, codex: bool, to: &Weak<Mutex<Talk>>, changed: &Mutex<Opti
 
 struct Reader {
     codex: bool,
+    /// Only the words are wanted, and not what the agent did.
+    quick: bool,
     from: u64,
     to: u64,
     /// The first line is only the rest of one.
@@ -241,7 +245,7 @@ fn between<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
 
 impl Reader {
     fn new(from: u64, codex: bool) -> Reader {
-        Reader { codex, from, to: from, torn: from > 0, cut: false, pieces: vec![], open: vec![] }
+        Reader { codex, quick: false, from, to: from, torn: from > 0, cut: false, pieces: vec![], open: vec![] }
     }
 
     fn words(&self) -> usize {
@@ -275,6 +279,10 @@ impl Reader {
     fn line(&mut self, at: u64, line: &[u8]) -> bool {
         let wanted: &[&str] = if self.codex { &["event_msg", "response_item"] } else { &["user", "assistant", "system", "attachment"] };
         if !serde_json::from_slice::<Head>(line).is_ok_and(|h| wanted.contains(&h.kind.as_str())) {
+            return false;
+        }
+        // Results of tools take most of the space, and nobody said them. Answers to questions are short.
+        if self.quick && line.len() > LONG_RESULT && holds(line, b"\"type\":\"tool_result\"") {
             return false;
         }
         let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
@@ -327,7 +335,8 @@ impl Reader {
                                 self.open.push((text(part, "/id").into(), text(input, "/plan").into()));
                                 continue;
                             }
-                            found.push(What::Did(vec![Deed { about: about(input), change: change(tool, input), kind }]));
+                            // It keeps its place in the count.
+                            found.push(What::Did(if self.quick { vec![] } else { vec![Deed { about: about(input), change: change(tool, input), kind }] }));
                         }
                         _ => {}
                     }
@@ -402,6 +411,7 @@ impl Reader {
             ("event_msg", "task_complete") => found.extend(say("/last_agent_message").map(What::Agents)),
             ("event_msg", "turn_aborted") => found.push(What::Note(Note::Stopped)),
             ("event_msg", "error") => found.extend(say("/message").map(What::Error)),
+            ("response_item", _) if self.quick => {}
             ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
                 let input = crate::transcript::Transcript::codex_input(p);
                 let tool = if text(p, "/name").is_empty() { "shell" } else { text(p, "/name") };
@@ -411,6 +421,34 @@ impl Reader {
             _ => {}
         }
     }
+}
+
+/// Results of tools that are longer than this are not even looked at when only the words are wanted.
+const LONG_RESULT: usize = 16 * 1024;
+
+fn holds(line: &[u8], what: &[u8]) -> bool {
+    line.windows(what.len()).any(|w| w == what)
+}
+
+/// Something that was said, for the search.
+pub struct Said {
+    /// The same as the `id` of its piece.
+    pub id: u64,
+    pub when: Option<DateTime<Local>>,
+    pub mine: bool,
+    pub text: String,
+}
+
+/// Everything that was said in a session. Reads the whole file.
+pub fn all_words(path: &Path, codex: bool) -> Vec<Said> {
+    let mut reader = Reader { quick: true, ..Reader::new(0, codex) };
+    reader.read(path);
+    let said = |p: Piece| match p.what {
+        What::Mine(text, _) => Some(Said { id: p.id, when: p.when, mine: true, text }),
+        What::Agents(text) => Some(Said { id: p.id, when: p.when, mine: false, text }),
+        _ => None,
+    };
+    reader.pieces.into_iter().filter_map(said).filter(|s| !s.text.is_empty()).collect()
 }
 
 fn about(input: &Value) -> String {
@@ -601,7 +639,7 @@ mod tests {
         let big = "x".repeat(700_000);
         let lines: Vec<Value> = (0..80).flat_map(|i| [user(json!(format!("word {i}"))), json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": big}]}})]).collect();
         let path = file("back", &lines);
-        let open = Open::new(&path.to_string_lossy(), false, egui::Context::default());
+        let open = Open::new(&path.to_string_lossy(), false, None, egui::Context::default());
         let wait = |start: u64| {
             for _ in 0..600 {
                 if open.talk().start > start {
@@ -649,5 +687,52 @@ mod tests {
         assert!(whole.read(&path));
         assert_eq!(whole.pieces.last().unwrap().what, mine("three"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_search_and_the_talk_agree_on_the_places() {
+        let long = "x".repeat(LONG_RESULT);
+        let lines = [
+            user(json!("고쳐줘")),
+            agent(json!({"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "ls"}})),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": long}]}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "첫째"}, {"type": "tool_use", "id": "2", "name": "Bash", "input": {"command": "ls"}}, {"type": "text", "text": "둘째"},
+            ]}}),
+            user(json!(format!("긴 말 {long} \"type\":\"tool_result\""))),
+        ];
+        let path = file("places", &lines);
+        let said = all_words(&path, false);
+        let mut whole = Reader::new(0, false);
+        whole.read(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(said.iter().map(|s| s.mine).collect::<Vec<_>>(), [true, false, false, true]);
+        for s in &said {
+            let there = whole.pieces.iter().find(|p| p.id == s.id).map(|p| &p.what);
+            assert!(matches!(there, Some(What::Mine(t, _) | What::Agents(t)) if *t == s.text), "{}", s.text.chars().take(20).collect::<String>());
+        }
+    }
+
+    /// How long the real files take. `cargo test --release -- --ignored how_long`
+    #[test]
+    #[ignore]
+    fn how_long_the_real_files_take() {
+        let all = crate::past::list(&dirs::home_dir().unwrap(), true);
+        let (mut texts, mut bytes, t0) = (0, 0, std::time::Instant::now());
+        for p in &all {
+            let t = std::time::Instant::now();
+            let said = all_words(Path::new(&p.key), p.agent == crate::monitor::Agent::Codex);
+            texts += said.len();
+            bytes += said.iter().map(|s| s.text.len()).sum::<usize>();
+            let len = std::fs::metadata(&p.key).unwrap().len();
+            if len > 50_000_000 {
+                let quick = t.elapsed();
+                let t = std::time::Instant::now();
+                let mut whole = Reader::new(0, false);
+                whole.read(Path::new(&p.key));
+                println!("{} MB: words {:?}, everything {:?}, {} words, {} pieces", len >> 20, quick, t.elapsed(), said.len(), whole.pieces.len());
+            }
+        }
+        println!("{} sessions, {texts} texts, {bytes} bytes, {:?}", all.len(), t0.elapsed());
     }
 }

@@ -155,6 +155,11 @@ impl DeckApp {
         }
         #[allow(unused_mut)]
         let mut store = if shot_path.is_some() { Store::load() } else { Store::begin() };
+        // Sample words for pictures, and never what this person has kept.
+        #[cfg(debug_assertions)]
+        if shot_path.is_some() {
+            store.sayings = std::env::var("DOTCREW_SAYINGS").map(|s| s.split('|').map(String::from).collect()).unwrap_or_default();
+        }
         #[cfg(debug_assertions)]
         if shot_path.is_some() && std::env::var_os("DOTCREW_DEMO").is_some() {
             store.waited = day::demo().1;

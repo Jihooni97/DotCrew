@@ -78,11 +78,20 @@ Known limits:
   and nothing from before the version that has brought this.
 - "Mark until I have looked" in the settings turns it off.
 
-## Past sessions (`src/past.rs`)
+## Past sessions (`src/past.rs`, `src/search.rs`)
 
 - The newest 600 transcripts are read when the search opens, of each only the start and the end. Sessions of
   helpers and of programs (`claude -p`, `codex exec`) are left out.
 - The search looks at the title, the project and the first request, and needs every word.
+- Then a thread reads everything that was said in these sessions, the newest first, and stops when the search is
+  closed. Nothing of it is written to a file: it stays in memory until then. Results of tools longer than 16 KB are
+  skipped before they are parsed, which is why hundreds of megabytes take about a second.
+- A place fits if every word is in that text or in what the session is about, and at least one of two letters or more is
+  in the text. Two places are shown for each session, and all of them after a click.
+- A click opens the chat at that place: it is read from 2 MB before it, without the limit of 600 pieces, and the
+  words are marked there. The place has the same number in both, the position of its line in the file.
+- `DOTCREW_FIND=<words>` shows the search in the pictures of a debug build, and `DOTCREW_GOAL="<piece> <words>"` a place in a
+  sample chat.
 - "Go on" opens a terminal in the folder of the session and runs `claude --resume <id>` or `codex resume <id>`.
   On a Mac this goes through a small script in DotCrew's own folder, which deletes itself. For a session that is
   still open there is no such button. If the folder is gone, only the command can be copied.
@@ -234,6 +243,9 @@ quiet, not that it hangs, because nobody can know that from outside.
   a change (60 at most).
 - Questions and plans become part of the chat once they are answered. Until then the box with the answers has them.
 - Words that were sent stand below the chat until the transcript has them.
+- Up to 12 texts of 300 letters can be kept for later. They are in `store.json`. A click sends one the same way as the
+  field does, and only when a text could be sent; if something is in the field, it is added there instead. There are none
+  at first. `DOTCREW_SAYINGS=a|b` has samples for pictures.
 - "New chat" opens a terminal with `claude` in a folder that had a session before. The first session that then says
   in `<session>.here` that it is in this folder is taken for the new one. Without the mod it is the first new one in the list.
 - Codex, Cowork and sessions inside of WSL can only be read.

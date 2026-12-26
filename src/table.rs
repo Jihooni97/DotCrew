@@ -161,7 +161,7 @@ fn measure(ui: &egui::Ui, cell: &str, size: f32, strong: bool) -> (f32, f32) {
     for line in cell.split('\n') {
         let mut spans = spans(line);
         spans.iter_mut().for_each(|s| s.strong |= strong);
-        let galley = ui.painter().layout_job(job(&spans, size, TEXT));
+        let galley = ui.painter().layout_job(crate::search::marked(ui, job(&spans, size, TEXT)));
         wide = wide.max(galley.size().x.ceil() + 1.0);
         let mut word = 0.0;
         for g in galley.rows.iter().flat_map(|r| &r.glyphs) {

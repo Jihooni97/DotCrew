@@ -7,6 +7,7 @@ use crate::icons::{self, Icon};
 use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
 use crate::past::Finding;
 use crate::reading;
+use crate::search::{self, Wanted};
 use crate::send::{self, Outbox, Step};
 use crate::services;
 use crate::settings::{tr, Lang, Settings};
@@ -47,6 +48,12 @@ pub struct Chat {
     jump: Option<f32>,
     /// So far down it goes.
     end: f32,
+    /// The place that the person has found in the search, until it is on the screen.
+    goal: Option<Goal>,
+    /// The talk is read from this piece on, or from near the end.
+    from: Option<u64>,
+    /// Where the words are marked that were looked for.
+    marks: Option<(u64, Wanted)>,
     /// The end of the talk when the person was last there.
     seen: u64,
     /// The person wants to know more about the session itself.
@@ -57,6 +64,15 @@ pub struct Chat {
     again: Option<(Instant, Option<String>)>,
     /// The command that connects a session was copied.
     copied: Option<Instant>,
+    /// The person takes words away that were kept.
+    trims: bool,
+}
+
+/// A place in what was said: the piece, how far down in it, and the words that were looked for.
+pub struct Goal {
+    pub id: u64,
+    pub down: f32,
+    pub wanted: Wanted,
 }
 
 /// A new conversation: first its folder is chosen, then a terminal opens.
@@ -88,12 +104,16 @@ impl Chat {
             start: 0,
             jump: None,
             end: 0.0,
+            goal: None,
+            from: None,
+            marks: None,
             seen: 0,
             about: false,
             fresh: None,
             ready_to_type: true,
             again: None,
             copied: None,
+            trims: false,
         }
     }
 
@@ -152,6 +172,10 @@ pub fn demo() -> Option<Chat> {
     if key == "new" {
         chat.fresh = Some(Fresh::Choosing(crate::past::demo(std::env::var("DOTCREW_LANG").is_ok_and(|l| l == "ko"))));
     }
+    // A place in the sample, and what was looked for: "3 refund".
+    if let Some((id, words)) = std::env::var("DOTCREW_GOAL").ok().as_deref().and_then(|g| g.split_once(' ')) {
+        chat.goal = Some(Goal { id: id.parse().unwrap_or(0), down: 0.5, wanted: Wanted::new(words) });
+    }
     if key.ends_with('+') {
         chat.full.extend(0..100);
         chat.about = true;
@@ -176,6 +200,34 @@ fn button(ui: &mut Ui, text: &str, gold: bool, enabled: bool) -> egui::Response 
         _ => (TEXT, CONTROL),
     };
     ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(bold(13.0)).color(ink)).fill(fill).min_size(Vec2::new(76.0, 32.0)))
+}
+
+/// So many words can be kept, and none that are longer.
+const SAYINGS: usize = 12;
+const LONG_SAYING: usize = 300;
+
+fn can_be_kept(draft: &str, kept: &[String]) -> bool {
+    let draft = draft.trim();
+    !draft.is_empty() && kept.len() < SAYINGS && draft.chars().count() <= LONG_SAYING && !kept.iter().any(|k| k == draft)
+}
+
+/// Words that were kept, on a button that is as wide as they are.
+fn saying(ui: &mut Ui, text: &str, trims: bool, enabled: bool) -> egui::Response {
+    let ink = if enabled { TEXT } else { FAINT };
+    let mut job = egui::text::LayoutJob::simple_singleline(text.split_whitespace().collect::<Vec<_>>().join(" "), FontId::proportional(12.5), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(190.0);
+    let words = ui.painter().layout_job(job);
+    let sign = if trims { 16.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(words.size().x + sign + 20.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if enabled && resp.hovered() { HOVER } else { CONTROL };
+    ui.painter().rect(rect, 7.0, fill, Stroke::new(1.0, if enabled { CONTROL_BORDER } else { BORDER }), egui::StrokeKind::Inside);
+    if trims {
+        icons::paint(ui.painter(), Icon::Less, Rect::from_center_size(rect.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(10.0)), REMOVED);
+    }
+    let at = Pos2::new(rect.left() + 10.0 + sign, rect.center().y - words.size().y / 2.0);
+    ui.painter().galley(at, words, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
 /// "오늘", "어제", "12월 24일 목요일"
@@ -218,7 +270,8 @@ fn under_answer(ui: &mut Ui, look: &Look, text: &str, when: &str) {
 fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32, when: &str) -> egui::Response {
     let most = (ui.available_width() * 0.72).max(200.0);
     let pad = Vec2::new(13.0, 9.0);
-    let words = ui.painter().layout(text.into(), FontId::proportional(13.5), TEXT, most - 2.0 * pad.x);
+    let words = egui::text::LayoutJob::simple(text.into(), FontId::proportional(13.5), TEXT, most - 2.0 * pad.x);
+    let words = ui.painter().layout_job(search::marked(ui, words));
     let note = below.map(|(t, color)| ui.painter().layout(t.into(), FontId::proportional(12.0), color, most - 2.0 * pad.x));
     let under = note.as_ref().map_or(Vec2::ZERO, |n| n.size() + Vec2::new(0.0, if text.is_empty() { 0.0 } else { 5.0 }));
     let words_high = if text.is_empty() { 0.0 } else { words.size().y };
@@ -363,6 +416,15 @@ impl DeckApp {
         self.chat = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
     }
 
+    /// Opens the talk where something was said.
+    pub fn open_chat_at(&mut self, s: &Session, goal: Goal) {
+        self.open_chat(s);
+        if let Some(chat) = &mut self.chat {
+            chat.from = Some(goal.id);
+            chat.goal = Some(goal);
+        }
+    }
+
     pub fn chat_page(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let Some(mut chat) = self.chat.take() else { return };
         // The one of a sample picture is found by the start of its name.
@@ -415,7 +477,10 @@ impl DeckApp {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.label(RichText::new(self.t("대화", "Chats")).font(bold(20.0)).color(TEXT));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| *close |= quiet_button(ui, self.t("목록으로", "Back to the list")));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let back = if self.finding.is_some() { self.t("검색으로", "Back to the search") } else { self.t("목록으로", "Back to the list") };
+                *close |= quiet_button(ui, back);
+            });
         });
         ui.add_space(8.0);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -423,7 +488,7 @@ impl DeckApp {
             let label = RichText::new(self.t("새 대화", "New chat")).font(bold(13.0)).color(TEXT);
             let size = Vec2::new(ui.available_width(), 34.0);
             if ui.add_sized(size, egui::Button::new(label).fill(CONTROL)).clicked() {
-                let finding = Finding::start(false, ui.ctx().clone());
+                let finding = Finding::start(false, false, ui.ctx().clone());
                 *next = Some(Chat { fresh: Some(Fresh::Choosing(finding)), ..Chat::new("") });
             }
             ui.add_space(6.0);
@@ -548,7 +613,7 @@ impl DeckApp {
         if key.starts_with("demo-") && chat.open.is_none() {
             chat.open = Some(Open::demo(&key, self.settings.language));
         }
-        let open = chat.open.get_or_insert_with(|| Open::new(&key, s.agent == Agent::Codex, ui.ctx().clone()));
+        let open = chat.open.get_or_insert_with(|| Open::new(&key, s.agent == Agent::Codex, chat.from, ui.ctx().clone()));
         open.changed(s.modified);
         let talk = open.talk();
         let room = ui.available_height();
@@ -558,7 +623,10 @@ impl DeckApp {
         }
         let mut more = false;
         let was = chat.high;
-        let mut area = egui::ScrollArea::vertical().id_salt(("talk", &key)).auto_shrink([false, false]).stick_to_bottom(true);
+        let mut area = egui::ScrollArea::vertical().id_salt(("talk", &key)).auto_shrink([false, false]);
+        let jump = chat.jump.take();
+        // Else it would stay at the end, where every talk begins.
+        area = area.stick_to_bottom(jump.is_none_or(|y| y == chat.end));
         // More was read from before: what the person was reading stays where it is.
         let longer = chat.start != 0 && chat.start != talk.start;
         if chat.start != talk.start && !longer {
@@ -567,9 +635,15 @@ impl DeckApp {
         if longer {
             chat.full = still_open(&chat.full, &talk.pieces);
         }
-        if let Some(y) = chat.jump.take() {
+        if let Some(y) = jump {
             area = area.vertical_scroll_offset(y);
         }
+        // The piece itself, or the stretch that it has become a part of.
+        let goal = chat.goal.as_ref().filter(|_| talk.ready).and_then(|g| Some((talk.pieces[..talk.pieces.partition_point(|p| p.id <= g.id)].last()?.id, g.down)));
+        if let Some((id, _)) = goal {
+            chat.full.insert(id);
+        }
+        let mut goal_at = None;
         let today = Local::now().date_naive();
         let out = area.show(ui, |ui| {
             ui.set_width(look.width);
@@ -621,7 +695,14 @@ impl DeckApp {
                 if let Some(high) = known.filter(|h| !is_last && !ui.is_rect_visible(Rect::from_min_size(at, Vec2::new(look.width, *h)))) {
                     ui.add_space(high);
                 } else {
+                    let marks = chat.marks.as_ref().filter(|(id, _)| *id == p.id).map(|(_, w)| w);
+                    if marks.is_some() {
+                        search::mark(ui, marks);
+                    }
                     let toggled = ui.push_id(p.id, |ui| ui.vertical(|ui| piece(ui, &look, p, first, chat.full.contains(&p.id))).inner).inner;
+                    if marks.is_some() {
+                        search::mark(ui, None);
+                    }
                     chat.heights.1.insert(p.id, ui.cursor().top() - at.y);
                     if toggled {
                         if !chat.full.remove(&p.id) {
@@ -630,6 +711,9 @@ impl DeckApp {
                         chat.heights.1.remove(&p.id);
                         ui.ctx().request_repaint();
                     }
+                }
+                if let Some((_, down)) = goal.filter(|(id, _)| *id == p.id) {
+                    goal_at = Some(at.y - top + (ui.cursor().top() - at.y) * down);
                 }
                 // The last words of a turn are the answer. While the agent works or waits, more can follow.
                 let ends = talk.pieces.get(i + 1).map_or(!matches!(s.status, Status::Working | Status::YourTurn), |next| !agents(&next.what));
@@ -658,6 +742,15 @@ impl DeckApp {
                 chat.jump = Some(chat.end);
                 ui.ctx().request_repaint();
             }
+        }
+        if let (Some((id, _)), Some(y)) = (goal, goal_at) {
+            // Some of what was before stays on the screen as well.
+            chat.jump = Some((y + (room - chat.high).max(0.0) - room * 0.3).max(0.0));
+            chat.marks = chat.goal.take().map(|g| (id, g.wanted));
+            chat.heights.1.remove(&id);
+            chat.seen = talk.pieces.last().map_or(0, |p| p.id);
+            ui.ctx().request_discard("going to the place that was found");
+            ui.ctx().request_repaint();
         }
         drop(talk);
         if more {
@@ -814,11 +907,55 @@ impl DeckApp {
             }
             return;
         }
-        if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) {
+        let sent = self.sayings(ui, &key, &mut chat.trims);
+        if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) || sent {
             // The person wants to see where the words have gone.
             chat.jump = Some(chat.end);
             self.look_at(std::slice::from_ref(s));
         }
+    }
+
+    /// Words that the person sends often. A click sends them, or adds them to what is in the field.
+    fn sayings(&mut self, ui: &mut Ui, key: &str, trims: &mut bool) -> bool {
+        if self.store.sayings.is_empty() {
+            *trims = false;
+            return false;
+        }
+        let ready = self.outbox.is_here(key) && !self.outbox.waits(key);
+        let is_new = self.outbox.drafts.get(key).is_none_or(|d| d.trim().is_empty());
+        let (mut used, mut gone) = (None, None);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (i, text) in self.store.sayings.iter().enumerate() {
+                let tip = match (*trims, is_new) {
+                    (true, _) => self.t("누르면 지워요", "A click takes this away"),
+                    (_, true) => self.t("누르면 바로 보내요", "A click sends this at once"),
+                    _ => self.t("누르면 적던 말 뒤에 붙여요", "A click adds this to what you write"),
+                };
+                if saying(ui, text, *trims, *trims || ready).on_hover_text(format!("{text}\n\n{tip}")).clicked() {
+                    *(if *trims { &mut gone } else { &mut used }) = Some(i);
+                }
+            }
+            if quiet_button(ui, if *trims { self.t("다 했어요", "Done") } else { self.t("지우기", "Remove") }) {
+                *trims = !*trims;
+            }
+        });
+        ui.add_space(7.0);
+        if let Some(i) = gone {
+            self.store.sayings.remove(i);
+            self.store.save();
+        }
+        let Some(text) = used.map(|i| self.store.sayings[i].clone()) else { return false };
+        let draft = self.outbox.drafts.entry(key.into()).or_default();
+        if !is_new {
+            *draft = format!("{} {text}", draft.trim_end());
+            return false;
+        }
+        *draft = text;
+        self.outbox.returned.remove(key);
+        self.outbox.send(key);
+        ui.ctx().request_repaint();
+        true
     }
 
     /// Where the person writes. Enter sends, Shift+Enter begins a new line. Says whether something was sent.
@@ -886,7 +1023,16 @@ impl DeckApp {
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), FAINT),
         };
         ui.add_space(4.0);
-        ui.add(Label::new(RichText::new(text).size(12.0).color(color)).truncate());
+        let can_keep = trouble.is_none() && can_be_kept(&draft, &self.store.sayings);
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if can_keep && quiet_button(ui, self.t("자주 쓰는 말로 저장", "Keep for later")) {
+                    self.store.sayings.push(draft.trim().into());
+                    self.store.save();
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(text).size(12.0).color(color)).truncate()));
+            });
+        });
         if (wanted || clicked) && trouble.is_none() && here && !waits {
             self.outbox.send(key);
             *ready_to_type = true;
@@ -898,7 +1044,7 @@ impl DeckApp {
 
     /// The folders in which there was a session, the last one first.
     fn choose_folder(&mut self, ui: &mut Ui, snap: &Snapshot, chat: &mut Chat) {
-        let Some(Fresh::Choosing(finding)) = &chat.fresh else { return };
+        let Some(Fresh::Choosing(finding)) = &mut chat.fresh else { return };
         ui.label(RichText::new(self.t("어디서 시작할까요?", "Where should it begin?")).font(bold(20.0)).color(TEXT));
         ui.label(RichText::new(self.t("고른 폴더에서 새 터미널이 열리고 Claude Code가 시작돼요", "A new terminal opens in this folder and starts Claude Code")).size(13.0).color(DIM));
         ui.add_space(10.0);
@@ -907,7 +1053,7 @@ impl DeckApp {
             return;
         };
         let mut folders: Vec<(String, String)> = Vec::new();
-        for p in found.iter().filter(|p| p.agent == Agent::Claude) {
+        for p in found.iter().map(|(p, _)| p).filter(|p| p.agent == Agent::Claude) {
             if folders.iter().all(|(f, _)| *f != p.folder || cfg!(debug_assertions) && p.key.starts_with("demo-")) && !crate::wsl::is_inside(&p.folder) && p.is_there() {
                 folders.push((p.folder.clone(), p.project.clone()));
             }
@@ -1022,6 +1168,13 @@ mod tests {
         let log = "line\n".repeat(40);
         assert_eq!(start_of(&log).unwrap().lines().count(), MINE_LINES - 2);
         assert_eq!(start_of(&"가".repeat(2000)).unwrap().chars().count(), MINE_CHARS - 199);
+    }
+
+    #[test]
+    fn words_are_kept_once() {
+        let kept = ["테스트 돌려줘".to_string()];
+        assert!(can_be_kept(" 커밋해줘\n", &kept) && !can_be_kept("테스트 돌려줘 ", &kept) && !can_be_kept("  ", &kept));
+        assert!(!can_be_kept(&"a".repeat(LONG_SAYING + 1), &kept) && !can_be_kept("new", &vec!["x".to_string(); SAYINGS]));
     }
 
     #[test]
