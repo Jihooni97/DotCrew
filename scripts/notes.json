@@ -1,23 +1,23 @@
 {
-  "version": "0.1.18",
+  "version": "0.1.19",
   "mac": {
     "ko": [
-      "Codex의 허락 요청도 카드와 창에서 허락하거나 거절할 수 있어요",
-      "설정에서 “Codex도 여기서 허락하기”를 켜고, Codex에서 훅을 한 번 믿는다고 해 주세요"
+      "Claude Code의 계획을 창에서 읽고, 진행하거나 고칠 점을 적어 보낼 수 있어요",
+      "파일을 고치겠다는 요청에서 추가되는 줄과 삭제되는 줄이 색으로 나와요"
     ],
     "en": [
-      "Allow or deny Codex's permission requests on the card and in the window as well",
-      "Switch on “Allow for Codex here as well” in the settings, and trust the hook once in Codex"
+      "Read Claude Code's plans in the window, then go ahead or write what should be different",
+      "Requests to change a file show new and removed lines in colour"
     ]
   },
   "windows": {
     "ko": [
-      "Codex의 허락 요청도 카드와 창에서 허락하거나 거절할 수 있어요",
-      "설정에서 “Codex도 여기서 허락하기”를 켜고, Codex에서 훅을 한 번 믿는다고 해 주세요"
+      "Claude Code의 계획을 창에서 읽고, 진행하거나 고칠 점을 적어 보낼 수 있어요",
+      "파일을 고치겠다는 요청에서 추가되는 줄과 삭제되는 줄이 색으로 나와요"
     ],
     "en": [
-      "Allow or deny Codex's permission requests on the card and in the window as well",
-      "Switch on “Allow for Codex here as well” in the settings, and trust the hook once in Codex"
+      "Read Claude Code's plans in the window, then go ahead or write what should be different",
+      "Requests to change a file show new and removed lines in colour"
     ]
   }
 }
