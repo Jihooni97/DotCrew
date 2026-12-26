@@ -66,6 +66,8 @@ pub struct DeckApp {
     pub reading: HashSet<String>,
     /// The room as it was drawn last: its guests, width and moment.
     pub room: Option<((Vec<crate::room::Guest>, usize, crate::room::Decor, u64), egui::TextureHandle)>,
+    /// The picture beside the first steps as it was drawn last, and when its scene began.
+    pub lesson: Option<(crate::guide::Drawn, f64, egui::TextureHandle)>,
     pub news: News,
     /// The search for past sessions, while it stands in the place of the list.
     pub finding: Option<crate::past::Finding>,
@@ -125,8 +127,6 @@ pub struct DeckApp {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ArtKey {
     Tile(Pixel),
-    /// How to take the icon out, on Windows.
-    TakeOut(Pixel),
     MenuBar(Pixel, Lights, Counts),
     /// Awake, and the frame if it glitters.
     Glitter(Pixel, bool, Option<usize>),
@@ -208,6 +208,7 @@ impl DeckApp {
             reading: HashSet::new(),
             finding: demo_finding(),
             room: None,
+            lesson: None,
             news: News::default(),
             openers: services::openers(),
             has_wsl: !crate::wsl::distros().is_empty(),
@@ -273,14 +274,11 @@ impl DeckApp {
         let tex = self.art.entry(key).or_insert_with(|| {
             let img = match key {
                 ArtKey::Tile(p) => pixels::tile(p, 144, false),
-                ArtKey::TakeOut(p) => crate::takeout::draw(p),
                 ArtKey::MenuBar(p, lights, counts) => pixels::menu_bar(p, lights, counts, menubar::inks(true)),
                 ArtKey::Glitter(p, awake, frame) => pixels::glitter(p, true, awake, frame),
             };
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
-            // The picture has one dot per cell and is shown larger, with sharp cells.
-            let look = if matches!(key, ArtKey::TakeOut(_)) { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
-            ctx.load_texture(format!("{key:?}"), image, look)
+            ctx.load_texture(format!("{key:?}"), image, egui::TextureOptions::LINEAR)
         });
         egui::load::SizedTexture::from_handle(tex)
     }
