@@ -1,0 +1,110 @@
+// The real Claude Code asks for a permission, and the program gets the question and gives the answer. The model
+// is a stand-in, so nobody has to log in. Run it after ask.js, which installs Claude Code. Only for GitHub's
+// computer: it uses the settings of the person.
+if (!process.env.GITHUB_ACTIONS) throw 'this would touch your own settings';
+const { spawnSync, spawn, execSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const app = path.resolve(process.argv[2]), base = path.join(process.env.RUNNER_TEMP, 'permission'), data = path.join(process.env.APPDATA, 'DotCrew');
+const home = os.homedir(), settings = path.join(home, '.claude', 'settings.json'), asks = path.join(data, 'asks');
+let bad = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok' : 'NOT OK'}: ${what}`); if (!ok) bad++; };
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const until = async (secs, what) => { for (let i = 0; i < secs * 5; i++) { const v = what(); if (v) return v; await wait(200); } };
+fs.mkdirSync(base, { recursive: true });
+execSync('npm install node-pty', { cwd: base, stdio: 'inherit' });
+const pty = require(path.join(base, 'node_modules', 'node-pty'));
+
+// The first answer asks for a command or asks the person something, the next one ends the turn.
+let asksPerson = null, runs = null, plans = false, writeTo = null, heard = '';
+const PLAN = '# Make a file\n\n1. Make `made-by-click.txt`\n2. Say 끝\n';
+const several = { questions: [{ question: 'Which size?', header: 'Size', multiSelect: false, options: [{ label: 'Small', description: '' }, { label: 'Large', description: '' }] },
+  { question: 'Which snacks?', header: 'Snacks', multiSelect: true, options: [{ label: 'Nuts', description: '' }, { label: 'Cake', description: '' }, { label: 'Fruit', description: '' }] }] };
+const single = { questions: [{ question: 'Which drink?', header: 'Drink', multiSelect: false, options: [{ label: 'Tea', description: 'Green' }, { label: 'Coffee', description: 'Black' }] }] };
+const server = http.createServer((request, reply) => {
+  let body = '';
+  request.on('data', d => body += d).on('end', () => {
+    const json = d => reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(d));
+    if (request.method !== 'POST' || request.url.includes('count_tokens')) return json({ input_tokens: 10 });
+    const r = JSON.parse(body || '{}'), names = (r.tools || []).map(t => t.name), last = JSON.stringify((r.messages || []).at(-1) || '');
+    if (last.includes('tool_result')) heard = last;
+    // In plan mode Claude writes its plan into a file, looks for the tool that shows it, and calls that.
+    const made = (r.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(c => c.type === 'tool_use').map(c => c.name);
+    const file = plans && (JSON.stringify(r.messages).match(/ ([A-Z]:\\\\[^"`\s]*?plans\\\\[\w.-]+\.md)/) || [])[1];
+    const step = !plans || !r.stream || !names.length ? null : !made.includes('Write') && writeTo ? ['Write', { file_path: writeTo, content: PLAN }]
+      : !made.includes('ToolSearch') && !names.includes('ExitPlanMode') ? ['ToolSearch', { query: 'select:ExitPlanMode', max_results: 5 }] : !made.includes('ExitPlanMode') ? ['ExitPlanMode', {}] : null;
+    const tool = plans ? step && step[0] : asksPerson ? names.find(n => n === 'AskUserQuestion') : names.includes('Bash') ? 'Bash' : names.includes('PowerShell') ? 'PowerShell' : null, call = tool && (plans || !last.includes('tool_result'));
+    const id = Math.random().toString(36).slice(2), usage = { input_tokens: 5, output_tokens: 1 };
+    const message = { id: 'msg_' + id, type: 'message', role: 'assistant', model: r.model, content: [], stop_reason: null, stop_sequence: null, usage };
+    if (!r.stream) return json({ ...message, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+    const command = runs || tool === 'Bash' && 'touch made-by-click.txt' || 'New-Item made-by-click.txt';
+    const block = call ? { type: 'tool_use', id: 'toolu_' + id, name: tool, input: {} } : { type: 'text', text: '' };
+    const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(step ? step[1] : asksPerson || { command, description: 'make a file' }) } : { type: 'text_delta', text: 'All done.' };
+    const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: block }], ['content_block_delta', { index: 0, delta }], ['content_block_stop', { index: 0 }],
+      ['message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 9 } }], ['message_stop', {}]];
+    reply.writeHead(200, { 'content-type': 'text/event-stream' }).end(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify({ type: n, ...d })}\n\n`).join(''));
+  });
+});
+
+const requests = () => fs.existsSync(asks) ? fs.readdirSync(asks).filter(f => f.endsWith('.json')) : [];
+const key = 'sk-ant-test-0000000000000';
+
+// Runs Claude Code in a terminal; `act` sees the request, if there is one, and the keyboard.
+async function run(name, act) {
+  const work = path.join(base, name);
+  fs.mkdirSync(work, { recursive: true });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC)/.test(k)));
+  Object.assign(env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: key, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' });
+  const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
+  const known = { hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] }, projects: { [work.replaceAll('\\', '/')]: trusted, [work]: trusted } };
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify(known));
+  const t = pty.spawn('cmd.exe', ['/c', 'claude', '--permission-mode', plans ? 'plan' : 'default', 'make the file'], { cwd: work, env, cols: 110, rows: 40 });
+  let screen = '', ended = false;
+  t.onData(d => screen += d);
+  t.onExit(() => ended = true);
+  const flat = () => screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, '');
+  const asks = () => /Which(drink|size)|Doyouwant|Wouldyouliketoproceed/.test(flat());
+  await until(60, () => asks() || /Alldone/.test(flat()));
+  const asked = asks();
+  const file = path.join(work, 'made-by-click.txt');
+  await act({ asked, t, file, flat, done: () => until(20, () => /Alldone|enied/.test(flat())) });
+  if (bad) console.log(flat().slice(-1500));
+  if (!ended) t.kill();
+  await wait(1000);
+}
+const click = answer => {
+  const name = requests()[0], request = JSON.parse(fs.readFileSync(path.join(asks, name), 'utf8')), to = path.join(asks, name.replace('.json', '.answer'));
+  fs.writeFileSync(to + 'x', JSON.stringify({ ...answer, to: request }));
+  fs.renameSync(to + 'x', to);
+  return request;
+};
+
+server.listen(0, '127.0.0.1', async () => {
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(settings, '{"model": "opus"}');
+  fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ language: 'Ko', claude_limits: false, look_for_updates: false, answer_here: true }));
+  spawnSync(app, ['--connect-asks']);
+  check(fs.readFileSync(settings, 'utf8').includes('PermissionRequest'), 'the questions are connected');
+  const own = spawn(app, [], { stdio: 'ignore' });
+  await until(20, () => fs.existsSync(path.join(asks, 'open')));
+
+  const log = path.join(base, 'hook.txt'), logger = path.join(base, 'log.js');
+  fs.writeFileSync(logger, `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>require('fs').appendFileSync(${JSON.stringify(log)}, Date.now()+' '+s+'\\n'))`);
+  const all = JSON.parse(fs.readFileSync(settings, 'utf8'));
+  all.hooks.PermissionRequest.push({ matcher: '*', hooks: [{ type: 'command', command: `node "${logger.replaceAll('\\', '/')}"` }] });
+  fs.writeFileSync(settings, JSON.stringify(all)); console.log(JSON.stringify(all));
+  plans = true;
+  for (const [name, to] of [['other', w => path.join(w, 'other.md')], ['odd', () => 'o:\\\nNo plan file/x.md'], ['drive', () => 'o:\\x.md'], ['line', w => path.join(w, 'a\nb', 'x.md')]]) {
+    writeTo = to(path.join(base, name)); fs.rmSync(log, { force: true });
+    await run(name, async ({ asked, flat }) => {
+      const at = Date.now(), got = await until(15, () => requests().length);
+      console.log('====', name, JSON.stringify(writeTo), 'terminal asks:', asked, 'DotCrew asked:', !!got, Date.now() - at, 'ms');
+      console.log('hook got:', fs.existsSync(log) ? fs.readFileSync(log, 'utf8').slice(0, 900) : 'nothing'); console.log('screen:', flat().slice(-500));
+    });
+    await until(15, () => !requests().length);
+  }
+  own.kill();
+  spawnSync(app, ['--disconnect-asks']);
+  check(fs.readFileSync(settings, 'utf8').replace(/\s/g, '') === '{"model":"opus"}', 'the settings are as before');
+  fs.rmSync(data, { recursive: true });
+  process.exit(0);
+});

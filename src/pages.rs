@@ -780,8 +780,8 @@ impl DeckApp {
                 }
                 changed |= switch(ui, &mut s.answer_here, guide::answer_here_name(lang), tr(
                     lang,
-                    "Claude Code가 허락을 묻거나 질문을 하면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
-                    "Answer Claude Code's permission requests and questions on the card and in the window. The terminal goes on asking as well",
+                    "Claude Code가 허락을 묻거나, 질문을 하거나, 계획을 보여주면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
+                    "Answer Claude Code's permission requests, questions and plans on the card and in the window. The terminal goes on asking as well",
                 ));
                 if s.answer_here {
                     ui.label(RichText::new(guide::answer_here_warning(lang)).size(11.0).color(WARN));
