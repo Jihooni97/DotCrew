@@ -1,5 +1,5 @@
 //! The moving pictures beside the first steps: how to open the card, how a notification comes, how to answer,
-//! and on Windows how to take the icon out from behind the "^". They are drawn cell by cell, with the pixel that
+//! how to talk to a session, and on Windows how to take the icon out from behind the "^". They are drawn cell by cell, with the pixel that
 //! the person has chosen, and hold no words, so that they are the same in every language.
 
 use crate::crew::{self, Pose};
@@ -47,6 +47,9 @@ const ON_WINDOWS: (i32, i32) = (57, 53);
 const TASKBAR: i32 = 44;
 const MENU_BAR: i32 = 14;
 
+/// How long the words are.
+const WORDS: [i32; 7] = [7, 4, 9, 5, 8, 6, 7];
+
 type Spot = (f32, f32);
 
 struct Picture {
@@ -90,11 +93,20 @@ impl Picture {
     /// Something written, too small to read.
     fn words(&mut self, x: i32, y: i32, w: i32, color: u32) {
         let mut at = 0;
-        for long in [7, 4, 9, 5, 8, 6, 7] {
+        for long in WORDS {
             if at + long > w {
                 break;
             }
             self.c.fill(x + at, y, long, 1, color);
+            at += long + 2;
+        }
+    }
+
+    /// The same words, but only as far as they are written yet.
+    fn typed(&mut self, x: i32, y: i32, w: i32, color: u32) {
+        let mut at = 0;
+        for long in WORDS {
+            self.c.fill(x + at, y, long.min(w - at).max(0), 1, color);
             at += long + 2;
         }
     }
@@ -313,6 +325,53 @@ impl Picture {
         self.pointer(way(self.at, home, &[(1.4, 2.5, allow), (4.4, 5.4, home)]));
     }
 
+    /// A task is written in the window and sent, and the agent answers.
+    fn chat(&mut self) {
+        const BUBBLE: u32 = 0x674537;
+        let (at, sent, answered) = (self.at, self.at >= 2.9, self.at >= 4.3);
+        self.desk();
+        if self.win {
+            self.hidden_icons(40, false);
+        }
+        self.our_icon(false, false);
+        let (x, y, w) = (7, if self.win { 1 } else { 17 }, 100);
+        self.card(x, y, w, 42);
+        // The sessions, and the one that is open.
+        self.soft_box(x + 3, y + 3, 17, 12, ROW);
+        for (i, name) in ["payment-server", "mobile-app", "blog"].into_iter().enumerate() {
+            let hop = if i == 0 && sent && !answered { (at * 4.0) as i32 % 2 } else { 0 };
+            self.c.figure(crew::number(name), Pose::Sit, x + 6, y + 6 + 12 * i as i32 - hop);
+        }
+        self.c.fill(x + 22, y + 1, 1, 40, ROW);
+        let (left, right) = (x + 26, x + w - 4);
+        self.words(left, y + 5, 40, TEXT);
+        self.words(left, y + 8, 24, FAINT);
+        if sent {
+            self.soft_box(right - 38, y + 12, 38, 7, BUBBLE);
+            self.words(right - 35, y + 15, 32, TEXT);
+            if answered {
+                self.ink(left, y + 21, &CHECK, DONE);
+                self.words(left + 10, y + 23, 36, TEXT);
+            } else {
+                let beat = (at * 4.0) as i32;
+                (0..3).for_each(|i| self.c.fill(left + i * 3, y + 23, 2, 2, if beat % 3 == i { GOLD } else { 0x6B4A3B }));
+            }
+        }
+        // The field, and the button next to it.
+        self.soft_box(left - 1, y + 30, right - left + 1, 9, BORDER);
+        self.soft_box(left, y + 31, right - left - 1, 7, 0x1D1312);
+        let written = if sent { 0 } else { ((at - 0.6) * 20.0).clamp(0.0, 32.0) as i32 };
+        self.typed(left + 3, y + 34, written, TEXT);
+        if !sent && (written > 0 || (at * 3.0) as i32 % 2 == 0) {
+            self.c.fill(left + 4 + written, y + 32, 1, 5, 0xFF8E4A);
+        }
+        let button = (right - 14, y + 32);
+        self.soft_box(button.0, button.1, 12, 5, if written > 0 { GOLD } else { ROW });
+        let (tip, rest) = (((button.0 + 6) as f32, (button.1 + 2) as f32), ((right - 20) as f32, (y + 23) as f32));
+        self.click(tip, 2.8);
+        self.pointer(way(at, rest, &[(2.0, 2.6, tip), (5.2, 5.9, rest)]));
+    }
+
     fn step(&mut self, x: i32, y: i32, digit: &[&str]) {
         self.c.fill(x, y, 9, 9, GOLD);
         self.ink(x + 3, y + 2, digit, CARD);
@@ -383,6 +442,7 @@ pub fn draw(scene: Scene, pixel: Pixel, win: bool, moment: Option<f64>) -> Image
     let still = match scene {
         Scene::Sessions | Scene::Notes => 3.0,
         Scene::Answers => 2.6,
+        Scene::Chat => 4.8,
         Scene::Icon => 0.0,
     };
     let at = moment.map_or(still, |m| (m % SECONDS) as f32);
@@ -392,6 +452,7 @@ pub fn draw(scene: Scene, pixel: Pixel, win: bool, moment: Option<f64>) -> Image
         Scene::Icon => p.icon_out(moment.is_none()),
         Scene::Notes => p.notes(),
         Scene::Answers => p.answers(),
+        Scene::Chat => p.chat(),
     }
     p.c.img
 }
@@ -401,7 +462,7 @@ pub fn draw(scene: Scene, pixel: Pixel, win: bool, moment: Option<f64>) -> Image
 pub fn sheet(pixel: Pixel, win: bool) -> Image {
     const LARGE: usize = 3;
     let moments = [None, Some(0.7), Some(1.8), Some(2.9), Some(3.4), Some(4.3), Some(5.0), Some(5.5)];
-    let scenes: &[Scene] = if win { &[Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers] } else { &[Scene::Sessions, Scene::Notes, Scene::Answers] };
+    let scenes: &[Scene] = if win { &[Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers, Scene::Chat] } else { &[Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Chat] };
     let (cw, ch) = (WIDE * LARGE + 6, HIGH * LARGE + 6);
     let (w, h) = (cw * 4, ch * 2 * scenes.len());
     let mut all = Image { rgba: vec![255; w * h * 4], w, h };
@@ -424,7 +485,7 @@ pub fn sheet(pixel: Pixel, win: bool) -> Image {
 mod tests {
     use super::*;
 
-    const SCENES: [Scene; 4] = [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers];
+    const SCENES: [Scene; 5] = [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers, Scene::Chat];
 
     #[test]
     fn every_pixel_fits_into_its_places() {

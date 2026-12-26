@@ -135,7 +135,7 @@ limits" off and on again, or run:
 ### Writing in a chat
 
 The chat shows the session that is open in your terminal, read from its transcript. Writing to it is off at first.
-"Switch on" below a chat, or "Send the next task from here" in the settings, puts a small mod, a short script that
+"Send the next task from here" in the first steps or in the settings, or "Switch on" below a chat, puts a small mod, a short script that
 runs inside of Claude Code, into `~/.claude/skills/dotcrew`. A session with this mod looks once a second whether
 there are words for it in DotCrew's folder, and takes them.
 

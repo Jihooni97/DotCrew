@@ -276,7 +276,9 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Each scene has a moving picture (`src/lesson.rs`) with the chosen pixel and without words. It is drawn ten times
   a second, only while the scene is open, and stands still for people who do not want motion. When the card, the
   notification or the icon changes its place, the picture has to follow.
-- `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build, `4` the one about the icon.
+- The last scene lets the person switch on sending. It is off until they do. Whoever does it here never has to connect
+  a session, except those that are open at that moment, and the scene says so only if there are any.
+- `DOTCREW_GUIDE=1`, `2` or `3` shows a scene in the pictures of a debug build, `4` the one about the icon, `5` the chat.
   `--screenshot-lessons <file> <mac|win>` draws all pictures at some moments, also those of the other system.
 - Signs that cannot be seen or that change the direction of the text are written out, like `<U+202E>`.
 

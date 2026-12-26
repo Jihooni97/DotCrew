@@ -12,7 +12,7 @@ foreach ($lang in 'Ko', 'En') {
     }
     $running | Wait-Process -Timeout 120
     $env:DOTCREW_TAB = 'sessions'
-    foreach ($scene in @{ guide = '1'; 'guide-notes' = '2'; 'guide-answers' = '3'; 'guide-icon' = '4' }.GetEnumerator()) {
+    foreach ($scene in @{ guide = '1'; 'guide-notes' = '2'; 'guide-answers' = '3'; 'guide-icon' = '4'; 'guide-chat' = '5' }.GetEnumerator()) {
         $env:DOTCREW_GUIDE = $scene.Value
         Start-Process $app -ArgumentList '--screenshot', "$out/$($scene.Key)-$lang.png" -Wait -NoNewWindow
     }

@@ -1,4 +1,4 @@
-//! The first steps: a figure by the fire shows a new person around, in three scenes, or four
+//! The first steps: a figure by the fire shows a new person around, in four scenes, or five
 //! where Windows hides the icon. It stands above the list,
 //! so that nothing waits behind it.
 
@@ -7,7 +7,7 @@ use crate::{claude_link, codex_link};
 use crate::hotkey::Shortcut;
 use crate::lesson;
 use crate::menubar;
-use crate::monitor::Snapshot;
+use crate::monitor::{Agent, Session, Snapshot};
 use crate::notify;
 use crate::pixels::Pixel;
 use crate::settings::{here, tr, Lang};
@@ -22,12 +22,13 @@ pub enum Scene {
     Icon,
     Notes,
     Answers,
+    Chat,
 }
 
 impl Scene {
     fn all(with_icon: bool) -> &'static [Scene] {
-        const ALL: [Scene; 4] = [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers];
-        const WITHOUT: [Scene; 3] = [Scene::Sessions, Scene::Notes, Scene::Answers];
+        const ALL: [Scene; 5] = [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers, Scene::Chat];
+        const WITHOUT: [Scene; 4] = [Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Chat];
         if with_icon { &ALL } else { &WITHOUT }
     }
 }
@@ -35,10 +36,10 @@ impl Scene {
 /// What a drawn picture shows: the scene, the pixel in it, and which picture of the motion it is.
 pub type Drawn = (Scene, Pixel, Option<u64>);
 
-/// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1, 2 or 3, and 4 for the icon on Windows.
+/// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1 to 5. The icon on Windows is 4, the chat 5.
 pub fn demo() -> Option<Scene> {
     let number: usize = std::env::var("DOTCREW_GUIDE").ok().filter(|_| cfg!(debug_assertions))?.parse().ok()?;
-    [Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Icon].get(number.checked_sub(1)?).copied()
+    [Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Icon, Scene::Chat].get(number.checked_sub(1)?).copied()
 }
 
 /// What the figure says about the sessions. `None` as long as nobody has looked for them.
@@ -129,6 +130,11 @@ impl DeckApp {
         self.ask_error.as_ref().map(|e| format!("{text} {e}"))
     }
 
+    pub fn send_error_text(&self) -> Option<String> {
+        let text = self.t("Claude Code에 넣지 못했어요. 그대로 두었어요:", "Could not add this to Claude Code. It is as before:");
+        self.send_error.as_ref().map(|e| format!("{text} {e}"))
+    }
+
     pub fn guide_card(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let Some(scene) = self.guide else { return };
         let lang = self.settings.language;
@@ -149,6 +155,7 @@ impl DeckApp {
                     Scene::Icon => (self.t("아이콘을 늘 보이게 할까요?", "Keep the icon in sight?"), self.t("아이콘", "Icon")),
                     Scene::Notes => (self.t("차례가 되면 알려 드릴게요", "I tell you when it is your turn"), self.t("알림", "Notifications")),
                     Scene::Answers => (self.t("답은 여기서 해도 돼요", "You can answer right here"), self.t("답하기", "Answers")),
+                    Scene::Chat => (self.t("말도 여기서 걸 수 있어요", "You can talk to them right here"), self.t("대화", "Chat")),
                 };
                 ui.label(RichText::new(title).font(bold(17.0)).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -161,6 +168,7 @@ impl DeckApp {
                 Scene::Icon => self.guide_icon(ui),
                 Scene::Notes => self.beside(ui, scene, Self::guide_notes),
                 Scene::Answers => self.beside(ui, scene, Self::guide_answers),
+                Scene::Chat => self.beside(ui, scene, |app, ui| app.guide_chat(ui, snap)),
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -378,6 +386,42 @@ impl DeckApp {
             ui.label(RichText::new(key_taken(lang)).size(12.0).color(WARN));
         }
     }
+
+    /// Whoever switches it on here never has to connect a session: only those that are open already need it.
+    fn guide_chat(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let lang = self.settings.language;
+        says(ui, tr(
+            lang,
+            "세션을 누르면 지금까지 나눈 말이 메신저처럼 열려요. 아래를 켜면 거기서 다음 할 말도 보낼 수 있어요. 켠 뒤에 여는 세션은 저절로 연결돼요.",
+            "Click a session to open it as a chat. Switch this on to write from there as well. Sessions that you open afterwards connect by themselves.",
+        ));
+        ui.add_space(6.0);
+        let mut on = self.settings.send_tasks;
+        if ui.checkbox(&mut on, RichText::new(send_tasks_name(lang)).font(bold(13.5))).changed() {
+            self.set_send_tasks(on);
+        }
+        ui.label(RichText::new(send_tasks_warning(lang)).size(12.0).color(if on { WARN } else { FAINT }));
+        if let Some(e) = self.send_error_text() {
+            ui.label(RichText::new(e).size(12.0).color(ERR));
+        }
+        if self.settings.send_tasks && snap.sessions.iter().any(|s| takes_words(s) && !self.outbox.is_here(&s.key)) {
+            ui.add_space(6.0);
+            let text = tr(
+                lang,
+                "지금 열려 있는 세션은 한 번만 연결해 주세요. 그 세션의 대화를 열면 방법이 나와요.",
+                "Sessions that are open now have to be connected once. Open the chat of a session to see how.",
+            );
+            ui.label(RichText::new(text).size(12.5).color(DIM));
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(tr(lang, "Claude Code 2.1.287부터 돼요. Codex 대화는 읽을 수만 있어요", "Needs Claude Code 2.1.287 or newer. Chats of Codex can only be read")).size(12.0).color(FAINT));
+    }
+}
+
+/// Whether what is written in the window can reach this session, once it is connected.
+pub fn takes_words(s: &Session) -> bool {
+    // Sessions inside of a Linux read the settings of Claude Code there.
+    s.agent == Agent::Claude && s.open && !crate::wsl::is_inside(&s.key) && s.project_path != crate::services::CLAUDE_APP
 }
 
 /// The picture of a scene in words, for people who cannot see it.
@@ -399,6 +443,7 @@ fn shows(scene: Scene, lang: Lang) -> &'static str {
             here("While somebody writes, a notification comes at the top right", "While somebody writes, a notification comes at the bottom right"),
         ),
         Scene::Answers => tr(lang, "카드에서 명령을 읽고 허락하면 에이전트가 다시 일하는 그림", "A command is read and allowed on the card, and the agent goes back to work"),
+        Scene::Chat => tr(lang, "창에서 할 말을 적어 보내면 에이전트가 일을 하고 답하는 그림", "Words are written and sent in the window, and the agent works and answers"),
     }
 }
 
@@ -419,6 +464,19 @@ pub fn answer_here_warning(lang: Lang) -> &'static str {
     )
 }
 
+pub fn send_tasks_name(lang: Lang) -> &'static str {
+    tr(lang, "여기서 다음 할 일 보내기", "Send the next task from here")
+}
+
+/// Stands next to the switch, wherever that is.
+pub fn send_tasks_warning(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "Claude는 보낸 글을 직접 입력한 말로 받아요. ~/.claude/skills/dotcrew에 작은 mod를 넣고, 끄면 빼요.",
+        "Claude takes what you send as if you had typed it there. Adds a small mod in ~/.claude/skills/dotcrew and removes it when you switch this off.",
+    )
+}
+
 pub fn key_taken(lang: Lang) -> &'static str {
     tr(lang, "다른 프로그램이 이 단축키를 쓰고 있어요. 다른 것을 골라 주세요", "Another program uses this key. Please choose another one")
 }
@@ -429,8 +487,18 @@ mod tests {
 
     #[test]
     fn the_icon_has_a_scene_only_where_it_is_hidden() {
-        assert_eq!(Scene::all(false), [Scene::Sessions, Scene::Notes, Scene::Answers]);
-        assert_eq!(Scene::all(true), [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers]);
+        assert_eq!(Scene::all(false), [Scene::Sessions, Scene::Notes, Scene::Answers, Scene::Chat]);
+        assert_eq!(Scene::all(true), [Scene::Sessions, Scene::Icon, Scene::Notes, Scene::Answers, Scene::Chat]);
+    }
+
+    #[test]
+    fn only_open_sessions_of_claude_code_take_words() {
+        let any = crate::monitor::demo_sessions(true).remove(0);
+        let one = Session { agent: Agent::Claude, open: true, project_path: "/u/App".into(), ..any };
+        assert!(takes_words(&one));
+        assert!(!takes_words(&Session { open: false, ..one.clone() }));
+        assert!(!takes_words(&Session { agent: Agent::Codex, ..one.clone() }));
+        assert!(!takes_words(&Session { project_path: crate::services::CLAUDE_APP.into(), ..one }));
     }
 
     #[test]
