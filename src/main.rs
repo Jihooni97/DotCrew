@@ -22,6 +22,7 @@ mod hush;
 mod icons;
 mod install;
 mod jump;
+mod lesson;
 mod limits;
 mod menubar;
 mod news;
@@ -38,7 +39,6 @@ mod services;
 mod settings;
 mod signed;
 mod still;
-mod takeout;
 mod theme;
 mod transcript;
 mod turn;
@@ -88,6 +88,14 @@ fn main() -> eframe::Result {
         } else if args[i] == "--screenshot-card" && i + 1 < args.len() {
             // The card under the menu bar item, or the Windows taskbar icon in all sizes, without opening it.
             std::fs::write(&args[i + 1], menubar::picture().expect("a picture")).expect("write the picture");
+            return Ok(());
+        } else if args[i] == "--screenshot-lessons" && i + 1 < args.len() {
+            // The moving pictures of the first steps at some moments, for "mac" or "win". Only for development.
+            #[cfg(debug_assertions)]
+            {
+                let sheet = lesson::sheet(pixels::Pixel::default(), args.get(i + 2).is_some_and(|s| s == "win"));
+                std::fs::write(&args[i + 1], pixels::png(&sheet).expect("a picture")).expect("write the picture");
+            }
             return Ok(());
         } else if args[i] == "--screenshot-board" && i + 1 < args.len() {
             // The card of the Windows icon at a scale such as 1.5, also on a Mac. Only for development.

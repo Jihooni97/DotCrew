@@ -544,7 +544,7 @@ fn visible(color: [f32; 3], dark: bool, warm: [f32; 3]) -> [f32; 3] {
 }
 
 /// How strongly a cell flashes in this frame, from 0 to 1. Scattered, but the same cells every time.
-fn flash(i: usize, j: usize, frame: usize) -> f32 {
+pub fn flash(i: usize, j: usize, frame: usize) -> f32 {
     if i > 99 || j > 99 {
         return 0.0;
     }

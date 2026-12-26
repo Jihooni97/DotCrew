@@ -1,20 +1,22 @@
 {
-  "version": "0.1.16",
+  "version": "0.1.17",
   "mac": {
     "ko": [
-      "Windows의 처음 안내만 바뀌었어요. Mac에서는 달라진 것이 없어요"
+      "처음 안내가 움직이는 그림으로 카드 열기, 알림, 답하기를 보여줘요",
+      "설정에서 처음 안내 다시 보기를 누르면 볼 수 있어요"
     ],
     "en": [
-      "Only the first steps on Windows have changed. Nothing is different on a Mac"
+      "The first steps show with moving pictures how to open the card, what a notification looks like, and how to answer",
+      "To see them again, click “Show me around again” in the settings"
     ]
   },
   "windows": {
     "ko": [
-      "처음 안내에서 아이콘을 시계 옆으로 꺼내는 방법을 그림으로 보여줘요",
+      "처음 안내가 움직이는 그림으로 카드 열기, 알림, 답하기를 보여줘요",
       "설정에서 처음 안내 다시 보기를 누르면 볼 수 있어요"
     ],
     "en": [
-      "The first steps show with a picture how to take the icon out next to the clock",
+      "The first steps show with moving pictures how to open the card, what a notification looks like, and how to answer",
       "To see them again, click “Show me around again” in the settings"
     ]
   }

@@ -2,14 +2,15 @@
 //! where Windows hides the icon. It stands above the list,
 //! so that nothing waits behind it.
 
-use crate::app::{ArtKey, DeckApp, Tab};
+use crate::app::{DeckApp, Tab};
 use crate::claude_link;
 use crate::hotkey::Shortcut;
+use crate::lesson;
 use crate::menubar;
 use crate::monitor::Snapshot;
 use crate::notify;
+use crate::pixels::Pixel;
 use crate::settings::{here, tr, Lang};
-use crate::takeout;
 use crate::theme::*;
 use crate::ui::{bold, pixel_steps, quiet_button};
 use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Vec2};
@@ -30,6 +31,9 @@ impl Scene {
         if with_icon { &ALL } else { &WITHOUT }
     }
 }
+
+/// What a drawn picture shows: the scene, the pixel in it, and which picture of the motion it is.
+pub type Drawn = (Scene, Pixel, Option<u64>);
 
 /// For pictures of a scene, in a debug build with DOTCREW_GUIDE=1, 2 or 3, and 4 for the icon on Windows.
 pub fn demo() -> Option<Scene> {
@@ -127,10 +131,10 @@ impl DeckApp {
             });
             ui.add_space(4.0);
             match scene {
-                Scene::Sessions => self.guide_sessions(ui, snap),
+                Scene::Sessions => self.beside(ui, scene, |app, ui| app.guide_sessions(ui, snap)),
                 Scene::Icon => self.guide_icon(ui),
-                Scene::Notes => self.guide_notes(ui),
-                Scene::Answers => self.guide_answers(ui),
+                Scene::Notes => self.beside(ui, scene, Self::guide_notes),
+                Scene::Answers => self.beside(ui, scene, Self::guide_answers),
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -177,6 +181,41 @@ impl DeckApp {
         }
     }
 
+    /// The moving picture of a scene, and next to it what `add` puts there.
+    fn beside(&mut self, ui: &mut egui::Ui, scene: Scene, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        let now = ui.input(|i| i.time);
+        let began = self.lesson.as_ref().filter(|((was, ..), ..)| *was == scene).map_or(now, |l| l.1);
+        // Screenshots and people who do not want motion get the still one.
+        let moves = self.shot_path.is_none() && menubar::may_move();
+        let drawn = (scene, self.settings.pixel, moves.then(|| ((now - began) * lesson::PACE) as u64));
+        if self.lesson.as_ref().is_none_or(|l| l.0 != drawn) {
+            let img = lesson::draw(scene, drawn.1, cfg!(windows) || scene == Scene::Icon, drawn.2.map(|tick| tick as f64 / lesson::PACE));
+            let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
+            match &mut self.lesson {
+                Some((was, since, tex)) => {
+                    tex.set(image, egui::TextureOptions::NEAREST);
+                    (*was, *since) = (drawn, began);
+                }
+                None => self.lesson = Some((drawn, began, ui.ctx().load_texture("lesson", image, egui::TextureOptions::NEAREST))),
+            }
+        }
+        if moves {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(1.0 / lesson::PACE));
+        }
+        let Some((.., tex)) = &self.lesson else { return };
+        // Whole screen pixels, and less of them in a small window.
+        let (scale, window) = (ui.ctx().pixels_per_point(), ui.ctx().content_rect());
+        let small = window.height() < 620.0 || window.width() < 900.0;
+        let cell = (if small { 2.0 } else { 3.0 } * scale).round().max(1.0) / scale;
+        let size = Vec2::new(lesson::WIDE as f32, lesson::HIGH as f32) * cell;
+        let picture = egui::Image::new((tex.id(), size)).alt_text(shows(scene, self.settings.language));
+        ui.horizontal_top(|ui| {
+            ui.add(picture);
+            ui.add_space(12.0);
+            ui.vertical(|ui| add(self, ui));
+        });
+    }
+
     fn guide_sessions(&self, ui: &mut egui::Ui, snap: &Snapshot) {
         let lang = self.settings.language;
         says(ui, &found(snap.scanned_at.map(|_| snap.sessions.len()), lang));
@@ -185,6 +224,7 @@ impl DeckApp {
             here("창을 닫아도 메뉴 막대에서 계속 지켜봐요. 거기 있는 그림을 누르면 카드가 열려요.", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 왼쪽 클릭하면 이 창이, 오른쪽 클릭하면 카드가 열려요."),
             here("After you close the window I go on watching from the menu bar. A click on the figure there opens the card.", "After you close the window I go on watching next to the clock. Click the icon there for this window, right-click it for the card."),
         );
+        ui.add_space(6.0);
         says(ui, stays);
     }
 
@@ -199,38 +239,25 @@ impl DeckApp {
             ));
             return;
         }
-        // Whole screen pixels, and less of them in a low window.
-        let scale = ui.ctx().pixels_per_point();
-        let cell = (if ui.ctx().content_rect().height() < 620.0 { 2.0 } else { 3.0 } * scale).round().max(1.0) / scale;
-        let picture = self.art(ui.ctx(), ArtKey::TakeOut(self.settings.pixel));
-        ui.horizontal_top(|ui| {
-            let about = tr(
+        self.beside(ui, Scene::Icon, |_, ui| {
+            says(ui, tr(
                 lang,
-                "시계 옆 ^ 안에 있는 DotCrew 아이콘을 작업 표시줄로 끌어다 놓는 그림",
-                "The DotCrew icon is dragged from behind the ^ next to the clock to the taskbar",
-            );
-            ui.add(egui::Image::new(picture).fit_to_exact_size(Vec2::new(takeout::WIDE as f32, takeout::HIGH as f32) * cell).alt_text(about));
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                says(ui, tr(
-                    lang,
-                    "Windows가 DotCrew 아이콘을 시계 옆 ^ 안에 숨겨 뒀어요. 꺼내 두면 몇이 기다리는지 바로 보여요.",
-                    "Windows hides the DotCrew icon behind the ^ next to the clock. Take it out, and you see at once how many wait for you.",
-                ));
-                ui.add_space(8.0);
-                let steps = [
-                    ("1", tr(lang, "시계 옆 ^를 눌러요", "Click the ^ next to the clock")),
-                    ("2", tr(lang, "DotCrew 아이콘을 시계 쪽으로 끌어다 놓아요", "Drag the DotCrew icon next to the clock")),
-                ];
-                for (number, text) in steps {
-                    ui.horizontal_top(|ui| {
-                        ui.add_sized([10.0, 18.0], egui::Label::new(RichText::new(number).font(bold(14.0)).color(ACCENT)));
-                        ui.add(egui::Label::new(RichText::new(text).size(14.0).color(TEXT)).wrap());
-                    });
-                }
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr(lang, "안 해도 돼요. 알림은 그대로 와요.", "You can skip this. Notifications come anyway.")).size(12.5).color(DIM));
-            });
+                "Windows가 DotCrew 아이콘을 시계 옆 ^ 안에 숨겨 뒀어요. 꺼내 두면 몇이 기다리는지 바로 보여요.",
+                "Windows hides the DotCrew icon behind the ^ next to the clock. Take it out, and you see at once how many wait for you.",
+            ));
+            ui.add_space(8.0);
+            let steps = [
+                ("1", tr(lang, "시계 옆 ^를 눌러요", "Click the ^ next to the clock")),
+                ("2", tr(lang, "DotCrew 아이콘을 시계 쪽으로 끌어다 놓아요", "Drag the DotCrew icon next to the clock")),
+            ];
+            for (number, text) in steps {
+                ui.horizontal_top(|ui| {
+                    ui.add_sized([10.0, 18.0], egui::Label::new(RichText::new(number).font(bold(14.0)).color(ACCENT)));
+                    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(TEXT)).wrap());
+                });
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr(lang, "안 해도 돼요. 알림은 그대로 와요.", "You can skip this. Notifications come anyway.")).size(12.5).color(DIM));
         });
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -324,6 +351,28 @@ impl DeckApp {
         if self.keys.is_taken() {
             ui.label(RichText::new(key_taken(lang)).size(12.0).color(WARN));
         }
+    }
+}
+
+/// The picture of a scene in words, for people who cannot see it.
+fn shows(scene: Scene, lang: Lang) -> &'static str {
+    match scene {
+        Scene::Sessions => tr(
+            lang,
+            here("메뉴 막대의 아이콘을 누르면 세션 셋이 있는 카드가 열리는 그림", "시계 옆 아이콘을 오른쪽 클릭하면 세션 셋이 있는 카드가 열리는 그림"),
+            here("A click on the icon in the menu bar opens a card with three sessions", "A right click on the icon next to the clock opens a card with three sessions"),
+        ),
+        Scene::Icon => tr(
+            lang,
+            "시계 옆 ^ 안에 있는 DotCrew 아이콘을 작업 표시줄로 끌어다 놓는 그림",
+            "The DotCrew icon is dragged from behind the ^ next to the clock to the taskbar",
+        ),
+        Scene::Notes => tr(
+            lang,
+            here("글을 쓰는 동안 오른쪽 위에 알림이 뜨는 그림", "글을 쓰는 동안 오른쪽 아래에 알림이 뜨는 그림"),
+            here("While somebody writes, a notification comes at the top right", "While somebody writes, a notification comes at the bottom right"),
+        ),
+        Scene::Answers => tr(lang, "카드에서 명령을 읽고 허락하면 에이전트가 다시 일하는 그림", "A command is read and allowed on the card, and the agent goes back to work"),
     }
 }
 
