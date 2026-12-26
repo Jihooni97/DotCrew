@@ -30,6 +30,9 @@ pub const TEXT: Color32 = Color32::from_rgb(0xFF, 0xEF, 0xD8);
 pub const DIM: Color32 = Color32::from_rgb(0xD6, 0xBF, 0xAC);
 pub const FAINT: Color32 = Color32::from_rgb(0xB0, 0x96, 0x8A);
 pub const WARN: Color32 = Color32::from_rgb(0xFF, 0xC2, 0x7A);
+/// Lines of a change that are new, and those that go away. They also have a sign.
+pub const ADDED: Color32 = Color32::from_rgb(0xB5, 0xDB, 0x9B);
+pub const REMOVED: Color32 = ERR;
 pub const ERR: Color32 = Color32::from_rgb(0xFF, 0x9B, 0xA6);
 
 /// Hangul needs a system font: these ship with every Mac, or with Windows. The color emoji are for project

@@ -32,6 +32,7 @@ mod pages;
 mod past;
 mod pixels;
 mod prices;
+mod reading;
 mod room;
 mod ui;
 mod monitor;

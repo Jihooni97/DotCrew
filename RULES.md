@@ -171,11 +171,20 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Claude's own questions (`AskUserQuestion`) can be answered as well: the hook sends the questions back with the
   answers, as Claude Code's documentation describes. Several picked answers are joined with ", ", and own words
   stand there as they were written. One to four questions with two to six answers each, and only if there is
-  nothing in them that DotCrew cannot show, such as a preview. Those and plans to review stay in Claude Code.
+  nothing in them that DotCrew cannot show, such as a preview. Those stay in Claude Code.
   DotCrew never picks an answer itself.
 - Several questions come one after the other, and nothing goes out before the person has seen all answers
   together and clicked "Send". The answer to a single question goes out at once, unless more than one can be
   picked or it is in own words. The card and the window are always at the same question.
+- Plans to review (`ExitPlanMode`), tried with Claude Code 2.1.358 on 2026-12-26: a plain "allow" is ignored and the
+  terminal goes on asking. With the same input given back, the plan is approved. DotCrew also sets the mode
+  `default`, which is "manually approve edits" in the terminal, so that a plan never leads to steps without a
+  question. The words of the person go back as the reason of a "deny", and Claude reads them. If the plan file has
+  changed since the request, as with ctrl+g in the terminal, the click is not passed on. A request with more in it
+  than a plan stays in Claude Code.
+- On Windows, Claude Code asks only in the terminal about a path with a colon in the middle, such as `a at C:\x.md`: it
+  calls no hook at all, so DotCrew cannot know of it (seen on 2026-12-26).
+- A change of a file is shown line by line (`Ask::change`), with nothing left out. Lines in both texts stand there once.
 - "Always allow" gives back the `permission_suggestions` of Claude Code unchanged, and Claude Code stores them itself,
   as with "don't ask again" in the terminal. DotCrew only offers it for plain rules that allow something in this
   project or session, and only if every rule can be read in full. It never offers it for whole folders, for a
