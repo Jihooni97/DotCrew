@@ -139,7 +139,7 @@ fn disconnect(all: &mut Map<String, Value>) {
     }
 }
 
-fn read(file: &Path) -> Result<Map<String, Value>, String> {
+pub fn read(file: &Path) -> Result<Map<String, Value>, String> {
     match std::fs::read_to_string(file) {
         Ok(text) if text.trim().is_empty() => Ok(Map::new()),
         // Some editors on Windows put a mark in front.
@@ -150,7 +150,7 @@ fn read(file: &Path) -> Result<Map<String, Value>, String> {
 }
 
 /// Never leaves half a file, and nobody else may read more of it than before.
-fn write(file: &Path, all: &Map<String, Value>) -> std::io::Result<()> {
+pub fn write(file: &Path, all: &Map<String, Value>) -> std::io::Result<()> {
     let new = file.with_extension(format!("json.dotcrew-{}", std::process::id()));
     let mut how = std::fs::OpenOptions::new();
     how.write(true).create_new(true);
@@ -186,6 +186,7 @@ pub fn follow() {
             eprintln!("permission questions: {e}");
         }
     }
+    crate::codex_link::follow();
     if is_ours() == Some(false) {
         if let Err(e) = set(true) {
             eprintln!("status line: {e}");
@@ -193,7 +194,7 @@ pub fn follow() {
     }
 }
 
-const EVENT: &str = "PermissionRequest";
+pub const EVENT: &str = "PermissionRequest";
 const ASKS_FROM: &str = "dotcrew='";
 const ASKS_TO: &str = "'; if [ -x \"$dotcrew\" ]; then exec \"$dotcrew\" --ask; fi";
 const ASKS_FROM_WINDOWS: &str = "$dotcrew = '";
@@ -220,7 +221,7 @@ fn asked(hook: &Value) -> Option<PathBuf> {
     mac.or_else(windows).map(PathBuf::from)
 }
 
-fn hooks_of(group: &Value) -> impl Iterator<Item = &Value> {
+pub fn hooks_of(group: &Value) -> impl Iterator<Item = &Value> {
     group.get("hooks").and_then(Value::as_array).into_iter().flatten()
 }
 
@@ -300,6 +301,7 @@ pub fn leave() {
             eprintln!("permission questions: {e}");
         }
     }
+    crate::codex_link::leave();
     if is_ours() == Some(true) {
         if let Err(e) = set(false) {
             eprintln!("status line: {e}");

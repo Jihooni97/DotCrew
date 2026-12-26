@@ -193,6 +193,21 @@ quiet, not that it hangs, because nobody can know that from outside.
   click meant for something else cannot hit it. After a click that leaves the card open, nothing on it does in
   that time: the card gets smaller, and a double click on "Next" would otherwise end on "Quit".
 
+### Codex (`src/codex_link.rs`)
+
+- Tried with Codex 0.180.0 on 2026-12-26: the hook `PermissionRequest` runs before Codex asks, and the terminal shows
+  only the `statusMessage` until it ends. An answer counts, and no answer lets Codex ask by itself.
+- So the question goes back to Codex as soon as the program around it is in front, or at once if it already is. It
+  also goes back after 30 s if that program is not known, and after 6 s if the session is not in the list.
+- Codex can serve several terminals from one process in the background. The programs around every Codex in the same
+  folder count, not only those around the process that asks.
+- Codex runs the hook also for requests that a second model reviews (`approvals_reviewer` in the last `turn_context`).
+  Those, scripts, and helpers of scripts are left alone.
+- Trust belongs to the place of a hook in the list and to its whole text. So ours goes to the end, an empty group stays
+  in its place if others follow, and command, time and message must not change without need. DotCrew never writes
+  the trust itself: that decision belongs to the person.
+- Codex refuses an answer with rules for later, so there is no "Always allow".
+
 ## First steps (`src/guide.rs`)
 
 - Only for somebody new: at the start none of `settings.json`, `store.json` and `app.ron` was there. The mark for

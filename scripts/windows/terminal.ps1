@@ -28,6 +28,10 @@ foreach ($way in 'behind', 'minimized') {
     $p = Start-Process $app -ArgumentList '--go-to', $agent -PassThru -Wait
     if ($p.ExitCode) { throw 'no window was found' }
     Until "the terminal comes to the front ($way)" { [Front]::Title() -like '*waiting-agent*' }
+    # With the person there, Codex asks by itself.
+    $places, $front = (& $app --where $agent C:\none | Out-String).Trim() -split "`r?`n"
+    if ($front -notmatch '"(\d+)"' -or -not $places.Contains($Matches[0])) { throw "the person is not seen there: $places $front" }
+    Write-Host 'ok: the person is seen there'
     Stop-Process -Id $other.Id -ErrorAction SilentlyContinue
 }
 $p = Start-Process $app -ArgumentList '--go-to', '4' -PassThru -Wait

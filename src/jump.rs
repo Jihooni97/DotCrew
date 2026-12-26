@@ -41,6 +41,14 @@ impl Host {
     }
 }
 
+/// Where a question of Codex would be seen: around the process that asks, and around every Codex in this folder. A
+/// Codex in the background can serve several terminals, so the first alone does not say it.
+pub fn places(asker: u32, folder: &str) -> Vec<String> {
+    let mut pids = monitor::agents_in(monitor::Agent::Codex, folder);
+    pids.push(asker);
+    os::jump::places(&pids)
+}
+
 const GO: &str = "dotcrew:go:";
 
 /// What a click on a notification about this session opens.
