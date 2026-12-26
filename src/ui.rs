@@ -904,8 +904,9 @@ impl DeckApp {
             ui.set_width(ui.available_width());
             Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(14, 11)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let lang = self.settings.language;
                 let height = (ui.ctx().content_rect().height() - 330.0).clamp(200.0, 460.0);
-                egui::ScrollArea::vertical().id_salt(("plan", &ask.id)).max_height(height).auto_shrink([false, true]).show(ui, |ui| crate::reading::words(ui, plan));
+                egui::ScrollArea::vertical().id_salt(("plan", &ask.id)).max_height(height).auto_shrink([false, true]).show(ui, |ui| crate::reading::words(ui, plan, lang));
             });
             ui.add_space(4.0);
             let mut own = ask.draft.given(0).own;

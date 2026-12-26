@@ -14,6 +14,7 @@ use crate::talk::{sum_up, Deed, Note, Open, Piece, What};
 use crate::theme::*;
 use crate::turn::Status;
 use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -41,6 +42,12 @@ pub struct Chat {
     high: f32,
     offset: f32,
     start: u64,
+    /// Where to go next in what was said.
+    jump: Option<f32>,
+    /// So far down it goes.
+    end: f32,
+    /// The end of the talk when the person was last there.
+    seen: u64,
     /// The person wants to know more about the session itself.
     about: bool,
     fresh: Option<Fresh>,
@@ -78,6 +85,9 @@ impl Chat {
             high: 0.0,
             offset: 0.0,
             start: 0,
+            jump: None,
+            end: 0.0,
+            seen: 0,
             about: false,
             fresh: None,
             ready_to_type: true,
@@ -126,8 +136,44 @@ fn button(ui: &mut Ui, text: &str, gold: bool, enabled: bool) -> egui::Response 
     ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(bold(13.0)).color(ink)).fill(fill).min_size(Vec2::new(76.0, 32.0)))
 }
 
-/// Something that the person has said, at the right side.
-fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32) -> egui::Response {
+/// "오늘", "어제", "12월 24일 목요일"
+fn day_text(day: NaiveDate, today: NaiveDate, lang: Lang) -> String {
+    match (today - day).num_days() {
+        0 => return tr(lang, "오늘", "Today").into(),
+        1 => return tr(lang, "어제", "Yesterday").into(),
+        _ => {}
+    }
+    let is_old = day.year() != today.year();
+    match lang {
+        Lang::Ko => format!("{}{}월 {}일 {}요일", if is_old { format!("{}년 ", day.year()) } else { String::new() }, day.month(), day.day(), crate::day::weekday(day, lang)),
+        Lang::En => day.format(if is_old { "%A, %B %-d, %Y" } else { "%A, %B %-d" }).to_string(),
+    }
+}
+
+fn clock(when: Option<DateTime<Local>>) -> String {
+    when.map(|w| w.format("%H:%M").to_string()).unwrap_or_default()
+}
+
+/// What was open stays open when more was read from before. A stretch of work can begin further back by then, and
+/// has the place of its first piece.
+fn still_open(full: &HashSet<u64>, pieces: &[Piece]) -> HashSet<u64> {
+    full.iter().filter_map(|id| pieces[..pieces.partition_point(|p| p.id <= *id)].last()).map(|p| p.id).collect()
+}
+
+/// Under the last words of the agent: when they were said, and a button that copies them.
+fn under_answer(ui: &mut Ui, look: &Look, text: &str, when: &str) {
+    ui.add_space(5.0);
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+    if ui.is_rect_visible(row) {
+        let from = row.left_center() + Vec2::new(INWARD, 0.0);
+        let time = ui.painter().text(from, Align2::LEFT_CENTER, when, FontId::proportional(12.0), FAINT);
+        let sign = Pos2::new(if when.is_empty() { from.x } else { time.right() + 14.0 }, from.y - 6.5);
+        reading::copy_button(ui, Rect::from_min_size(sign, Vec2::splat(13.0)), text, look.lang, false, true);
+    }
+}
+
+/// Something that the person has said, at the right side, and when.
+fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32, when: &str) -> egui::Response {
     let most = (ui.available_width() * 0.72).max(200.0);
     let pad = Vec2::new(13.0, 9.0);
     let words = ui.painter().layout(text.into(), FontId::proportional(13.5), TEXT, most - 2.0 * pad.x);
@@ -138,6 +184,7 @@ fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32) 
     let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
     let bubble = Rect::from_min_size(Pos2::new(row.right() - size.x, row.top()), size);
     ui.painter().rect_filled(bubble, 10.0, fill);
+    ui.painter().text(bubble.left_bottom() - Vec2::new(8.0, 3.0), Align2::RIGHT_BOTTOM, when, FontId::proportional(12.0), FAINT);
     if !text.is_empty() {
         let at = Rect::from_min_size(bubble.min + pad, words.size());
         // A child of its own, so that what comes next begins below the bubble.
@@ -213,7 +260,7 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
                 (false, 1) => "1 picture".into(),
                 (false, n) => format!("{n} pictures"),
             });
-            mine(ui, if is_full { text } else { short.as_deref().unwrap_or(text) }, note.as_deref().map(|n| (n, DIM)), SELECTED);
+            mine(ui, if is_full { text } else { short.as_deref().unwrap_or(text) }, note.as_deref().map(|n| (n, DIM)), SELECTED, &clock(piece.when));
             if short.is_some() {
                 ui.add_space(4.0);
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -222,7 +269,7 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
             }
         }
         What::Agents(text) => {
-            inside(ui, &mut |ui| reading::words(ui, text));
+            inside(ui, &mut |ui| reading::words(ui, text, look.lang));
         }
         What::Did(all) => {
             inside(ui, &mut |ui| {
@@ -246,6 +293,25 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
         }
     }
     toggled
+}
+
+/// Whether the agent has said something since the person was at the end.
+fn is_news(pieces: &[Piece], seen: u64) -> bool {
+    pieces.iter().rev().take_while(|p| p.id > seen).any(|p| matches!(p.what, What::Agents(_) | What::Error(_)))
+}
+
+/// Above the end of the talk, while the person reads further up. Says whether they want to go there.
+fn to_end(ui: &mut Ui, area: Rect, asks: bool, news: bool, lang: Lang) -> bool {
+    let (text, ink, fill) = match (asks, news) {
+        (true, _) => (tr(lang, "내 차례 보기", "See your turn"), ON_BRAND, BRAND),
+        (_, true) => (tr(lang, "새 답 보기", "See the new answer"), BG, ACCENT),
+        _ => (tr(lang, "맨 아래로", "To the end"), TEXT, CONTROL),
+    };
+    let size = Vec2::new(if lang == Lang::Ko { 104.0 } else { 150.0 }, 30.0);
+    let at = Rect::from_min_size(Pos2::new((area.center().x - size.x / 2.0).round(), area.bottom() - size.y - 10.0), size);
+    let place = egui::UiBuilder::new().id_salt("to the end").max_rect(at);
+    let label = egui::Button::new(RichText::new(text).font(bold(13.0)).color(ink)).fill(fill).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(15.0);
+    ui.new_child(place).add_sized(size, label).clicked()
 }
 
 impl DeckApp {
@@ -456,10 +522,13 @@ impl DeckApp {
         if chat.start != talk.start && !longer {
             chat.start = talk.start;
         }
-        if let Some(y) = ui.data_mut(|d| d.remove_temp::<f32>(ui.scope_id().with("jump"))) {
+        if longer {
+            chat.full = still_open(&chat.full, &talk.pieces);
+        }
+        if let Some(y) = chat.jump.take() {
             area = area.vertical_scroll_offset(y);
         }
-        let jump = ui.scope_id().with("jump");
+        let today = Local::now().date_naive();
         let out = area.show(ui, |ui| {
             ui.set_width(look.width);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -472,12 +541,17 @@ impl DeckApp {
             } else if talk.pieces.is_empty() {
                 ui.label(RichText::new(self.t("아직 나눈 말이 없어요", "Nothing was said yet")).size(13.0).color(DIM));
             }
-            if talk.more {
+            if talk.more && talk.reads_more {
+                let label = RichText::new(self.t("앞의 대화를 읽고 있어요", "Reading what was before")).size(12.5).color(FAINT);
+                ui.vertical_centered(|ui| ui.add(egui::Button::new(label).frame(false).sense(Sense::hover())));
+                ui.add_space(12.0);
+            } else if talk.more {
                 ui.vertical_centered(|ui| more = quiet_button(ui, self.t("앞의 대화 더 보기", "Show what was before")));
                 ui.add_space(12.0);
             }
             let mut before: Option<&What> = None;
-            for p in &talk.pieces {
+            let mut day = None;
+            for (i, p) in talk.pieces.iter().enumerate() {
                 let is_mine = |w: &What| matches!(w, What::Mine(..));
                 let apart = match before {
                     None => 0.0,
@@ -487,25 +561,38 @@ impl DeckApp {
                     Some(_) => 12.0,
                 };
                 ui.add_space(apart);
+                let new_day = p.when.map(|w| w.date_naive()).filter(|d| day != Some(*d));
+                if let Some(new_day) = new_day {
+                    day = Some(new_day);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        ui.painter().text(rect.center() - Vec2::new(0.0, 6.0), Align2::CENTER_CENTER, day_text(new_day, today, look.lang), FontId::proportional(12.0), FAINT);
+                    }
+                }
                 // The figure stands next to its first words after something else was said.
                 let agents = |w: &What| matches!(w, What::Agents(_) | What::Did(_));
-                let first = agents(&p.what) && !before.is_some_and(agents);
+                let first = agents(&p.what) && (new_day.is_some() || !before.is_some_and(agents));
                 before = Some(&p.what);
                 let at = ui.cursor().min;
                 let known = chat.heights.1.get(&p.id).copied();
                 let is_last = talk.pieces.last().is_some_and(|l| l.id == p.id);
                 if let Some(high) = known.filter(|h| !is_last && !ui.is_rect_visible(Rect::from_min_size(at, Vec2::new(look.width, *h)))) {
                     ui.add_space(high);
-                    continue;
-                }
-                let toggled = ui.push_id(p.id, |ui| ui.vertical(|ui| piece(ui, &look, p, first, chat.full.contains(&p.id))).inner).inner;
-                chat.heights.1.insert(p.id, ui.cursor().top() - at.y);
-                if toggled {
-                    if !chat.full.remove(&p.id) {
-                        chat.full.insert(p.id);
+                } else {
+                    let toggled = ui.push_id(p.id, |ui| ui.vertical(|ui| piece(ui, &look, p, first, chat.full.contains(&p.id))).inner).inner;
+                    chat.heights.1.insert(p.id, ui.cursor().top() - at.y);
+                    if toggled {
+                        if !chat.full.remove(&p.id) {
+                            chat.full.insert(p.id);
+                        }
+                        chat.heights.1.remove(&p.id);
+                        ui.ctx().request_repaint();
                     }
-                    chat.heights.1.remove(&p.id);
-                    ui.ctx().request_repaint();
+                }
+                // The last words of a turn are the answer. While the agent works or waits, more can follow.
+                let ends = talk.pieces.get(i + 1).map_or(!matches!(s.status, Status::Working | Status::YourTurn), |next| !agents(&next.what));
+                if let (What::Agents(text), true) = (&p.what, ends) {
+                    ui.push_id(("under", p.id), |ui| under_answer(ui, &look, text, &clock(p.when)));
                 }
             }
             self.now(ui, &look, s, &talk.pieces);
@@ -515,12 +602,19 @@ impl DeckApp {
         chat.high = out.inner;
         if longer {
             chat.start = talk.start;
-            ui.data_mut(|d| d.insert_temp(jump, (chat.offset + chat.high - was).max(0.0)));
+            chat.jump = Some((chat.offset + chat.high - was).max(0.0));
             ui.ctx().request_discard("the talk got longer at its start");
         } else {
             chat.offset = out.state.unclamped_offset().y;
             if (was - chat.high).abs() > 0.5 && was.min(chat.high) < room {
                 ui.ctx().request_discard("the talk stands at the bottom");
+            }
+            chat.end = (out.content_size.y - out.inner_rect.height()).max(0.0);
+            if chat.offset >= chat.end - 24.0 {
+                chat.seen = talk.pieces.last().map_or(0, |p| p.id);
+            } else if to_end(ui, out.inner_rect, s.status == Status::YourTurn, is_news(&talk.pieces, chat.seen), look.lang) {
+                chat.jump = Some(chat.end);
+                ui.ctx().request_repaint();
             }
         }
         drop(talk);
@@ -582,7 +676,7 @@ impl DeckApp {
             // By then it is part of the talk.
             if step != Step::Begun {
                 ui.add_space(18.0);
-                mine(ui, start_of(&words).as_deref().unwrap_or(&words), Some((text, ACCENT)), CARD_HI);
+                mine(ui, start_of(&words).as_deref().unwrap_or(&words), Some((text, ACCENT)), CARD_HI, "");
             }
             if step == Step::Sent {
                 ui.add_space(4.0);
@@ -679,6 +773,8 @@ impl DeckApp {
             return;
         }
         if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) {
+            // The person wants to see where the words have gone.
+            chat.jump = Some(chat.end);
             self.look_at(std::slice::from_ref(s));
         }
     }
@@ -843,7 +939,7 @@ impl DeckApp {
         let key = chat.key.clone();
         egui::Panel::bottom("words").resizable(false).show_separator_line(false).frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
             if let Some(message) = self.outbox.sent.get(&key) {
-                mine(ui, &message.text, Some((self.t("보냈어요", "Sent"), ACCENT)), CARD_HI);
+                mine(ui, &message.text, Some((self.t("보냈어요", "Sent"), ACCENT)), CARD_HI, "");
                 ui.add_space(14.0);
             }
             self.field(ui, &key, None, &mut chat.ready_to_type);
@@ -884,5 +980,31 @@ mod tests {
         let log = "line\n".repeat(40);
         assert_eq!(start_of(&log).unwrap().lines().count(), MINE_LINES - 2);
         assert_eq!(start_of(&"가".repeat(2000)).unwrap().chars().count(), MINE_CHARS - 199);
+    }
+
+    #[test]
+    fn days_have_names() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let today = day(2027, 1, 1);
+        let text = |d, lang| day_text(d, today, lang);
+        assert_eq!((text(today, Lang::Ko), text(day(2026, 12, 31), Lang::Ko)), ("오늘".into(), "어제".into()));
+        assert_eq!(text(day(2026, 12, 24), Lang::Ko), "2026년 12월 24일 목요일");
+        assert_eq!(day_text(day(2026, 12, 24), day(2026, 12, 26), Lang::Ko), "12월 24일 목요일");
+        assert_eq!((text(day(2026, 12, 24), Lang::En), text(day(2026, 12, 31), Lang::En)), ("Thursday, December 24, 2026".into(), "Yesterday".into()));
+    }
+
+    #[test]
+    fn what_was_open_stays_open() {
+        let did = |id| Piece { id, when: None, what: What::Did(vec![]) };
+        let pieces = [did(10), did(50), did(90)];
+        assert_eq!(still_open(&HashSet::from([50, 70, 95, 3]), &pieces), HashSet::from([50, 90]));
+        assert_eq!(still_open(&HashSet::from([15]), &pieces), HashSet::from([10]));
+    }
+
+    #[test]
+    fn only_words_of_the_agent_are_news() {
+        let new = |id, what| Piece { id, when: None, what };
+        let pieces = [new(1, What::Agents("a".into())), new(2, What::Mine("b".into(), 0)), new(3, What::Did(vec![]))];
+        assert!(!is_news(&pieces, 1) && is_news(&pieces, 0) && !is_news(&pieces, 9));
     }
 }

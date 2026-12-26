@@ -1,23 +1,23 @@
 {
-  "version": "0.1.23",
+  "version": "0.1.24",
   "mac": {
     "ko": [
-      "처음 안내에서 보내기를 켤 수 있어요. 켠 뒤에 여는 세션은 저절로 연결돼요",
-      "이미 쓰고 있다면 대화 아래의 켜기를 누르거나, 설정에서 처음 안내를 다시 볼 수 있어요"
+      "대화의 링크를 누르면 열리고, 답과 코드를 버튼으로 복사해요. 말한 시각과 날짜도 나와요",
+      "위를 읽는 동안 새 답이 오면 알려주고, 앞의 대화를 더 보면 전보다 많이 나와요"
     ],
     "en": [
-      "The first steps now let you switch on sending. Sessions that you open afterwards connect by themselves",
-      "Already using DotCrew? Click \"Switch on\" below a chat, or see the first steps again from the settings"
+      "Links in a chat open with a click, and a button copies an answer or a piece of code. You also see when something was said",
+      "While you read further up, a button tells you about a new answer. \"Show what was before\" brings more at a time"
     ]
   },
   "windows": {
     "ko": [
-      "처음 안내에서 보내기를 켤 수 있어요. 켠 뒤에 여는 세션은 저절로 연결돼요",
-      "이미 쓰고 있다면 대화 아래의 켜기를 누르거나, 설정에서 처음 안내를 다시 볼 수 있어요"
+      "대화의 링크를 누르면 열리고, 답과 코드를 버튼으로 복사해요. 말한 시각과 날짜도 나와요",
+      "위를 읽는 동안 새 답이 오면 알려주고, 앞의 대화를 더 보면 전보다 많이 나와요"
     ],
     "en": [
-      "The first steps now let you switch on sending. Sessions that you open afterwards connect by themselves",
-      "Already using DotCrew? Click \"Switch on\" below a chat, or see the first steps again from the settings"
+      "Links in a chat open with a click, and a button copies an answer or a piece of code. You also see when something was said",
+      "While you read further up, a button tells you about a new answer. \"Show what was before\" brings more at a time"
     ]
   }
 }

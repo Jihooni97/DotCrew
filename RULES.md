@@ -224,7 +224,8 @@ quiet, not that it hangs, because nobody can know that from outside.
 - A click on a session opens it. The transcript is the only source: nothing is started or kept for the chat, and the
   session goes on where it was opened. So words appear when the agent has written them down, a paragraph at a time.
 - Transcripts can have hundreds of megabytes, mostly results of tools. The last 2 MB are read, and up to 32 MB until
-  there are 12 texts. "Show what was before" reads four times as much. At most 600 pieces stay in memory until then.
+  there are 12 texts. "Show what was before" goes on until there are 24 more, however far back they are. At most 600
+  pieces stay in memory until then. What was open stays open, also when a stretch of work now begins further back.
 - A thread looks at the size of the file every 0.4 s while the chat is open and the window is there. Files inside of
   WSL are read only when the list says that they have changed, because looking would keep the Linux awake.
 - The person's words: `user` entries and `queued_command` attachments whose `origin` is `human`, missing, or ours
@@ -236,6 +237,10 @@ quiet, not that it hangs, because nobody can know that from outside.
 - "New chat" opens a terminal with `claude` in a folder that had a session before. The first session that then says
   in `<session>.here` that it is in this folder is taken for the new one. Without the mod it is the first new one in the list.
 - Codex, Cowork and sessions inside of WSL can only be read.
+- Only addresses that begin with `http://` or `https://` open with a click, because an agent can write anything. The
+  pointer shows the address first. That of a file is shown in the same way, but opens nothing.
+- The time and the button for copying stand under the last words of a turn. It copies them as the agent wrote them, with
+  their marks. Each box of program text copies itself.
 - `DOTCREW_CHAT=<session>` shows a chat in the pictures of a debug build, with `+` everything is open, and `new` is the
   choice of a folder. `DOTCREW_NO_TERMINAL=1` keeps a debug build on the Mac from opening one.
 

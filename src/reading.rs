@@ -2,10 +2,12 @@
 //! by line.
 
 use crate::ask::Change;
+use crate::icons::{self, Icon};
+use crate::settings::{tr, Lang};
 use crate::theme::*;
 use crate::ui::bold;
 use egui::text::LayoutJob;
-use egui::{Color32, FontId, Frame, Label, Margin, RichText, TextFormat, Vec2};
+use egui::{Align2, Color32, FontId, Frame, Label, Margin, Pos2, Rect, RichText, Stroke, TextFormat, Vec2};
 
 #[derive(PartialEq, Debug)]
 enum Line<'a> {
@@ -48,40 +50,191 @@ fn read<'a>(line: &'a str, in_code: &mut bool) -> Line<'a> {
     Line::Text(line)
 }
 
-/// Splits a line at `program text` and **strong words**. A mark without a second one stays.
-fn spans(line: &str) -> Vec<(&str, bool, bool)> {
-    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
-    while at < line.len() {
-        let rest = &line[at..];
-        let mark = if rest.starts_with('`') { "`" } else if rest.starts_with("**") { "**" } else { "" };
-        let inside = (!mark.is_empty()).then(|| rest[mark.len()..].find(mark)).flatten().filter(|n| *n > 0);
-        if let Some(n) = inside {
-            out.push((&line[from..at], false, false));
-            let start = at + mark.len();
-            out.push((&line[start..start + n], mark == "`", mark == "**"));
-            at = start + n + mark.len();
-            from = at;
-        } else {
-            at += if mark.is_empty() { rest.chars().next().map_or(1, char::len_utf8) } else { mark.len() };
-        }
-    }
-    out.push((&line[from..], false, false));
-    out.retain(|s| !s.0.is_empty());
+/// Words of one line that look the same.
+#[derive(PartialEq, Debug, Clone, Copy, Default)]
+struct Span<'a> {
+    words: &'a str,
+    code: bool,
+    strong: bool,
+    /// The address behind them, "" for none.
+    link: &'a str,
+}
+
+/// Splits a line at `program text`, **strong words** and links. A mark without a second one stays.
+fn spans(line: &str) -> Vec<Span<'_>> {
+    let mut out = Vec::new();
+    split(line, false, &mut out);
     out
 }
 
-fn job(line: &str, size: f32, color: Color32) -> LayoutJob {
+fn split<'a>(line: &'a str, strong: bool, out: &mut Vec<Span<'a>>) {
+    let plain = |words| Span { words, strong, ..Default::default() };
+    let (mut from, mut at) = (0, 0);
+    while at < line.len() {
+        let rest = &line[at..];
+        let inside = |mark: &str| rest.strip_prefix(mark).and_then(|r| r.find(mark).filter(|n| *n > 0).map(|n| &r[..n]));
+        let mut found = Vec::new();
+        let long = if let Some(words) = inside("`") {
+            found.push(Span { code: true, ..plain(words) });
+            words.len() + 2
+        } else if let Some(words) = inside("**").filter(|_| !strong) {
+            split(words, true, &mut found);
+            words.len() + 4
+        } else if let Some((name, link, long)) = named_link(rest) {
+            let words = name.trim_matches(['`', '*']);
+            found.push(Span { words, code: name.starts_with('`'), strong: strong || name.starts_with("**"), link });
+            long
+        } else {
+            let long = bare_link(rest);
+            found.push(Span { link: &rest[..long], ..plain(&rest[..long]) });
+            long
+        };
+        if long > 0 {
+            out.push(plain(&line[from..at]));
+            out.append(&mut found);
+            at += long;
+            from = at;
+        } else {
+            at += if rest.starts_with("**") { 2 } else { rest.chars().next().map_or(1, char::len_utf8) };
+        }
+    }
+    out.push(plain(&line[from..]));
+    out.retain(|s| !s.words.is_empty());
+}
+
+fn is_web(link: &str) -> bool {
+    link.starts_with("https://") || link.starts_with("http://")
+}
+
+/// Name, address and length of a "[name](address)" at the start.
+fn named_link(s: &str) -> Option<(&str, &str, usize)> {
+    let name = &s.strip_prefix('[')?[..s.find(']')?.checked_sub(1)?];
+    let rest = s[name.len() + 2..].strip_prefix('(')?;
+    let mut deep = 1;
+    let end = rest.char_indices().find(|(_, c)| {
+        deep += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        deep == 0
+    })?;
+    // Behind a space there can be a title.
+    let link = rest[..end.0].split(' ').next()?.trim_matches(['<', '>']);
+    let is_name = !name.contains('[') && !name.trim_matches(['`', '*', ' ']).is_empty();
+    // An address, and not a call in a piece of program text.
+    (is_name && (is_web(link) || link.contains(['/', '.', '#']))).then_some((name, link, name.len() + end.0 + 4))
+}
+
+/// How long the address is with which this begins. Korean words follow without a space.
+fn bare_link(s: &str) -> usize {
+    if !is_web(s) {
+        return 0;
+    }
+    let long = s.find(|c: char| !c.is_ascii_graphic() || "<>\"'`|*[]{}\\".contains(c)).unwrap_or(s.len());
+    let mut link = s[..long].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    while link.ends_with(')') && link.matches(')').count() > link.matches('(').count() {
+        link = link[..link.len() - 1].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    }
+    if link.ends_with("//") { 0 } else { link.len() }
+}
+
+fn job(spans: &[Span], size: f32, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    for (words, code, strong) in spans(line) {
-        let font_id = if code { FontId::monospace(size - 1.0) } else if strong { bold(size) } else { FontId::proportional(size) };
-        let background = if code { TRACK } else { Color32::TRANSPARENT };
-        job.append(words, 0.0, TextFormat { font_id, color, background, ..Default::default() });
+    for s in spans {
+        let font_id = if s.code { FontId::monospace(size - 1.0) } else if s.strong { bold(size) } else { FontId::proportional(size) };
+        let background = if s.code { TRACK } else { Color32::TRANSPARENT };
+        let underline = if is_web(s.link) { Stroke::new(1.0, CONTROL_BORDER) } else { Stroke::NONE };
+        let color = if is_web(s.link) { ACCENT } else { color };
+        job.append(s.words, 0.0, TextFormat { font_id, color, background, underline, ..Default::default() });
     }
     job
 }
 
+/// Which letter is at this place, counted from the start.
+fn letter_at(galley: &egui::Galley, at: Vec2) -> Option<usize> {
+    let mut before = 0;
+    for row in &galley.rows {
+        let r = row.rect();
+        if r.y_range().contains(at.y) {
+            return row.glyphs.iter().position(|g| (g.pos.x..g.pos.x + g.advance_width).contains(&(at.x - r.left()))).map(|i| before + i);
+        }
+        before += row.glyphs.len();
+    }
+    None
+}
+
+/// One line of words. A click on a link opens the web page.
+fn say(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color32) {
+    if let Some(link) = line(ui, spans, size, color) {
+        crate::services::open_page(link);
+    }
+}
+
+/// Draws a line. A link says where it leads. Gives the address of the one that was clicked.
+fn line<'a>(ui: &mut egui::Ui, spans: &[Span<'a>], size: f32, color: Color32) -> Option<&'a str> {
+    let mut job = job(spans, size, color);
+    if spans.iter().all(|s| s.link.is_empty()) {
+        ui.add(Label::new(job).wrap());
+        return None;
+    }
+    job.wrap.max_width = ui.available_width();
+    let galley = ui.painter().layout_job(job);
+    let label = ui.add(Label::new(galley.clone()));
+    let letter = label.hover_pos().and_then(|p| letter_at(&galley, p - label.rect.min))?;
+    let mut end = 0;
+    let under = spans.iter().find(|s| {
+        end += s.words.chars().count();
+        letter < end
+    });
+    let link = under.map(|s| s.link).filter(|l| !l.is_empty())?;
+    // The name can say anything, so the person sees the address before the click.
+    let clicked = label.clicked();
+    label.on_hover_text_at_pointer(link);
+    if !is_web(link) {
+        return None;
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    clicked.then_some(link)
+}
+
+/// So long a button says that it has copied something.
+const COPIED_FOR: f64 = 3.0;
+
+/// Copies a text, and says so. `at` is the place of the sign; the words stand next to it, on the left or on the right.
+pub fn copy_button(ui: &mut egui::Ui, at: Rect, text: &str, lang: Lang, says_left: bool, name: bool) {
+    if copy_sign(ui, at, lang, says_left, name) {
+        crate::services::copy_text(text);
+    }
+}
+
+fn copy_sign(ui: &mut egui::Ui, at: Rect, lang: Lang, says_left: bool, name: bool) -> bool {
+    let id = ui.scope_id().with(("copy", at.min.x as i32));
+    let resp = ui.interact(at.expand(4.0), id, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let now = ui.input(|i| i.time);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|then| now - then < COPIED_FOR);
+    let ink = if copied { ACCENT } else if resp.hovered() { TEXT } else { FAINT };
+    icons::paint(ui.painter(), Icon::Copy, at, ink);
+    let label = if copied { tr(lang, "복사했어요", "Copied") } else { tr(lang, "복사", "Copy") };
+    if copied || name {
+        let (place, align) = if says_left { (at.left_center() - Vec2::new(7.0, 0.0), Align2::RIGHT_CENTER) } else { (at.right_center() + Vec2::new(6.0, 0.0), Align2::LEFT_CENTER) };
+        let words = ui.painter().layout_no_wrap(label.into(), FontId::proportional(12.0), ink);
+        let place = align.anchor_size(place, words.size());
+        if says_left {
+            // The program text can be as wide as its box.
+            ui.painter().rect_filled(place.expand(3.0), 3.0, CODE);
+        }
+        ui.painter().galley(place.min, words, ink);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.clicked()
+}
+
 /// Program text in a box of its own. New lines and those that go away have their colours if it is a change.
-fn code(ui: &mut egui::Ui, about: &str, lines: &[&str]) {
+fn code(ui: &mut egui::Ui, about: &str, lines: &[&str], lang: Lang) {
     let mut job = LayoutJob::default();
     for (i, line) in lines.iter().enumerate() {
         let color = match line.as_bytes().first() {
@@ -92,17 +245,21 @@ fn code(ui: &mut egui::Ui, about: &str, lines: &[&str]) {
         let format = TextFormat { font_id: FontId::monospace(12.0), color, ..Default::default() };
         job.append(&format!("{}{line}", if i == 0 { "" } else { "\n" }), 0.0, format);
     }
-    Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
+    let sides = Margin { left: 11, right: 32, top: 8, bottom: 8 };
+    let shown = Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(sides).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !matches!(about, "" | "diff") {
             ui.add(Label::new(RichText::new(about).size(11.0).color(FAINT)).wrap());
         }
         ui.add(Label::new(job).wrap());
     });
+    let corner = shown.response.rect.right_top();
+    let sign = Rect::from_min_size(Pos2::new(corner.x - 23.0, corner.y + 9.0), Vec2::splat(13.0));
+    ui.push_id(shown.response.id, |ui| copy_button(ui, sign, &lines.join("\n"), lang, true, false));
 }
 
-/// Words of an agent, with headings, lists and program text.
-pub fn words(ui: &mut egui::Ui, text: &str) {
+/// Words of an agent, with headings, lists, links and program text.
+pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
     ui.spacing_mut().item_spacing.y = 4.0;
     let mut in_code = false;
     let (mut block, mut about): (Vec<&str>, &str) = (vec![], "");
@@ -113,7 +270,7 @@ pub fn words(ui: &mut egui::Ui, text: &str) {
             continue;
         }
         if !block.is_empty() {
-            code(ui, about, &std::mem::take(&mut block));
+            code(ui, about, &std::mem::take(&mut block), lang);
             about = "";
         }
         match line {
@@ -123,7 +280,9 @@ pub fn words(ui: &mut egui::Ui, text: &str) {
                     ui.add_space(4.0);
                 }
                 let size = [17.0, 15.0][level.min(2) - 1] - if level > 2 { 1.0 } else { 0.0 };
-                ui.add(Label::new(RichText::new(words.replace("**", "").replace('`', "")).font(bold(size)).color(TEXT)).wrap());
+                let mut spans = spans(words);
+                spans.iter_mut().for_each(|s| (s.code, s.strong) = (false, true));
+                say(ui, &spans, size, TEXT);
             }
             Line::Item(inward, number, words) => {
                 ui.horizontal_top(|ui| {
@@ -135,17 +294,17 @@ pub fn words(ui: &mut egui::Ui, text: &str) {
                     } else {
                         ui.label(RichText::new(number).font(bold(13.5)).color(ACCENT));
                     }
-                    ui.add(Label::new(job(words, 13.5, TEXT)).wrap());
+                    say(ui, &spans(words), 13.5, TEXT);
                 });
             }
             Line::Fence(what) => about = what,
             Line::Code(_) => {}
-            Line::Text(line) => drop(ui.add(Label::new(job(line, 13.5, TEXT)).wrap())),
+            Line::Text(line) => say(ui, &spans(line), 13.5, TEXT),
         }
     }
     // Also when the end of it is missing.
     if !block.is_empty() {
-        code(ui, about, &block);
+        code(ui, about, &block, lang);
     }
 }
 
@@ -192,11 +351,89 @@ mod tests {
         assert_eq!((of("```sh"), of("# no heading"), of("```"), of("# one")), (Line::Fence("sh"), Line::Code("# no heading"), Line::Fence(""), Line::Heading(1, "one")));
     }
 
+    /// Marked with what it is: c for program text, s for strong, and the address of a link.
+    fn told(line: &str) -> Vec<(&str, &str, &str)> {
+        let kind = |s: &Span| match (s.code, s.strong) {
+            (true, true) => "cs",
+            (true, _) => "c",
+            (_, true) => "s",
+            _ => "",
+        };
+        spans(line).iter().map(|s| (s.words, kind(s), s.link)).collect()
+    }
+
     #[test]
     fn marks_without_a_second_one_stay() {
-        assert_eq!(spans("run `npm test`, **then** 끝"), [("run ", false, false), ("npm test", true, false), (", ", false, false), ("then", false, true), (" 끝", false, false)]);
-        for whole in ["2 ** 3 `x", "한글`", "****", "``"] {
-            assert_eq!(spans(whole).iter().map(|s| s.0).collect::<String>(), whole);
+        assert_eq!(told("run `npm test`, **then** 끝"), [("run ", "", ""), ("npm test", "c", ""), (", ", "", ""), ("then", "s", ""), (" 끝", "", "")]);
+        assert_eq!(told("**now `x` ok**"), [("now ", "s", ""), ("x", "cs", ""), (" ok", "s", "")]);
+        for whole in ["2 ** 3 `x", "한글`", "****", "``", "[ ] todo", "[1] and (2)", "a[0](x)", "[](a.b)", "[a](b", "[한글", "https://", "**[a*"] {
+            assert_eq!(spans(whole).iter().map(|s| s.words).collect::<String>(), whole);
+            assert!(spans(whole).iter().all(|s| s.link.is_empty()), "{whole}");
         }
+    }
+
+    #[test]
+    fn links_are_found() {
+        assert_eq!(told("- [Mac 0.1](https://a.b/c_(d)) 끝"), [("- ", "", ""), ("Mac 0.1", "", "https://a.b/c_(d)"), (" 끝", "", "")]);
+        assert_eq!(told("**[a](https://x.y)** [`b.rs`](src/b.rs:4)"), [("a", "s", "https://x.y"), (" ", "", ""), ("b.rs", "c", "src/b.rs:4")]);
+        assert_eq!(told("(https://x.y/z?q=1)에서"), [("(", "", ""), ("https://x.y/z?q=1", "", "https://x.y/z?q=1"), (")에서", "", "")]);
+        assert_eq!(told("http://localhost:3000에서 봐요."), [("http://localhost:3000", "", "http://localhost:3000"), ("에서 봐요.", "", "")]);
+        assert_eq!(told("[x] [y](https://z.z \"title\")"), [("[x] ", "", ""), ("y", "", "https://z.z")]);
+        assert!(told("`https://x.y`").iter().all(|s| s.2.is_empty()));
+        // Only these are opened. The rest is a name.
+        assert!(!is_web("file:///etc/passwd") && !is_web("javascript:alert(1)") && !is_web("src/b.rs"));
+    }
+
+    /// What a click at this place does, with the fonts of the app left out.
+    fn click<T: Default>(at: Pos2, mut show: impl FnMut(&mut egui::Ui) -> T, is_it: impl Fn(&T) -> bool) -> T {
+        let ctx = egui::Context::default();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut got = T::default();
+        for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let now = show(ui);
+                if is_it(&now) {
+                    got = now;
+                }
+            });
+            out.textures_delta.clear();
+        }
+        got
+    }
+
+    #[test]
+    fn a_click_on_a_link_opens_only_that_link() {
+        let text = "[Mac](https://a.b/mac) and [Windows](https://a.b/win) and [file](src/b.rs)";
+        let at = |x: f32| click(Pos2::new(x, 8.0), |ui| line(ui, &spans(text), 13.5, TEXT).map(String::from), Option::is_some);
+        let all: Vec<_> = (0..300).step_by(3).map(|x| at(x as f32)).collect();
+        let mut seen = all.clone();
+        seen.dedup();
+        let link = |s: &str| Some(format!("https://a.b/{s}"));
+        assert!(seen.windows(4).any(|w| w == [link("mac"), None, link("win"), None]), "{seen:?}");
+        assert_eq!(all.last(), Some(&None), "the name of a file opens nothing");
+    }
+
+    #[test]
+    fn the_sign_for_copying_takes_a_click() {
+        let sign = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::splat(13.0));
+        let at = |x: f32, y: f32| click(Pos2::new(x, y), |ui| copy_sign(ui, sign, Lang::Ko, false, true), |c| *c);
+        assert!(at(106.0, 56.0) && !at(106.0, 90.0));
+    }
+
+    #[test]
+    fn the_letter_under_the_pointer_is_found() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let mut job = job(&spans("one two three four five six"), 13.5, TEXT);
+            job.wrap.max_width = 60.0;
+            let galley = ui.painter().layout_job(job);
+            assert!(galley.rows.len() > 1);
+            let last = galley.rows.last().unwrap();
+            let end = last.rect().right_center() - Vec2::new(1.0, 0.0);
+            assert_eq!((letter_at(&galley, Vec2::new(1.0, 5.0)), letter_at(&galley, end.to_vec2())), (Some(0), Some(26)));
+            assert_eq!(letter_at(&galley, Vec2::new(500.0, 5.0)), None);
+        });
+        out.textures_delta.clear();
     }
 }

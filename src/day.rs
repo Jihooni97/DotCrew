@@ -288,7 +288,7 @@ impl Day {
     }
 }
 
-fn weekday(date: NaiveDate, lang: Lang) -> &'static str {
+pub fn weekday(date: NaiveDate, lang: Lang) -> &'static str {
     let names = match lang {
         Lang::Ko => ["월", "화", "수", "목", "금", "토", "일"],
         Lang::En => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],

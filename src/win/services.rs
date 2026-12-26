@@ -270,7 +270,7 @@ pub fn show_file(file: &Path) {
 
 /// Open a web page in the browser, or a page of the Windows settings.
 pub fn open_page(url: &str) {
-    // SAFETY: only called with addresses that are part of this program.
+    // SAFETY: only called with addresses that are part of this program, and with those of web pages (see reading.rs).
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) };
 }
 
