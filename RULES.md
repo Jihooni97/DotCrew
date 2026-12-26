@@ -70,6 +70,21 @@ Known limits:
 - If nothing is known, nothing is shown, never "no changes". Codex writes its patches in the middle of
   scripts, so its sessions show none.
 
+## All changes of a session (`src/edits.rs`, `src/review.rs`)
+
+- The page behind "changed files" reads the whole transcript in a thread, and those of the helpers, as soon as the chat is
+  open. The largest real one, 344 MB, took 1.3 seconds. For a session inside of a Linux it waits for the click.
+- The lines come from the same places as above. Codex has none after the fact, so the patches that it was about to
+  apply are shown, unless the result says that this has failed.
+- A command can change more files than Claude Code writes down: it keeps the lines of at most five of them. For the
+  others the page shows the number of lines, or says that nothing is known.
+- One change keeps 400 lines of 600 letters each, and shows 60 of them at first.
+- What the person had asked for is the last thing they have said before the call. "See it in the chat" goes to the call;
+  for a change of a helper it goes to that request.
+- "Open file" is there if projects open in an editor. Else the button shows the file in its folder: opening it with
+  the program that the system has chosen could start it.
+- `DOTCREW_EDITS=1` shows the page in the pictures of a debug build, and the name of a file chooses that one.
+
 ## Finished work that nobody has looked at (`src/seen.rs`)
 
 - A finished turn gets a star until the person opens its session or its project, clicks its notification, or

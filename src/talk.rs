@@ -35,6 +35,8 @@ pub struct Deed {
     /// The command, file or address, in one line.
     pub about: String,
     pub change: Option<Change>,
+    /// The same as the `id` of its piece, if it stood alone.
+    pub at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +256,11 @@ impl Reader {
 
     /// Reads what was added. Says whether that has changed anything.
     fn read(&mut self, path: &Path) -> bool {
+        self.read_with(path, &mut |_, _| {})
+    }
+
+    /// Shows every line to somebody else as well, with the `id` of its first piece.
+    fn read_with(&mut self, path: &Path, also: &mut dyn FnMut(u64, &[u8])) -> bool {
         let Ok(mut file) = std::fs::File::open(path) else { return false };
         if file.metadata().map_or(true, |m| m.len() <= self.to) || file.seek(SeekFrom::Start(self.to)).is_err() {
             return false;
@@ -267,6 +274,7 @@ impl Reader {
                     let at = self.to;
                     self.to += n as u64;
                     if !std::mem::take(&mut self.torn) {
+                        also(at * PARTS, &line);
                         new |= self.line(at, &line);
                     }
                 }
@@ -290,8 +298,12 @@ impl Reader {
         if self.codex { self.codex(&v, &mut found) } else { self.claude(&v, &mut found) }
         let new = !found.is_empty();
         let when = if new { crate::transcript::time(&v).map(|t| t.with_timezone(&Local)) } else { None };
-        for (i, what) in found.into_iter().enumerate() {
-            self.add(at * PARTS + (i as u64).min(PARTS - 1), when, what);
+        for (i, mut what) in found.into_iter().enumerate() {
+            let id = at * PARTS + (i as u64).min(PARTS - 1);
+            if let What::Did(all) = &mut what {
+                all.iter_mut().for_each(|d| d.at = id);
+            }
+            self.add(id, when, what);
         }
         new
     }
@@ -336,7 +348,7 @@ impl Reader {
                                 continue;
                             }
                             // It keeps its place in the count.
-                            found.push(What::Did(if self.quick { vec![] } else { vec![Deed { about: about(input), change: change(tool, input), kind }] }));
+                            found.push(What::Did(if self.quick { vec![] } else { vec![Deed { about: about(input), change: change(tool, input), kind, at: 0 }] }));
                         }
                         _ => {}
                     }
@@ -416,7 +428,7 @@ impl Reader {
                 let input = crate::transcript::Transcript::codex_input(p);
                 let tool = if text(p, "/name").is_empty() { "shell" } else { text(p, "/name") };
                 let patch = if tool == "apply_patch" { change(tool, &serde_json::json!({ "command": text(p, "/input") })) } else { None };
-                found.push(What::Did(vec![Deed { kind: Kind::of(tool), about: about(&input), change: patch }]));
+                found.push(What::Did(vec![Deed { kind: Kind::of(tool), about: about(&input), change: patch, at: 0 }]));
             }
             _ => {}
         }
@@ -426,7 +438,7 @@ impl Reader {
 /// Results of tools that are longer than this are not even looked at when only the words are wanted.
 const LONG_RESULT: usize = 16 * 1024;
 
-fn holds(line: &[u8], what: &[u8]) -> bool {
+pub fn holds(line: &[u8], what: &[u8]) -> bool {
     line.windows(what.len()).any(|w| w == what)
 }
 
@@ -441,14 +453,35 @@ pub struct Said {
 
 /// Everything that was said in a session. Reads the whole file.
 pub fn all_words(path: &Path, codex: bool) -> Vec<Said> {
-    let mut reader = Reader { quick: true, ..Reader::new(0, codex) };
-    reader.read(path);
+    Story::new(codex).read(path, &mut |_, _| {})
+}
+
+/// Reads what was said from the start of a file, and later what was added.
+pub struct Story(Reader);
+
+impl Story {
+    pub fn new(codex: bool) -> Story {
+        Story(Reader { quick: true, ..Reader::new(0, codex) })
+    }
+
+    pub fn read_until(&self) -> u64 {
+        self.0.to
+    }
+
+    /// What was said since the last time. `also` gets every line, with the `id` of its first piece.
+    pub fn read(&mut self, path: &Path, also: &mut dyn FnMut(u64, &[u8])) -> Vec<Said> {
+        self.0.read_with(path, also);
+        said(std::mem::take(&mut self.0.pieces))
+    }
+}
+
+fn said(pieces: Vec<Piece>) -> Vec<Said> {
     let said = |p: Piece| match p.what {
         What::Mine(text, _) => Some(Said { id: p.id, when: p.when, mine: true, text }),
         What::Agents(text) => Some(Said { id: p.id, when: p.when, mine: false, text }),
         _ => None,
     };
-    reader.pieces.into_iter().filter_map(said).filter(|s| !s.text.is_empty()).collect()
+    pieces.into_iter().filter_map(said).filter(|s| !s.text.is_empty()).collect()
 }
 
 fn about(input: &Value) -> String {
@@ -497,9 +530,9 @@ pub fn sum_up(deeds: &[Deed], ko: bool) -> String {
 #[cfg(debug_assertions)]
 fn demo(lang: crate::settings::Lang, key: &str) -> Talk {
     let t = |ko: &'static str, en: &'static str| crate::settings::tr(lang, ko, en).to_string();
-    let deed = |kind, about: &str| Deed { kind, about: about.into(), change: None };
+    let deed = |kind, about: &str| Deed { kind, about: about.into(), change: None, at: 2 };
     let edit = serde_json::json!({"file_path": "src/refund.ts", "old_string": "  const amount = order.paid - fee;\n  if (amount < 0) throw new RefundError();\n  return amount;", "new_string": "  const amount = order.paid - fee;\n  if (amount <= 0) throw new RefundError();\n  return amount;"});
-    let fix = Deed { kind: Kind::Change, about: "src/refund.ts".into(), change: change("Edit", &edit) };
+    let fix = Deed { kind: Kind::Change, about: "src/refund.ts".into(), change: change("Edit", &edit), at: 3 };
     let mut all = vec![
         What::Mine(t("환불 API에 테스트를 추가해줘. 금액이 0원일 때도 확인하고.", "Add tests for the refund API. Also check what happens when the amount is 0."), 0),
         What::Agents(t("먼저 환불 코드와 지금 있는 테스트를 볼게요.", "I will look at the refund code and the tests that are there first.")),

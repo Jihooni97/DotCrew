@@ -7,6 +7,12 @@ pub fn openers() -> Vec<(&'static str, &'static str)> {
     OPENERS.iter().copied().filter(|o| is_installed(o.0)).collect()
 }
 
+/// Whether this program shows the text of a file. The others would start some of them.
+pub fn is_editor(id: &str) -> bool {
+    const EDITORS: [&str; 6] = ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.apple.dt.Xcode", "com.jetbrains.intellij", "com.jetbrains.intellij.ce"];
+    EDITORS.contains(&id) && is_installed(id)
+}
+
 pub fn copy_text(text: &str) {
     if let Ok(mut cb) = arboard::Clipboard::new() {
         let _ = cb.set_text(text.to_string());

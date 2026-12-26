@@ -38,9 +38,11 @@
   What you use often can be allowed for good in that project.
   When Claude has questions, you pick the answers there too, or write your own. You read its plans in the window
   and go ahead or write what should be different.
-- **Every session as a chat**: click one to read what was said, what the agent did and which lines it changed. Links
-  open with a click, and a button copies an answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A message begins at once, or when the
-  current work is done. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
+- **Every session as a chat**: click one to read what was said, what the agent did and which lines it changed.
+  One more click shows every file that the session has changed. Links open with a click, and a button copies an
+  answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A
+  message begins at once, or when the current work is done. Words you send often can be kept, and go out with
+  one click. Codex sessions can only be read.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for

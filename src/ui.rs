@@ -1439,7 +1439,7 @@ impl DeckApp {
                 if let Some((p, hit)) = go {
                     let s = snap.sessions.iter().find(|s| s.key == p.key).cloned().unwrap_or_else(|| p.session());
                     match hit {
-                        Some(h) => self.open_chat_at(&s, Goal { id: h.id, down: h.down, wanted }),
+                        Some(h) => self.open_chat_at(&s, Goal { id: h.id, down: h.down, wanted, call: None }),
                         None => self.open_chat(&s),
                     }
                 }
