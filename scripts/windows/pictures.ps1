@@ -21,9 +21,13 @@ foreach ($lang in 'Ko', 'En') {
     $env:DOTCREW_DEMO = 'ask'
     $env:DOTCREW_SEND = '1'
     $env:DOTCREW_CHAT = 'demo-payment-server-3'
+    $env:DOTCREW_SAYINGS = 'Run the tests|Commit this'
     Start-Process $app -ArgumentList '--screenshot', "$out/chat-$lang.png" -Wait -NoNewWindow
-    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND, Env:DOTCREW_SAYINGS
     $env:DOTCREW_DEMO = '1'
+    $env:DOTCREW_FIND = 'API'
+    Start-Process $app -ArgumentList '--screenshot', "$out/find-$lang.png" -Wait -NoNewWindow
+    Remove-Item Env:DOTCREW_FIND
 }
 $env:DOTCREW_TAB = 'sessions'
 $env:DOTCREW_DEMO = 'update'
@@ -33,4 +37,4 @@ Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -N
 & $app --screenshot-board "$out/card-150.png" 1.5
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 26) { throw "$made pictures instead of 26" }
+if ($made -ne 28) { throw "$made pictures instead of 28" }

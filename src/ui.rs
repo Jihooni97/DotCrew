@@ -2,15 +2,17 @@
 
 use crate::app::{ArtKey, DeckApp, Tab};
 use crate::ask::{Question, Said};
+use crate::chat::Goal;
 use crate::icons::{self, icon_button, Icon};
 use crate::menubar;
 use crate::accounts::{Accounts, Login};
 use crate::crew::{self, Pose};
 use crate::install::{Step, Trouble};
-use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Session, Snapshot};
+use crate::monitor::{fmt_ago, fmt_tokens, fmt_waited, Agent, Session, Snapshot};
 use crate::notify;
 use crate::past::{Finding, Past};
 use crate::room::{self, Decor, Guest, Place, Season};
+use crate::search::Wanted;
 use crate::send::{self, Outbox, Why};
 use crate::services;
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Tell};
@@ -1367,7 +1369,7 @@ impl DeckApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, self.t("지난 세션 찾기", "Find a past session"))).inner
         });
         if find.inner {
-            self.finding = Some(Finding::start(self.settings.watch_codex, ui.ctx().clone()));
+            self.finding = Some(Finding::start(self.settings.watch_codex, true, ui.ctx().clone()));
         }
     }
 
@@ -1383,7 +1385,7 @@ impl DeckApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close |= quiet_button(ui, tr(lang, "목록으로", "Back to the list"));
                 ui.add_space(6.0);
-                let hint = tr(lang, "제목, 프로젝트, 처음에 물어본 말", "Title, project or first question");
+                let hint = tr(lang, "제목, 프로젝트, 나눈 말", "Title, project or anything that was said");
                 let field = egui::TextEdit::singleline(&mut finding.words).hint_text(hint).desired_width(ui.available_width()).margin(Margin::symmetric(10, 7)).font(FontId::proportional(14.0));
                 let field = ui.add(field);
                 // Ready to type, but another field on the page may take the keys.
@@ -1397,14 +1399,49 @@ impl DeckApp {
             None => {
                 ui.label(RichText::new(tr(lang, "기록을 읽고 있어요", "Reading the transcripts")).size(13.0).color(DIM));
             }
+            Some(found) if found.is_empty() && finding.reads() => {
+                ui.label(RichText::new(tr(lang, "나눈 말을 읽고 있어요", "Reading what was said")).size(13.0).color(DIM));
+            }
             Some(found) if found.is_empty() => {
                 ui.label(RichText::new(tr(lang, "맞는 세션이 없어요", "No session fits")).size(13.0).color(DIM));
             }
             Some(found) => {
                 const SHOWN: usize = 60;
-                for p in found.iter().take(SHOWN) {
+                let wanted = Wanted::new(&finding.words);
+                let mut go = None;
+                for (p, hits) in found.iter().take(SHOWN) {
                     let open = snap.sessions.iter().find(|s| s.open && s.key == p.key);
-                    self.past_row(ui, p, open, &mut finding.said);
+                    if self.past_row(ui, p, open, &mut finding.said) {
+                        go = Some((p, None));
+                    }
+                    let shown = if finding.wide.contains(&p.key) { hits.len() } else { HITS };
+                    for hit in hits.iter().take(shown) {
+                        if hit_row(ui, p, hit, &wanted, lang) {
+                            go = Some((p, Some(hit)));
+                        }
+                    }
+                    if hits.len() > shown {
+                        let more = hits.len() - shown;
+                        ui.horizontal(|ui| {
+                            ui.add_space(HIT_IN);
+                            if quiet_button(ui, &if ko { format!("{more}곳 더 보기") } else { format!("Show {more} more") }) {
+                                finding.wide.insert(p.key.clone());
+                            }
+                        });
+                    }
+                    if !hits.is_empty() {
+                        ui.add_space(6.0);
+                    }
+                }
+                if finding.reads() && !wanted.is_empty() {
+                    ui.label(RichText::new(tr(lang, "나눈 말을 더 읽고 있어요", "Still reading what was said")).size(12.5).color(FAINT));
+                }
+                if let Some((p, hit)) = go {
+                    let s = snap.sessions.iter().find(|s| s.key == p.key).cloned().unwrap_or_else(|| p.session());
+                    match hit {
+                        Some(h) => self.open_chat_at(&s, Goal { id: h.id, down: h.down, wanted }),
+                        None => self.open_chat(&s),
+                    }
                 }
                 if found.len() > SHOWN {
                     let more = found.len() - SHOWN;
@@ -1419,9 +1456,10 @@ impl DeckApp {
         }
     }
 
-    fn past_row(&mut self, ui: &mut egui::Ui, p: &Past, open: Option<&Session>, said: &mut Option<(String, String)>) {
+    fn past_row(&mut self, ui: &mut egui::Ui, p: &Past, open: Option<&Session>, said: &mut Option<(String, String)>) -> bool {
         let lang = self.settings.language;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", p.project, p.title)));
         if ui.rect_contains_pointer(rect) {
             ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
         }
@@ -1457,10 +1495,11 @@ impl DeckApp {
             let size = Vec2::new(130.0, 20.0);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(size.x);
-                ui.add(egui::Label::new(RichText::new(&p.project).font(bold(13.5)).color(TEXT)).truncate());
+                ui.add(egui::Label::new(RichText::new(&p.project).font(bold(13.5)).color(TEXT)).selectable(false).truncate());
             });
-            ui.add(egui::Label::new(RichText::new(&p.title).size(13.0).color(DIM)).truncate()).on_hover_text(&p.title);
+            ui.add(egui::Label::new(RichText::new(&p.title).size(13.0).color(DIM)).selectable(false).truncate());
         });
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
@@ -1475,6 +1514,35 @@ impl DeckApp {
         ui.add_space(12.0);
         self.week_line(ui, snap);
     }
+}
+
+/// So many places are shown for each session at first, and where they begin.
+const HITS: usize = 2;
+const HIT_IN: f32 = 54.0;
+
+/// Something that was said and fits. A click goes there.
+fn hit_row(ui: &mut egui::Ui, p: &Past, hit: &crate::search::Hit, wanted: &Wanted, lang: Lang) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect.with_min_x(rect.left() + HIT_IN - 8.0).expand2(Vec2::new(8.0, 0.0)), 7.0, CARD_HI);
+    }
+    let who = match p.agent {
+        _ if hit.mine => tr(lang, "나", "You"),
+        Agent::Claude => "Claude",
+        Agent::Codex => "Codex",
+    };
+    let small = FontId::proportional(12.0);
+    let from = rect.left_center() + Vec2::new(HIT_IN, 0.0);
+    ui.painter().text(from, egui::Align2::LEFT_CENTER, who, small.clone(), FAINT);
+    let when = hit.when.map(|w| w.format(if w.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%Y-%m-%d" }).to_string()).unwrap_or_default();
+    let time = ui.painter().text(rect.right_center(), egui::Align2::RIGHT_CENTER, when, small, FAINT);
+    let from = from + Vec2::new(50.0, 0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(hit.line.clone(), FontId::proportional(13.0), DIM);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((time.left() - from.x - 12.0).max(40.0));
+    let words = ui.painter().layout_job(crate::search::light_up(job, wanted));
+    ui.painter().galley(from - Vec2::new(0.0, words.size().y / 2.0), words, DIM);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{who}: {}", hit.line)));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 #[cfg(test)]

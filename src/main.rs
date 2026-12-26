@@ -38,6 +38,7 @@ mod room;
 mod send;
 mod ui;
 mod monitor;
+mod search;
 mod seen;
 mod services;
 mod settings;

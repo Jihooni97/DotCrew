@@ -2,9 +2,13 @@
 //!
 //! The list is made when the person asks for it. It reads only the start and the end of each transcript.
 
-use crate::monitor::{id_of, last_part, transcripts, Agent, CodexTitles};
+use crate::monitor::{id_of, last_part, transcripts, Agent, CodexTitles, Session};
+use crate::search::{Hit, Hits};
+use crate::talk::{all_words, Said};
+use crate::turn::Status;
 use crate::transcript::{storage_name, title_text};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -29,7 +33,7 @@ pub struct Past {
     pub folder: String,
     pub at: SystemTime,
     /// Everything that is searched, in small letters.
-    words: String,
+    pub words: String,
 }
 
 impl Past {
@@ -38,6 +42,46 @@ impl Past {
         match self.agent {
             Agent::Claude => format!("claude --resume {}", self.id),
             Agent::Codex => format!("codex resume {}", self.id),
+        }
+    }
+
+    /// As the list would have it, for the chat. Everything else is only known of sessions that are open.
+    pub fn session(&self) -> Session {
+        let origin = match self.agent {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        };
+        Session {
+            key: self.key.clone(),
+            agent: self.agent,
+            origin: origin.into(),
+            started_from: String::new(),
+            project_path: self.folder.clone(),
+            project_name: self.project.clone(),
+            title: self.title.clone(),
+            open: false,
+            status: Status::Resting,
+            activity: String::new(),
+            model: String::new(),
+            modified: self.at,
+            spent: Default::default(),
+            helpers_spent: Default::default(),
+            last_text: String::new(),
+            changed: Default::default(),
+            ask_detail: String::new(),
+            ask: None,
+            waiting_since: None,
+            pid: None,
+            host: None,
+            moment: String::new(),
+            turn_secs: 0.0,
+            stopped: false,
+            finished: None,
+            unseen: false,
+            full: None,
+            still_since: None,
+            pulse: Default::default(),
+            helpers: vec![],
         }
     }
 
@@ -149,25 +193,57 @@ pub struct Finding {
     pub words: String,
     /// `None` while it is being read.
     pub all: Arc<Mutex<Option<Vec<Past>>>>,
+    /// Everything that was said, by session. It fills up while the person types.
+    said_in: Arc<Mutex<HashMap<String, Vec<Said>>>>,
+    hits: Hits,
+    /// The sessions of which the person wants to see every place.
+    pub wide: HashSet<String>,
     /// The person was just told that a terminal opens, or why not.
     pub said: Option<(String, String)>,
 }
 
 impl Finding {
-    /// Reads in the background and wakes the window when it is done.
-    pub fn start(codex: bool, ctx: egui::Context) -> Finding {
+    /// Reads in the background and wakes the window when it is done. With `words` it goes on with everything that
+    /// was said, and ends when nobody searches any more.
+    pub fn start(codex: bool, words: bool, ctx: egui::Context) -> Finding {
         let finding = Finding::default();
         let to = finding.all.clone();
+        let said_in = Arc::downgrade(&finding.said_in);
         std::thread::spawn(move || {
             let all = list(&dirs::home_dir().unwrap_or_default(), codex);
+            let files: Vec<_> = all.iter().filter(|_| words).map(|p| (p.key.clone(), p.agent == Agent::Codex)).collect();
             *to.lock().unwrap() = Some(all);
             ctx.request_repaint();
+            for (key, codex) in files {
+                if said_in.strong_count() == 0 {
+                    return;
+                }
+                let said = all_words(Path::new(&key), codex);
+                let Some(said_in) = said_in.upgrade() else { return };
+                said_in.lock().unwrap().insert(key, said);
+                ctx.request_repaint();
+            }
         });
         finding
     }
 
-    pub fn found(&self) -> Option<Vec<Past>> {
-        self.all.lock().unwrap().as_ref().map(|all| all.iter().filter(|p| p.fits(&self.words)).cloned().collect())
+    /// The sessions that fit, each with the places where something was said that fits.
+    pub fn found(&mut self) -> Option<Vec<(Past, Vec<Hit>)>> {
+        self.hits.want(&self.words);
+        let (all, said_in) = (self.all.lock().unwrap(), self.said_in.lock().unwrap());
+        let mut found = Vec::new();
+        for p in all.as_ref()? {
+            let hits = self.hits.of(p, said_in.get(&p.key).map(Vec::as_slice)).unwrap_or_default();
+            if !hits.is_empty() || p.fits(&self.words) {
+                found.push((p.clone(), hits.to_vec()));
+            }
+        }
+        Some(found)
+    }
+
+    /// Not everything was read yet.
+    pub fn reads(&self) -> bool {
+        self.all.lock().unwrap().as_ref().is_none_or(|all| self.said_in.lock().unwrap().len() < all.len())
     }
 }
 
@@ -192,7 +268,27 @@ pub fn demo(ko: bool) -> Finding {
         make("mobile-app", t("앱 아이콘을 새 크기로 뽑기", "Export the app icon in the new sizes"), 90, Agent::Claude),
         make("docs", t("설치 문서 정리", "Tidy up the install guide"), 200, Agent::Codex),
     ];
-    Finding { words: std::env::var("DOTCREW_FIND").unwrap_or_default().trim_matches('1').into(), all: Arc::new(Mutex::new(Some(all))), said: None }
+    let said = |key: &Past, all: &[(bool, &str)]| {
+        let when = |i: i64| Some(chrono::Local::now() - chrono::Duration::hours(26 - i * 5));
+        (key.key.clone(), all.iter().enumerate().map(|(i, (mine, text))| Said { id: i as u64, when: when(i as i64), mine: *mine, text: text.to_string() }).collect())
+    };
+    let said_in = HashMap::from([
+        said(&all[0], &[
+            (true, t("환불 API에 테스트를 추가해줘. 금액이 0원일 때도 확인하고.", "Add tests for the refund API. Also check what happens when the amount is 0.")),
+            (false, t("0원 환불이 그대로 **통과되고 있었어요.** 막는 코드를 넣고 테스트를 4개 추가했어요.", "Refunds of 0 **went through.** I stopped that and added 4 tests, one for each way to refund.")),
+            (true, t("부분 환불도 스테이징에서 돌려봐.", "Run partial refunds on staging as well.")),
+            (false, t("스테이징에서 부분 환불 세 건이 모두 통과했어요.", "All three partial refunds passed on staging.")),
+        ]),
+        said(&all[1], &[(true, t("글 초안을 써줘.", "Draft the post."))]),
+        said(&all[2], &[
+            (true, t("영수증 메일이 두 번 와.", "Receipts are mailed twice.")),
+            (false, t("결제가 끝날 때 한 번, 환불을 확인할 때 또 한 번 보내고 있었어요. 이제 한 번만 보내요.", "One was sent after the payment and another when looking for a refund. Now there is only one.")),
+        ]),
+        said(&all[3], &[]),
+        said(&all[4], &[]),
+    ]);
+    let words = std::env::var("DOTCREW_FIND").unwrap_or_default().trim_matches('1').into();
+    Finding { words, all: Arc::new(Mutex::new(Some(all))), said_in: Arc::new(Mutex::new(said_in)), ..Default::default() }
 }
 
 #[cfg(test)]
