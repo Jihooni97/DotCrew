@@ -1,23 +1,23 @@
 {
-  "version": "0.1.19",
+  "version": "0.1.20",
   "mac": {
     "ko": [
-      "Claude Code의 계획을 창에서 읽고, 진행하거나 고칠 점을 적어 보낼 수 있어요",
-      "파일을 고치겠다는 요청에서 추가되는 줄과 삭제되는 줄이 색으로 나와요"
+      "창에서 Claude Code 세션에 다음 할 일을 바로 보낼 수 있어요. 일하는 중이면 끝난 다음에 시작해요",
+      "설정의 \"여기서 다음 할 일 보내기\"를 켜고, 열려 있던 세션은 다시 열어 주세요"
     ],
     "en": [
-      "Read Claude Code's plans in the window, then go ahead or write what should be different",
-      "Requests to change a file show new and removed lines in colour"
+      "Send a Claude Code session its next task from the window. If it is at work, it begins when that is done",
+      "Turn on \"Send the next task from here\" in the settings, then open your sessions again"
     ]
   },
   "windows": {
     "ko": [
-      "Claude Code의 계획을 창에서 읽고, 진행하거나 고칠 점을 적어 보낼 수 있어요",
-      "파일을 고치겠다는 요청에서 추가되는 줄과 삭제되는 줄이 색으로 나와요"
+      "창에서 Claude Code 세션에 다음 할 일을 바로 보낼 수 있어요. 일하는 중이면 끝난 다음에 시작해요",
+      "설정의 \"여기서 다음 할 일 보내기\"를 켜고, 열려 있던 세션은 다시 열어 주세요"
     ],
     "en": [
-      "Read Claude Code's plans in the window, then go ahead or write what should be different",
-      "Requests to change a file show new and removed lines in colour"
+      "Send a Claude Code session its next task from the window. If it is at work, it begins when that is done",
+      "Turn on \"Send the next task from here\" in the settings, then open your sessions again"
     ]
   }
 }

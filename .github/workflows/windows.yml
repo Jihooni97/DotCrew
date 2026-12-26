@@ -167,6 +167,9 @@ jobs:
       - name: A click answers the real Claude Code
         if: success() || failure()
         run: node scripts/windows/permission.js trial/DotCrew.exe
+      - name: The next task reaches the real Claude Code
+        if: success() || failure()
+        run: node scripts/windows/send.js trial/DotCrew.exe
       - name: A click answers the real Codex
         if: success() || failure()
         run: node scripts/windows/codex.js trial/DotCrew.exe

@@ -219,6 +219,24 @@ quiet, not that it hangs, because nobody can know that from outside.
   nothing if its own path has signs that one of them reads in its own way.
 - Codex refuses an answer with rules for later, so there is no "Always allow".
 
+## The next task (`src/send.rs`)
+
+- Off at first. Turning it on puts a mod of three files into `~/.claude/skills/dotcrew`. A folder of that name
+  that is not ours, or a link, is left alone, and turning it off removes only our files.
+- Each session with the mod writes `<session>.here` into DotCrew's folder `words` every 30 s. After 80 s without it, or
+  when Claude Code says goodbye, the session takes no words. `/clear` gives it a new name, so the file moves as well.
+- Words go into `<session>.json`, which only the person may read. The mod looks once a second, moves the file away
+  and submits the text as the person's own. Whoever moves the file first has it: that is how "Take it back" works.
+- `<session>.state` says what became of it: `taken` (it may still wait for the end of a turn), `begun` or `refused`.
+  Words that were refused, or that nobody took for 15 s, go back into the field. The mod takes none older than a minute,
+  and DotCrew throws away what is left from an earlier run.
+- Nothing is sent without a click on "Send" or Command (Ctrl) and Enter, and only one text at a time for a session.
+- Text that starts with "/" stays here, because Claude Code refuses it. After Esc it takes nothing until the person has
+  said something in the terminal.
+- Tried with Claude Code 2.1.358 in a terminal and a stand-in for the model. `scripts/windows/send.js` tries it on
+  GitHub's Windows computer. Codex has no such way in.
+- `DOTCREW_SEND=1` to `4` shows the states of the field in the pictures of a debug build.
+
 ## First steps (`src/guide.rs`)
 
 - Only for somebody new: at the start none of `settings.json`, `store.json` and `app.ron` was there. The mark for
