@@ -308,11 +308,16 @@ quiet, not that it hangs, because nobody can know that from outside.
   so the turn that is over in the window can still be the one before.
 - It halts after an error, a stop by the person, 90% of a limit (only known if Claude's limits are on), a closed session, or when
   the session does not take the words, which then are the first again. Only "Go on" starts it, for one turn that has ended badly and
-  for the limits until the next halt. Questions of an agent are never answered: the queue waits.
+  for the one limit that has halted it. Questions of an agent are never answered: the queue waits.
+- A halt at a limit is the only one that can end without a click, and only if the person has ticked that for this session. It ends a minute
+  after the time that Claude has named, or when a report shows much less than before. All other checks then come anew, so a full week halts
+  it again. Of several full limits the one that takes longest is named. A turn that a limit has cut off counts as failed: its work is not done.
+- While it waits, the card does not have the colour of the fire, its notification has no sound, and new words join the queue.
+- After a sleep of the computer the notes of all sessions look old. `Outbox::is_waking` keeps the queues still until they had time for new ones.
 - `store.json` keeps it, and with it a text that is on its way until the session has it. After a new start of DotCrew everything is halted, so
   that no tokens are used without the person.
 - It moves in `background_tick`, so also with the window closed or covered. Both were tried with the real Claude Code.
-- `DOTCREW_LINE=runs`, `paused`, `failed` or `limit` fills it in the pictures of a debug build, together with `DOTCREW_SEND=1`.
+- `DOTCREW_LINE=runs`, `paused`, `failed`, `limit` or `waits` fills it in the pictures of a debug build, together with `DOTCREW_SEND=1`.
 
 ## First steps (`src/guide.rs`)
 

@@ -7,7 +7,7 @@ use crate::day::{self, Day};
 use crate::hush::Hush;
 use crate::install::{self, Step};
 use crate::limits::{self, Asked};
-use crate::line::Halt;
+use crate::line::{Halt, Line};
 use crate::menubar::{self, MenuBar};
 use crate::monitor::{self, Snapshot};
 use crate::news::News;
@@ -200,7 +200,7 @@ impl DeckApp {
             settings.send_tasks = true;
         }
         let outbox = if settings.send_tasks && !offline { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
-        let lines = if offline { demo_lines(settings.language == Lang::Ko) } else { crate::line::Lines::load(&store.lines) };
+        let lines = if offline { demo_lines(settings.language == Lang::Ko) } else { crate::line::Lines::load(&store.lines, &store.lines_going_on) };
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
@@ -479,7 +479,11 @@ impl DeckApp {
                 self.tell_halt(snap, &key);
             }
         }
-        for key in self.lines.moving() {
+        let time = Utc::now().timestamp();
+        self.lines.free(snap.claude_limits.as_ref(), time);
+        // Every session would seem to be closed right after a sleep of the computer.
+        let moving = if self.outbox.is_waking() { vec![] } else { self.lines.moving() };
+        for key in moving {
             let s = snap.sessions.iter().find(|s| s.key == key);
             let now = crate::line::Now {
                 status: s.map(|s| s.status),
@@ -489,7 +493,7 @@ impl DeckApp {
                 waits: self.outbox.sent.contains_key(&key),
                 sent_at: self.outbox.sent_at(&key),
                 limits: snap.claude_limits.as_ref(),
-                time: Utc::now().timestamp(),
+                time,
             };
             match self.lines.step(&key, &now) {
                 Ok(None) => {}
@@ -499,47 +503,57 @@ impl DeckApp {
         }
         // Also when the session has taken something, or it would go out again after a new start.
         let lines = self.lines.saved(&self.outbox);
-        if lines != self.store.lines {
-            self.store.lines = lines;
+        let going_on = self.lines.going_on(&lines);
+        if lines != self.store.lines || going_on != self.store.lines_going_on {
+            (self.store.lines, self.store.lines_going_on) = (lines, going_on);
             self.store.save();
         }
     }
 
     /// Errors have a notification of their own, and what the person did themselves is no news.
     fn tell_halt(&self, snap: &Snapshot, key: &str) {
-        let Some(why) = self.lines.get(key).and_then(|l| l.halt.as_ref()) else { return };
+        let Some(line) = self.lines.get(key) else { return };
+        let Some(why) = &line.halt else { return };
         if why.is_calm() || *why == Halt::Failed || self.is_quiet() {
             return;
         }
         let s = snap.sessions.iter().find(|s| s.key == key);
         let sound = match s.map_or(Tell::Aloud, |s| self.settings.tell(&s.project_name)) {
+            Tell::Off => return,
+            // There is nothing to do.
+            _ if line.waits() => "none".into(),
             Tell::Aloud => self.settings.sound_turn.clone(),
             Tell::Silent => "none".into(),
-            Tell::Off => return,
         };
         let note = notify::Note {
             id: format!("line {key}"),
             title: s.map_or("DotCrew", |s| &s.project_name).into(),
             subtitle: self.t("다음 할 일을 멈췄어요", "The next tasks have halted").into(),
-            body: self.halt_text(why),
+            body: self.halt_text(line),
             opens: s.map(crate::chat::opens).unwrap_or_default(),
         };
         notify::send(note, sound);
     }
 
-    pub fn halt_text(&self, why: &Halt) -> String {
+    /// Why nothing goes out. Empty while the line moves.
+    pub fn halt_text(&self, line: &Line) -> String {
+        let Some(why) = &line.halt else { return String::new() };
         match why {
             Halt::Paused => self.t("잠깐 멈춰 뒀어요", "You have paused this").into(),
             Halt::Restarted => self.t("DotCrew를 껐다 켜서 멈춰 뒀어요", "DotCrew was closed in the meantime").into(),
             Halt::Stopped => self.t("에이전트를 직접 멈춰서 여기도 멈췄어요", "You have stopped the agent, so this waits as well").into(),
             Halt::Failed => self.t("에러가 나서 다음 할 일을 보내지 않았어요", "There was an error, so the next task was not sent").into(),
             Halt::Closed => self.t("세션이 닫혀서 다음 할 일을 보내지 않았어요", "The session is closed, so the next task was not sent").into(),
-            Halt::Limit(minutes, used) => {
-                let name = crate::limits::Window { minutes: *minutes, used: *used, resets_at: 0 }.name(self.settings.language);
-                if self.ko() {
-                    format!("{name} 한도를 {used:.0}% 써서 다음 할 일을 보내지 않았어요")
-                } else {
-                    format!("{used:.0}% of the {name} limit is used, so the next task was not sent")
+            Halt::Limit(w) => {
+                let (lang, now) = (self.settings.language, Utc::now().timestamp());
+                let (name, used, at) = (w.name(lang), w.used, budget::free_at(w, now, lang));
+                match (self.ko(), line.goes_on) {
+                    (true, false) if w.left(now).is_none() => format!("{name} 한도가 다시 풀렸어요. 이어서 보낼 수 있어요"),
+                    (false, false) if w.left(now).is_none() => format!("The {name} limit started anew. You can go on"),
+                    (true, false) => format!("{name} 한도를 {used:.0}% 써서 다음 할 일을 보내지 않았어요. {at}에 풀려요"),
+                    (false, false) => format!("{used:.0}% of the {name} limit is used, so the next task was not sent. It starts anew {at}"),
+                    (true, true) => format!("{name} 한도를 {used:.0}% 썼어요. {at}에 한도가 풀리면 이어서 보내요"),
+                    (false, true) => format!("{used:.0}% of the {name} limit is used. This goes on once it starts anew {at}"),
                 }
             }
             Halt::Returned(why) => self.why_text(why),
@@ -549,7 +563,7 @@ impl DeckApp {
     /// Whether what the person writes now has to wait for its turn.
     pub fn stands_in_line(&self, key: &str, status: Option<Status>) -> bool {
         // It takes a moment until the transcript shows that the session has begun with what was sent.
-        status.is_some_and(|s| matches!(s, Status::Working | Status::YourTurn) || self.outbox.sent.contains_key(key) || self.lines.runs(key))
+        status.is_some_and(|s| matches!(s, Status::Working | Status::YourTurn) || self.outbox.sent.contains_key(key) || self.lines.runs(key) || self.lines.waits(key))
     }
 
     /// Sends the draft, or puts it into the line. Says whether it was sent.
@@ -829,7 +843,7 @@ fn demo_outbox(_ko: bool) -> crate::send::Outbox {
     Default::default()
 }
 
-/// With DOTCREW_LINE=runs, paused, failed or limit the sample sessions have something to do next.
+/// With DOTCREW_LINE=runs, paused, failed, limit or waits the sample sessions have something to do next.
 fn demo_lines(_ko: bool) -> crate::line::Lines {
     #[allow(unused_mut)]
     let mut lines = crate::line::Lines::default();
@@ -841,7 +855,10 @@ fn demo_lines(_ko: bool) -> crate::line::Lines {
             match state.as_str() {
                 "paused" => lines.halt(&s.key, Halt::Paused),
                 "failed" => lines.halt(&s.key, Halt::Failed),
-                "limit" => lines.halt(&s.key, Halt::Limit(300, 92.0)),
+                "limit" | "waits" => {
+                    lines.halt(&s.key, Halt::Limit(crate::limits::Window { minutes: 300, used: 92.0, resets_at: Utc::now().timestamp() + 8000 }));
+                    lines.set_goes_on(&s.key, state == "waits");
+                }
                 _ => {}
             }
         }

@@ -1326,12 +1326,14 @@ impl DeckApp {
         if let Some(line) = self.lines.get(&s.key) {
             let n = line.items.len();
             let text = match (self.ko(), line.halt.is_some()) {
+                (true, _) if line.waits() => format!("다음 할 일 {n}개가 한도가 풀리면 이어서 나가요"),
+                (false, _) if line.waits() => format!("Tasks in the queue: {n}. They go on once the limit is free"),
                 (true, false) => format!("다음 할 일 {n}개. 대화에서 보고 바꿀 수 있어요"),
                 (true, true) => format!("다음 할 일 {n}개가 멈춰 있어요. 대화에서 이어서 보낼 수 있어요"),
                 (false, false) => format!("Tasks in the queue: {n}. The chat shows them"),
                 (false, true) => format!("Tasks in the queue: {n}. They have halted, and the chat lets them go on"),
             };
-            faint(ui, &text, if line.halt.is_some() { WARN } else { FAINT });
+            faint(ui, &text, if line.halt.is_some() && !line.waits() { WARN } else { FAINT });
         }
         let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).char_limit(send::LONGEST).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
         let height = (ui.ctx().content_rect().height() * 0.4).max(90.0);
@@ -1357,6 +1359,7 @@ impl DeckApp {
                     _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
                     Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
                     _ if s.status == Status::YourTurn => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), DIM),
+                    _ if self.lines.waits(&s.key) => (self.t("한도가 풀리면 차례대로 시작해요", "They begin one after the other, once the limit is free"), DIM),
                     _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), DIM),
                     _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), DIM),
                 };

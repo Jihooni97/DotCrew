@@ -33,6 +33,9 @@ foreach ($lang in 'Ko', 'En') {
     $env:DOTCREW_LINE = 'failed'
     $env:DOTCREW_CHAT = 'demo-payment-server-7'
     Start-Process $app -ArgumentList '--screenshot', "$out/queue-$lang.png" -Wait -NoNewWindow
+    # And waiting for a limit.
+    $env:DOTCREW_LINE = 'waits'
+    Start-Process $app -ArgumentList '--screenshot', "$out/waiting-$lang.png" -Wait -NoNewWindow
     Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND, Env:DOTCREW_LINE
     $env:DOTCREW_FIND = 'API'
     Start-Process $app -ArgumentList '--screenshot', "$out/find-$lang.png" -Wait -NoNewWindow
@@ -46,4 +49,4 @@ Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -N
 & $app --screenshot-board "$out/card-150.png" 1.5
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 32) { throw "$made pictures instead of 32" }
+if ($made -ne 34) { throw "$made pictures instead of 34" }

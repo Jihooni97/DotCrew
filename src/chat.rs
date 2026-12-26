@@ -983,6 +983,7 @@ impl DeckApp {
             Pause,
             Empty,
             GoOn,
+            ByItself(bool),
         }
         let Some(line) = self.lines.get(key).cloned() else {
             chat.empties = false;
@@ -990,7 +991,7 @@ impl DeckApp {
         };
         let empties = &mut chat.empties;
         let (ko, n, mut click) = (self.ko(), line.items.len(), None);
-        let is_loud = line.halt.as_ref().is_some_and(|h| !h.is_calm());
+        let is_loud = line.halt.as_ref().is_some_and(|h| !h.is_calm()) && !line.waits();
         let edge = if is_loud { Stroke::new(1.0, BRAND) } else { Stroke::NONE };
         let frame = Frame::NONE.fill(if is_loud { BG } else { CARD }).stroke(edge).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 8, bottom: 6 });
         frame.show(ui, |ui| {
@@ -1001,16 +1002,18 @@ impl DeckApp {
                 1 => "1 task is next".into(),
                 n => format!("{n} tasks are next"),
             };
-            if let Some(halt) = &line.halt {
+            if line.halt.is_some() {
                 Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 4 }).show(ui, |ui| {
                     if is_loud {
                         ui.label(RichText::new(self.t("줄을 멈췄어요", "The next tasks have halted")).font(bold(12.0)).color(BRAND));
                     }
-                    ui.add(Label::new(RichText::new(self.halt_text(halt)).size(if is_loud { 14.0 } else { 12.5 }).color(if is_loud { TEXT } else { DIM })).wrap());
+                    ui.add(Label::new(RichText::new(self.halt_text(&line)).size(if is_loud { 14.0 } else { 12.5 }).color(if is_loud { TEXT } else { DIM })).wrap());
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if button(ui, self.t("이어서 보내기", "Go on"), true, self.outbox.is_here(key)).clicked() {
+                            // Nobody has to click while it only waits for a limit.
+                            let label = if line.waits() { self.t("지금 보내기", "Go on now") } else { self.t("이어서 보내기", "Go on") };
+                            if button(ui, label, !line.waits(), self.outbox.is_here(key)).clicked() {
                                 click = Some(Click::GoOn);
                             }
                             if quiet_button(ui, if *empties { self.t("모두 지워요", "Remove them all") } else { self.t("비우기", "Empty") }) {
@@ -1068,6 +1071,20 @@ impl DeckApp {
                     resp.on_hover_text(start_of(text).as_deref().unwrap_or(text));
                 }
             });
+            // Without the limits of Claude nothing would ever halt for one.
+            if self.settings.claude_limits {
+                Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 4, bottom: 2 }).show(ui, |ui| {
+                    let mut on = line.goes_on;
+                    let label = RichText::new(self.t("한도가 풀리면 저절로 이어서 보내기", "Go on by itself once a limit is free")).size(12.5).color(if on { TEXT } else { DIM });
+                    let tip = self.t(
+                        "한도를 90% 넘게 쓰면 줄이 멈춰요. 켜 두면 한도가 다시 풀렸을 때 이어서 보내요. 에러가 났거나 직접 멈춘 줄은 그대로 있어요. DotCrew와 세션이 열려 있어야 해요",
+                        "The queue halts once 90% of a limit is used. With this it goes on when the limit starts anew. After an error, or if you have stopped it, it still waits for you. DotCrew and the session have to stay open",
+                    );
+                    if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+                        click = Some(Click::ByItself(on));
+                    }
+                });
+            }
         });
         ui.add_space(8.0);
         match click {
@@ -1084,6 +1101,7 @@ impl DeckApp {
             Some(Click::Pause) => self.lines.halt(key, Halt::Paused),
             Some(Click::Empty) if *empties => self.lines.clear(key),
             Some(Click::GoOn) => self.lines.go_on(key),
+            Some(Click::ByItself(on)) => self.lines.set_goes_on(key, on),
             _ => {}
         }
         if let Some(click) = click {
@@ -1204,6 +1222,7 @@ impl DeckApp {
             Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
             _ if self.lines.is_full(key) => (self.t("다음 할 일은 50개까지 넣을 수 있어요", "There is room for 50 tasks"), WARN),
             _ if waits => (self.t("앞에 보낸 말이 시작되면 또 보낼 수 있어요", "You can send this once your last words have begun"), FAINT),
+            _ if self.lines.waits(key) => (self.t("한도가 풀리면 차례대로 시작해요", "They begin one after the other, once the limit is free"), FAINT),
             _ if in_line && !self.lines.runs(key) && self.lines.get(key).is_some() => (self.t("멈춰 있어요. 이어서 보내기를 누르면 차례대로 시작해요", "They have halted. Click Go on to let them begin"), FAINT),
             _ if status == Some(Status::YourTurn) => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), FAINT),
             _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), FAINT),

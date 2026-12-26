@@ -147,6 +147,9 @@ there are words for it in DotCrew's folder, and takes them.
   well, the next goes out. The window can be closed, but DotCrew has to run. What you have typed in the terminal stays.
 - The queue halts after an error, when you stop the agent, when more than 90% of a limit is used, and when DotCrew was
   closed. "Go on" starts it again. The limit is only known if Claude's limits are turned on in the settings.
+- With "Go on by itself once a limit is free" below the tasks, a queue that a limit has halted goes on when that limit
+  starts anew. DotCrew and the session have to stay open, and a computer that sleeps goes on after it wakes up. After an
+  error, or if you have stopped it, the queue still waits for you.
 - If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes
   them once you have said something where it is open.
 - Commands that start with `/`, such as `/clear`, only work where the session is open.
