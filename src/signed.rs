@@ -123,4 +123,19 @@ mod tests {
     fn the_key_in_the_program_is_one() {
         assert!(from_hex(KEY).is_some_and(|k| PublicKey::from_slice(&k).is_ok()));
     }
+
+    /// The files of a release, before and after it is public: `VERIFY=<note>=<file>,…`.
+    #[test]
+    #[ignore = "needs the files of a release"]
+    fn signed_files_are_good() {
+        for pair in std::env::var("VERIFY").unwrap().split(',') {
+            let (note, file) = pair.split_once('=').unwrap();
+            let offer = Offer::read(&std::fs::read_to_string(note).unwrap(), KEY).expect("signature");
+            let mut bytes = std::fs::read(file).unwrap();
+            assert!(offer.is_file(&bytes, KEY), "file");
+            *bytes.last_mut().unwrap() ^= 1;
+            assert!(!offer.is_file(&bytes, KEY), "a changed file");
+            println!("good: {} {}", offer.file, offer.version);
+        }
+    }
 }
