@@ -37,6 +37,8 @@
   What you use often can be allowed for good in that project.
   When Claude has questions, you pick the answers there too, or write your own. You read its plans in the window
   and go ahead or write what should be different.
+- **The next task from the window**, if you turn it on: open a Claude Code session in the list and write what it
+  should do next. It begins at once, or when the current work is done.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
@@ -47,8 +49,8 @@
 
 DotCrew reads the transcripts that the agents write on your computer. It sends nothing about you or
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
-agents' own commands (`claude auth status`, `codex login status`). It answers an agent only if you turned on
-"Allow and answer here", and only when you click.
+agents' own commands (`claude auth status`, `codex login status`). It answers an agent or gives it
+a task only if you turned that on in the settings, and only when you click.
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
@@ -85,7 +87,7 @@ Download the setup program from the [web page](https://jihooni97.github.io/DotCr
 needs no administrator. The trial is not signed, so Windows may say that it protected your PC: click **More
 info**, then **Run anyway**. To remove DotCrew, use the list of installed apps in the Windows settings. There
 is also a zip for those who do not want to install anything. Sessions inside of WSL show up too; the limits,
-answers from the card, going to the terminal and past sessions only work for sessions on Windows itself.
+answers from the card, the next task, going to the terminal and past sessions only work for sessions on Windows itself.
 
 ### Claude limits
 
@@ -128,6 +130,22 @@ limits" off and on again, or run:
   as with tmux, Codex asks after 30 seconds.
 - There is "Allow" and "Deny", but no "Always allow". Changes of files open in the window.
 - Nothing changes while DotCrew is not running, for scripts (`codex exec`), or if Codex reviews the requests by itself.
+
+### Sending the next task
+
+"Send the next task from here" in the settings is off at first. Turning it on puts a small mod, a short script that
+runs inside of Claude Code, into `~/.claude/skills/dotcrew`. A session with this mod looks once a second whether
+there are words for it in DotCrew's folder, and takes them.
+
+- Claude takes your words as if you had typed them in the terminal. It still asks for each permission that it needs.
+- If the session is at work or has a question open, it begins after that. What you have typed in the terminal stays.
+- If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes
+  them once you have said something in its terminal.
+- Commands that start with `/`, such as `/clear`, only work in the terminal.
+- Sessions that were open already have to be opened again, or type `/reload-plugins` in them. It needs Claude Code
+  2.1.287 or newer, and does not work if all hooks are off (`disableAllHooks`) or your company does not allow them.
+- Turning it off takes the mod out again. Do that before you delete DotCrew. Codex and sessions inside of WSL are
+  not supported.
 
 ### Going to the terminal
 

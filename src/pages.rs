@@ -697,6 +697,10 @@ impl DeckApp {
                 self.settings.answer_here = false;
                 self.save_settings();
             }
+            if self.settings.send_tasks && self.shot_path.is_none() && !crate::send::is_on() {
+                self.settings.send_tasks = false;
+                self.save_settings();
+            }
             if self.settings.answer_codex && self.shot_path.is_none() {
                 self.codex_trusted = codex_link::is_trusted();
                 if !codex_link::is_on() {
@@ -705,6 +709,8 @@ impl DeckApp {
                 }
             }
         }
+        let send_before = self.settings.send_tasks;
+        let send_error = self.send_error.as_ref().map(|e| format!("{} {e}", self.t("Claude Code에 넣지 못했어요. 그대로 두었어요:", "Could not add this to Claude Code. It is as before:")));
         let lang = self.settings.language;
         let mut changed = false;
         self.pixel_picker(ui);
@@ -812,6 +818,27 @@ impl DeckApp {
                     )).size(11.0).color(FAINT));
                 }
                 if let Some(e) = &codex_error {
+                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                }
+                ui.add_space(8.0);
+                changed |= switch(ui, &mut s.send_tasks, tr(lang, "여기서 다음 할 일 보내기", "Send the next task from here"), tr(
+                    lang,
+                    "목록에서 Claude Code 세션을 펼치고 할 일을 적으면 그 세션이 시작해요. 일하는 중이면 끝난 다음에 시작해요",
+                    "Open a Claude Code session in the list and write what to do. It begins at once, or when the current work is done",
+                ));
+                if s.send_tasks {
+                    ui.label(RichText::new(tr(
+                        lang,
+                        "이미 열려 있는 세션은 다시 열거나, 터미널에 /reload-plugins를 입력해 주세요. Claude Code 2.1.287부터 돼요.",
+                        "Open sessions again that are open already, or type /reload-plugins in the terminal. Needs Claude Code 2.1.287 or newer.",
+                    )).size(11.0).color(WARN));
+                    ui.label(RichText::new(tr(
+                        lang,
+                        "Claude는 보낸 글을 직접 입력한 말로 받아요. ~/.claude/skills/dotcrew에 작은 mod를 넣고, 끄면 빼요.",
+                        "Claude takes what you send as if you had typed it there. Adds a small mod in ~/.claude/skills/dotcrew and removes it when you switch this off.",
+                    )).size(11.0).color(FAINT));
+                }
+                if let Some(e) = &send_error {
                     ui.label(RichText::new(e).size(11.0).color(ERR));
                 }
             });
@@ -958,6 +985,11 @@ impl DeckApp {
         if answer_codex != codex_before {
             self.settings.answer_codex = codex_before;
             self.set_answer_codex(answer_codex);
+        }
+        let send_tasks = self.settings.send_tasks;
+        if send_tasks != send_before {
+            self.settings.send_tasks = send_before;
+            self.set_send_tasks(send_tasks);
         }
         if let Some(on) = set_hush {
             self.set_hush(on);

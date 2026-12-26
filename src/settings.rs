@@ -85,6 +85,8 @@ pub struct Settings {
     pub answer_here: bool,
     /// The same for Codex.
     pub answer_codex: bool,
+    /// Send the next task to an open session of Claude Code. Puts a mod into its folder.
+    pub send_tasks: bool,
     /// A click on a waiting session goes to its terminal and not to the project.
     pub go_to_terminal: bool,
     /// Once in the evening: what the day was like, at this hour.
@@ -150,6 +152,7 @@ impl Default for Settings {
             tell_done: true,
             answer_here: false,
             answer_codex: false,
+            send_tasks: false,
             go_to_terminal: true,
             tell_day: true,
             day_hour: 20,

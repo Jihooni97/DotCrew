@@ -109,6 +109,21 @@ impl DeckApp {
         self.save_settings();
     }
 
+    /// Lets the sessions of Claude Code take what is written in the window.
+    pub fn set_send_tasks(&mut self, on: bool) {
+        self.send_error = if self.shot_path.is_some() { None } else { crate::send::set(on).err() };
+        if self.send_error.is_none() {
+            self.settings.send_tasks = on;
+            if self.shot_path.is_none() {
+                self.outbox = Default::default();
+                if on {
+                    self.outbox = crate::send::Outbox::new();
+                }
+            }
+        }
+        self.save_settings();
+    }
+
     pub fn ask_error_text(&self) -> Option<String> {
         let text = self.t("Claude Code 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Claude Code. They are as before:");
         self.ask_error.as_ref().map(|e| format!("{text} {e}"))

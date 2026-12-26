@@ -599,7 +599,7 @@ fn age(file: &Path) -> Option<Duration> {
 }
 
 /// Only this person may read it, and nobody sees half of it.
-fn put(file: &Path, content: &str) -> std::io::Result<()> {
+pub fn put(file: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     let new = file.with_extension(format!("new-{}", std::process::id()));
     let mut how = std::fs::OpenOptions::new();
