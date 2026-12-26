@@ -1,23 +1,23 @@
 {
-  "version": "0.1.28",
+  "version": "0.1.29",
   "mac": {
     "ko": [
-      "다음 할 일을 줄 세워요. 세션이 일하는 동안 대화에 적으면 줄에 들어가고, 하나가 잘 끝날 때마다 다음 것이 나가요",
-      "에러가 나거나 직접 멈추면 줄도 멈춰요. \"이어서 보내기\"를 눌러야 다시 나가요"
+      "한도 때문에 멈춘 줄이 한도가 풀리면 저절로 이어져요. 대화의 다음 할 일 아래에서 \"한도가 풀리면 저절로 이어서 보내기\"를 켜세요",
+      "컴퓨터가 잠들었다 깨어난 뒤에 열려 있는 세션의 줄이 멈출 수 있던 문제를 고쳤어요"
     ],
     "en": [
-      "Line up what comes next: what you write in a chat while the session works joins a queue, and goes out one by one as each task ends well",
-      "The queue halts at an error, or when you stop the agent, until you click \"Go on\""
+      "A queue that a limit has halted can go on by itself once the limit is free: tick \"Go on by itself once a limit is free\" below the next tasks in a chat",
+      "Fixed: after the computer had slept, the queue of an open session could halt"
     ]
   },
   "windows": {
     "ko": [
-      "다음 할 일을 줄 세워요. 세션이 일하는 동안 대화에 적으면 줄에 들어가고, 하나가 잘 끝날 때마다 다음 것이 나가요",
-      "에러가 나거나 직접 멈추면 줄도 멈춰요. \"이어서 보내기\"를 눌러야 다시 나가요"
+      "한도 때문에 멈춘 줄이 한도가 풀리면 저절로 이어져요. 대화의 다음 할 일 아래에서 \"한도가 풀리면 저절로 이어서 보내기\"를 켜세요",
+      "컴퓨터가 잠들었다 깨어난 뒤에 열려 있는 세션의 줄이 멈출 수 있던 문제를 고쳤어요"
     ],
     "en": [
-      "Line up what comes next: what you write in a chat while the session works joins a queue, and goes out one by one as each task ends well",
-      "The queue halts at an error, or when you stop the agent, until you click \"Go on\""
+      "A queue that a limit has halted can go on by itself once the limit is free: tick \"Go on by itself once a limit is free\" below the next tasks in a chat",
+      "Fixed: after the computer had slept, the queue of an open session could halt"
     ]
   }
 }

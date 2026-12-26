@@ -22,6 +22,8 @@ const HERE_FOR: Duration = Duration::from_secs(80);
 const TAKEN_WITHIN: Duration = Duration::from_secs(15);
 /// How long it stands there that the work has begun. By then the session itself shows it.
 const BEGUN_FOR: Duration = Duration::from_secs(5);
+/// Nobody has looked for this long: the computer has slept, and so have the sessions.
+const SLEPT: Duration = Duration::from_secs(40);
 /// Leftovers of sessions that are long gone.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
 pub const LONGEST: usize = 20_000;
@@ -206,6 +208,10 @@ pub struct Outbox {
     /// When something was sent last, by session. Milliseconds.
     sent_at: HashMap<String, i64>,
     looked: Option<Instant>,
+    /// The same by the clock on the wall, which goes on while the computer sleeps.
+    looked_at: Option<SystemTime>,
+    /// The computer has slept until then.
+    woke: Option<Instant>,
     count: u32,
 }
 
@@ -233,6 +239,11 @@ impl Outbox {
     /// Whether this session takes words.
     pub fn is_here(&self, key: &str) -> bool {
         id_of(key).is_some_and(|id| self.here.contains_key(id))
+    }
+
+    /// Right after the computer has slept nobody knows yet which sessions are still open.
+    pub fn is_waking(&self) -> bool {
+        self.woke.is_some_and(|at| at.elapsed() < HERE_FOR)
     }
 
     /// The sessions that take words now.
@@ -369,6 +380,10 @@ impl Outbox {
             return;
         }
         self.looked = Some(Instant::now());
+        let now = SystemTime::now();
+        if self.looked_at.replace(now).and_then(|at| now.duration_since(at).ok()).is_some_and(|gap| gap > SLEPT) {
+            self.woke = Some(Instant::now());
+        }
         self.here.clear();
         for entry in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
@@ -645,6 +660,20 @@ mod tests {
         o.drafts.insert(KEY.into(), "hello".into());
         o.send(KEY);
         assert!(!o.is_here(KEY) && o.sent.is_empty() && o.drafts[KEY] == "hello");
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn a_sleep_of_the_computer_is_noticed() {
+        let mut o = outbox("sleep");
+        look(&mut o);
+        look(&mut o);
+        assert!(!o.is_waking());
+        o.looked_at = Some(SystemTime::now() - Duration::from_secs(7200));
+        look(&mut o);
+        assert!(o.is_waking());
+        look(&mut o);
+        assert!(o.is_waking(), "the sessions need a while to say that they are there");
         std::fs::remove_dir_all(&o.folder).unwrap();
     }
 

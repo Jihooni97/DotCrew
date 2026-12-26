@@ -36,6 +36,17 @@
   <h1 data-en="What is new in each version">버전마다 달라진 것</h1>
   <p class="lead" data-en="Since 0.1.3, DotCrew tells you about a new version, and <b>Update now</b> installs it.">0.1.3부터는 새 버전이 나오면 DotCrew가 알려주고, <b>지금 업데이트</b>를 누르면 바로 설치돼요.</p>
   <div class="versions">
+    <section id="v0.1.29" aria-labelledby="n0.1.29">
+      <div class="version">
+        <canvas width="60" height="48" data-figure="DotCrew 0.1.29" aria-hidden="true"></canvas>
+        <h2 id="n0.1.29">0.1.29</h2>
+      </div>
+      <dl>
+        <div><dt data-en="Go on once a limit is free">한도가 풀리면 이어서 보내기</dt><dd data-en="The queue of next tasks halts once 90% of a limit is used. Tick <b>Go on by itself once a limit is free</b> below the tasks, and it goes on when the limit starts anew, without a click. It is off at first, for each session. The card shows when that will be.">다음 할 일 줄은 한도를 90% 넘게 쓰면 멈춰요. 할 일 아래의 <b>한도가 풀리면 저절로 이어서 보내기</b>를 켜 두면, 한도가 다시 풀렸을 때 누르지 않아도 이어져요. 처음에는 꺼져 있고 세션마다 따로 켜요. 언제 이어지는지도 보여줘요.</dd></div>
+        <div><dt data-en="What still waits for you">그래도 기다리는 것</dt><dd data-en="After an error, when you have stopped the agent, or after a restart of DotCrew, nothing goes out until you click <b>Go on</b>. A task that a limit has cut off in the middle counts as an error. DotCrew and the session have to stay open; a computer that sleeps goes on after it wakes up. The limit is only known if <b>Show Claude’s limits</b> is on.">에러가 났을 때, 에이전트를 직접 멈췄을 때, DotCrew를 껐다 켰을 때는 지금처럼 <b>이어서 보내기</b>를 눌러야 해요. 일하는 도중에 한도가 다 되어 끊긴 것도 에러로 봐요. DotCrew와 세션은 열려 있어야 하고, 컴퓨터가 잠들었으면 깨어난 뒤에 이어져요. 한도는 설정에서 <b>Claude 한도 보기</b>를 켰을 때만 알 수 있어요.</dd></div>
+        <div><dt data-en="Fixed">고친 것</dt><dd data-en="After the computer had slept, the queue of a session that was still open could halt. And <b>Go on</b> at a limit now counts for that limit only: the next one halts the queue again.">컴퓨터가 잠들었다 깨어난 뒤에, 열려 있는 세션의 줄이 멈출 수 있던 문제를 고쳤어요. 그리고 한도에서 <b>이어서 보내기</b>를 누르면 이제 그 한도만 넘어가요. 다음 한도가 차면 다시 멈춰요.</dd></div>
+      </dl>
+    </section>
     <section id="v0.1.28" aria-labelledby="n0.1.28">
       <div class="version">
         <canvas width="60" height="48" data-figure="DotCrew 0.1.28" aria-hidden="true"></canvas>

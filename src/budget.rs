@@ -122,6 +122,11 @@ fn anew<Z: TimeZone>(w: &Window, now: i64, zone: &Z, lang: Lang) -> String {
     if lang == Lang::Ko { format!("{at}에 다시 시작돼요") } else { format!("Starts anew {at}") }
 }
 
+/// When this one starts anew.
+pub fn free_at(w: &Window, now: i64, lang: Lang) -> String {
+    clock(w.resets_at, now, &Local, lang)
+}
+
 /// When the limit runs out if the work goes on like this. `None` if it lasts.
 pub fn runs_out(agent: &str, w: &Window, pace: &Pace, now: i64) -> Option<i64> {
     let gone = now - (w.resets_at - w.minutes * 60);
