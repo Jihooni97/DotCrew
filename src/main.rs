@@ -43,6 +43,7 @@ mod services;
 mod settings;
 mod signed;
 mod still;
+mod table;
 mod talk;
 mod theme;
 mod transcript;

@@ -15,8 +15,10 @@ enum Line<'a> {
     Heading(usize, &'a str),
     /// How far in it stands, its number ("" for a point), and the rest.
     Item(usize, &'a str, &'a str),
-    /// Program text and tables.
+    /// Program text.
     Code(&'a str),
+    /// Of a table.
+    Row(&'a str),
     /// Where program text starts or ends, and what is said about it.
     Fence(&'a str),
     Text(&'a str),
@@ -30,8 +32,11 @@ fn read<'a>(line: &'a str, in_code: &mut bool) -> Line<'a> {
         *in_code = !*in_code;
         return Line::Fence(rest.trim_start_matches('`').trim());
     }
-    if *in_code || rest.starts_with('|') {
+    if *in_code {
         return Line::Code(line);
+    }
+    if rest.starts_with('|') {
+        return Line::Row(line);
     }
     if rest.is_empty() {
         return Line::Empty;
@@ -52,16 +57,16 @@ fn read<'a>(line: &'a str, in_code: &mut bool) -> Line<'a> {
 
 /// Words of one line that look the same.
 #[derive(PartialEq, Debug, Clone, Copy, Default)]
-struct Span<'a> {
+pub struct Span<'a> {
     words: &'a str,
     code: bool,
-    strong: bool,
+    pub strong: bool,
     /// The address behind them, "" for none.
     link: &'a str,
 }
 
 /// Splits a line at `program text`, **strong words** and links. A mark without a second one stays.
-fn spans(line: &str) -> Vec<Span<'_>> {
+pub fn spans(line: &str) -> Vec<Span<'_>> {
     let mut out = Vec::new();
     split(line, false, &mut out);
     out
@@ -139,7 +144,7 @@ fn bare_link(s: &str) -> usize {
     if link.ends_with("//") { 0 } else { link.len() }
 }
 
-fn job(spans: &[Span], size: f32, color: Color32) -> LayoutJob {
+pub fn job(spans: &[Span], size: f32, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     for s in spans {
         let font_id = if s.code { FontId::monospace(size - 1.0) } else if s.strong { bold(size) } else { FontId::proportional(size) };
@@ -165,7 +170,7 @@ fn letter_at(galley: &egui::Galley, at: Vec2) -> Option<usize> {
 }
 
 /// One line of words. A click on a link opens the web page.
-fn say(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color32) {
+pub fn line_of_words(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color32) {
     if let Some(link) = line(ui, spans, size, color) {
         crate::services::open_page(link);
     }
@@ -258,13 +263,29 @@ fn code(ui: &mut egui::Ui, about: &str, lines: &[&str], lang: Lang) {
     ui.push_id(shown.response.id, |ui| copy_button(ui, sign, &lines.join("\n"), lang, true, false));
 }
 
-/// Words of an agent, with headings, lists, links and program text.
+/// Lines that begin like a table and are none stay as they are written.
+fn table(ui: &mut egui::Ui, lines: &[&str], lang: Lang) {
+    match crate::table::Table::read(lines) {
+        Some(table) => table.show(ui),
+        None => code(ui, "", lines, lang),
+    }
+}
+
+/// Words of an agent, with headings, lists, links, tables and program text.
 pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
     ui.spacing_mut().item_spacing.y = 4.0;
     let mut in_code = false;
     let (mut block, mut about): (Vec<&str>, &str) = (vec![], "");
+    let mut rows: Vec<&str> = vec![];
     for (i, line) in text.split('\n').enumerate() {
         let line = read(line, &mut in_code);
+        if let Line::Row(line) = line {
+            rows.push(line);
+            continue;
+        }
+        if !rows.is_empty() {
+            table(ui, &std::mem::take(&mut rows), lang);
+        }
         if let Line::Code(line) = line {
             block.push(line);
             continue;
@@ -282,7 +303,7 @@ pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
                 let size = [17.0, 15.0][level.min(2) - 1] - if level > 2 { 1.0 } else { 0.0 };
                 let mut spans = spans(words);
                 spans.iter_mut().for_each(|s| (s.code, s.strong) = (false, true));
-                say(ui, &spans, size, TEXT);
+                line_of_words(ui, &spans, size, TEXT);
             }
             Line::Item(inward, number, words) => {
                 ui.horizontal_top(|ui| {
@@ -294,17 +315,20 @@ pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
                     } else {
                         ui.label(RichText::new(number).font(bold(13.5)).color(ACCENT));
                     }
-                    say(ui, &spans(words), 13.5, TEXT);
+                    line_of_words(ui, &spans(words), 13.5, TEXT);
                 });
             }
             Line::Fence(what) => about = what,
-            Line::Code(_) => {}
-            Line::Text(line) => say(ui, &spans(line), 13.5, TEXT),
+            Line::Code(_) | Line::Row(_) => {}
+            Line::Text(line) => line_of_words(ui, &spans(line), 13.5, TEXT),
         }
     }
     // Also when the end of it is missing.
     if !block.is_empty() {
         code(ui, about, &block, lang);
+    }
+    if !rows.is_empty() {
+        table(ui, &rows, lang);
     }
 }
 
@@ -347,7 +371,8 @@ mod tests {
         let mut code = false;
         let mut of = |line| read(line, &mut code);
         assert_eq!((of("## Steps"), of("  - one"), of("12. two"), of("  ")), (Line::Heading(2, "Steps"), Line::Item(2, "", "one"), Line::Item(0, "12.", "two"), Line::Empty));
-        assert_eq!((of("#hash"), of("2026 was"), of("-x"), of("| a | b |")), (Line::Text("#hash"), Line::Text("2026 was"), Line::Text("-x"), Line::Code("| a | b |")));
+        assert_eq!((of("#hash"), of("2026 was"), of("-x"), of("| a | b |")), (Line::Text("#hash"), Line::Text("2026 was"), Line::Text("-x"), Line::Row("| a | b |")));
+        assert_eq!((of("```"), of("| no table |"), of("```")), (Line::Fence(""), Line::Code("| no table |"), Line::Fence("")));
         assert_eq!((of("```sh"), of("# no heading"), of("```"), of("# one")), (Line::Fence("sh"), Line::Code("# no heading"), Line::Fence(""), Line::Heading(1, "one")));
     }
 

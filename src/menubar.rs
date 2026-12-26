@@ -40,8 +40,7 @@ pub enum Action {
     ShowWindow,
     /// Show the limits, and how to log in.
     ShowUsage,
-    OpenProject(String),
-    /// Go to where the session with this key waits.
+    /// Open the chat with this session, or go to where it waits, or to its project.
     GoTo(String),
     /// The person allows or denies the request with this name, or answers its questions.
     Answer(String, Said),
@@ -63,8 +62,6 @@ const ID_UPDATE: &str = "update";
 const ID_MORE: &str = "more";
 const ID_HUSH: &str = "hush";
 const ID_HEAR: &str = "hear";
-/// Followed by the session, since two of them can be in one project, and by what to open.
-const ID_PROJECT: &str = "project:";
 /// Followed by the session.
 const ID_GO: &str = "go:";
 /// Followed by the request.
@@ -116,10 +113,7 @@ pub fn action(id: &str) -> Option<Action> {
         _ if id.starts_with(ID_NEXT) => part(&id[ID_NEXT.len()..]).map(|(q, ask)| Action::Answer(ask, Said::Next(q))),
         _ if id.starts_with(ID_BACK) => part(&id[ID_BACK.len()..]).map(|(q, ask)| Action::Answer(ask, Said::Back(q))),
         _ if id.starts_with(ID_DENY) => Some(Action::Answer(id[ID_DENY.len()..].into(), Said::Deny)),
-        _ => {
-            let (_, path) = id.strip_prefix(ID_PROJECT)?.split_once('\n')?;
-            Some(if path.is_empty() { Action::ShowWindow } else { Action::OpenProject(path.to_string()) })
-        }
+        _ => None,
     }
 }
 
@@ -215,9 +209,7 @@ fn card(s: &Session, figure: u32, lang: Lang) -> Entry {
         Tone::Done => tr(lang, "다 했어요", "Finished").into(),
         Tone::Sleeping => tr(lang, "쉬는 중", "Resting").into(),
     };
-    // The person has seen a marked one once they have opened it.
-    let id = if s.host.is_some() || (s.unseen && !s.project_path.is_empty()) { format!("{ID_GO}{}", s.key) } else { format!("{ID_PROJECT}{}\n{}", s.key, s.project_path) };
-    Entry { id, part: Part::Card { figure, tone, lines, side } }
+    Entry { id: format!("{ID_GO}{}", s.key), part: Part::Card { figure, tone, lines, side } }
 }
 
 /// Below a card whose question can be answered here: what it is about, and the two answers.
@@ -490,14 +482,9 @@ mod tests {
     #[test]
     fn clicks_become_actions() {
         let snap = Snapshot { sessions: demo_sessions(true), ..Default::default() };
-        assert_eq!(action(&show(&snap, Accounts::default(), Lang::Ko).entries[0].id), Some(Action::ShowWindow), "nothing to open");
-        assert_eq!(action("project:/log.jsonl\n/a/b"), Some(Action::OpenProject("/a/b".into())));
+        assert_eq!(action(&show(&snap, Accounts::default(), Lang::Ko).entries[0].id), Some(Action::GoTo("demo-payment-server-3".into())));
         assert_eq!((action("show"), action("more")), (Some(Action::ShowWindow), Some(Action::ShowWindow)));
         assert_eq!((action("usage"), action("usage:codex")), (Some(Action::ShowUsage), Some(Action::ShowUsage)));
-        let mut sessions = demo_sessions(true);
-        sessions[0].host = Some(crate::jump::Host::new(5, "Terminal"));
-        let first = show(&Snapshot { sessions, ..Default::default() }, Accounts::default(), Lang::Ko).entries.remove(0);
-        assert_eq!(action(&first.id), Some(Action::GoTo("demo-payment-server-3".into())));
         assert_eq!((action("quit"), action("other")), (Some(Action::Quit), None));
     }
 }

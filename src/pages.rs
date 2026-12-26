@@ -754,6 +754,11 @@ impl DeckApp {
                     let b = ui.selectable_value(&mut s.list_style, ListStyle::Grouped, tr(lang, "프로젝트끼리", "By project")).changed();
                     a || b
                 });
+                changed |= switch(ui, &mut s.open_chat, tr(lang, "알림과 카드에서 대화 열기", "Open the chat from notifications and the card"), tr(
+                    lang,
+                    "끄면 프로젝트나 터미널을 열어요. 여기서 답할 수 없는 질문은 언제나 물어본 곳으로 가요",
+                    "Off: they open the project or the terminal. Questions that cannot be answered here always lead to where they were asked",
+                ));
                 changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), tr(lang, here("이 Mac에 있는 앱만 나와요", "이 PC에 있는 앱만 나와요"), here("Only apps on this Mac are listed", "Only apps on this PC are listed")), |ui| {
                     let mut c = false;
                     egui::ComboBox::from_id_salt("opener").selected_text(opener_name(&s.opener)).show_ui(ui, |ui| {

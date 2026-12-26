@@ -57,7 +57,7 @@ fn full_note(s: &Session, lang: Lang) -> Note {
         title: title(s),
         subtitle: tr(lang, "대화가 거의 찼어요", "The conversation is nearly full").into(),
         body: tr(lang, "곧 앞 내용이 요약돼요. 꼭 지킬 것은 파일에 적어 두라고 하면 안전해요", "What was said before will be summed up soon. Have it write down in a file what must not get lost").into(),
-        opens: crate::seen::opens(s),
+        opens: crate::chat::opens(s),
     }
 }
 
@@ -88,9 +88,7 @@ fn note(s: &Session, settings: &Settings) -> Option<(Note, String)> {
         }
         _ => return None,
     };
-    // A question is answered where it is asked. Everything else is about the project.
-    let opens = if s.status.needs_you() { crate::jump::opens(s) } else { crate::seen::opens(s) };
-    let note = Note { id: s.key.clone(), title: title(s), subtitle: subtitle.into(), body, opens };
+    let note = Note { id: s.key.clone(), title: title(s), subtitle: subtitle.into(), body, opens: crate::chat::opens(s) };
     Some((note, sound.clone()))
 }
 

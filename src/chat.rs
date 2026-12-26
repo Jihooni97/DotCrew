@@ -9,7 +9,7 @@ use crate::past::Finding;
 use crate::reading;
 use crate::send::{self, Outbox, Step};
 use crate::services;
-use crate::settings::{tr, Lang};
+use crate::settings::{tr, Lang, Settings};
 use crate::talk::{sum_up, Deed, Note, Open, Piece, What};
 use crate::theme::*;
 use crate::turn::Status;
@@ -17,6 +17,7 @@ use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Where the agent's words begin, right of its figure.
@@ -96,10 +97,51 @@ impl Chat {
         }
     }
 
+    pub fn to_the_end(&mut self) {
+        self.jump = Some(self.end);
+    }
+
     /// Nobody can see it: the text goes out of the memory, and nothing is read.
     pub fn rest(&mut self) {
         self.open = None;
     }
+}
+
+const CHAT: &str = "dotcrew:chat:";
+/// The session whose notification was clicked, and what to open instead if there is no chat for it.
+static WANTED: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// The window can be hidden, and then it looks only now and then.
+static WINDOW: OnceLock<egui::Context> = OnceLock::new();
+
+pub fn start(ctx: &egui::Context) {
+    let _ = WINDOW.set(ctx.clone());
+}
+
+/// What a click on a notification about this session opens. Which of the two it is shows at the click, because
+/// by then the question can be answered or the setting changed.
+pub fn opens(s: &Session) -> String {
+    let otherwise = if s.status.needs_you() { crate::jump::opens(s) } else { crate::seen::opens(s) };
+    format!("{CHAT}{}\n{otherwise}", s.key)
+}
+
+/// `false` if this is not ours to open.
+pub fn open(what: &str) -> bool {
+    let Some((key, otherwise)) = what.strip_prefix(CHAT).and_then(|w| w.split_once('\n')) else { return false };
+    *WANTED.lock().unwrap() = Some((key.into(), otherwise.into()));
+    if let Some(ctx) = WINDOW.get() {
+        ctx.request_repaint();
+    }
+    true
+}
+
+pub fn take_wanted() -> Option<(String, String)> {
+    WANTED.lock().unwrap().take()
+}
+
+/// Whether a click outside of the window leads to the chat. A question that cannot be answered there is better
+/// answered where it was asked.
+pub fn is_for(s: &Session, settings: &Settings) -> bool {
+    settings.open_chat && (s.status != Status::YourTurn || s.ask.is_some())
 }
 
 /// Sample sessions with this one in front, for pictures. "new" is the choice of a folder, "+" shows all of the work.
@@ -980,6 +1022,27 @@ mod tests {
         let log = "line\n".repeat(40);
         assert_eq!(start_of(&log).unwrap().lines().count(), MINE_LINES - 2);
         assert_eq!(start_of(&"가".repeat(2000)).unwrap().chars().count(), MINE_CHARS - 199);
+    }
+
+    #[test]
+    fn a_notification_leads_to_the_chat() {
+        let mut s = crate::monitor::demo_sessions(true).remove(0);
+        (s.key, s.project_path, s.host) = ("/log.jsonl".into(), "/a b".into(), Some(crate::jump::Host::new(7, "Terminal")));
+        assert_eq!(opens(&s), "dotcrew:chat:/log.jsonl\ndotcrew:go:7\n/a b");
+        s.status = Status::Done;
+        assert_eq!(opens(&s), "dotcrew:chat:/log.jsonl\ndotcrew:done:/log.jsonl\n/a b");
+        assert!(!open("/a b") && !open("dotcrew:go:7\n/a b"));
+        assert!(open(&opens(&s)));
+        assert_eq!(take_wanted(), Some(("/log.jsonl".into(), "dotcrew:done:/log.jsonl\n/a b".into())));
+        assert_eq!(take_wanted(), None);
+
+        let on = Settings::default();
+        assert!(is_for(&s, &on) && !is_for(&s, &Settings { open_chat: false, ..on.clone() }));
+        (s.status, s.ask) = (Status::YourTurn, None);
+        assert!(!is_for(&s, &on), "nobody can answer it in the chat");
+        let mut all = crate::monitor::demo_sessions(true);
+        crate::ask::demo_all(&mut all, None, true);
+        assert!(all.iter().any(|s| s.ask.is_some() && is_for(s, &on)));
     }
 
     #[test]

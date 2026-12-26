@@ -77,6 +77,8 @@ pub struct Settings {
     pub show_room: bool,
     /// Identifier of the program that opens a project.
     pub opener: String,
+    /// A click on a notification or on the card opens the chat with the session.
+    pub open_chat: bool,
     pub on_top: bool,
     pub tell_turn: bool,
     pub tell_failed: bool,
@@ -146,6 +148,7 @@ impl Default for Settings {
             show_room: true,
             // The last one is there on every computer.
             opener: services::OPENERS.last().map(|o| o.0).unwrap_or_default().into(),
+            open_chat: true,
             on_top: false,
             tell_turn: true,
             tell_failed: true,

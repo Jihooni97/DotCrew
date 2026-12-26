@@ -1,11 +1,9 @@
 //! Sends notifications on a Mac.
 //!
-//! The installed app sends them itself, so they carry its icon and a click opens the project. A build that runs
+//! The installed app sends them itself, so they carry its icon and a click reaches it. A build that runs
 //! outside an app bundle cannot do that and goes through `osascript`.
 
 use crate::notify::Note;
-use crate::services;
-use crate::settings::Settings;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, ProtocolObject};
@@ -16,7 +14,6 @@ use objc2_user_notifications::{
     UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
-use std::path::Path;
 use std::process::Command;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,7 +84,7 @@ define_class!(
             response: &UNNotificationResponse,
             done: &block2::DynBlock<dyn Fn()>,
         ) {
-            clicked(&opens(&response.notification().request().content().userInfo()));
+            crate::notify::clicked(&opens(&response.notification().request().content().userInfo()));
             done.call(());
         }
     }
@@ -103,15 +100,6 @@ fn keep_opens(content: &UNMutableNotificationContent, path: &str) {
 fn opens(info: &NSDictionary) -> String {
     let value = info.objectForKey(ns_string!("opens"));
     value.and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default()
-}
-
-fn clicked(path: &str) {
-    if path == services::CLAUDE_APP || Path::new(path).is_dir() {
-        services::open_project(path, &Settings::load().opener);
-    } else if !crate::jump::open(path) && !crate::seen::open(path) && !crate::budget::open(path) && !crate::day::open(path) && !crate::updates::open(path) {
-        // Nothing to open, or the folder has gone.
-        crate::menubar::show_app();
-    }
 }
 
 /// The notification center exists only for an app bundle; asking for it elsewhere ends the program.
