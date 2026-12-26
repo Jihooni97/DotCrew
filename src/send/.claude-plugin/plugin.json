@@ -1,0 +1,6 @@
+{
+  "name": "dotcrew",
+  "version": "1.0.0",
+  "description": "Hands over what you write in DotCrew to the session it is for. DotCrew put this here; switch off \"Send the next task\" in its settings to remove it.",
+  "author": { "name": "DotCrew" }
+}

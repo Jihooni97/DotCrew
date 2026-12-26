@@ -89,6 +89,9 @@ pub struct DeckApp {
     pub ask_error: Option<String>,
     /// Why Codex could not be connected, and whether the person has told it to trust the hook.
     pub codex_error: Option<String>,
+    pub send_error: Option<String>,
+    /// What the person writes to the sessions, and what is on its way.
+    pub outbox: crate::send::Outbox,
     pub codex_trusted: bool,
     /// The request whose field for own words gets the keys next.
     pub write_to: Option<String>,
@@ -174,6 +177,18 @@ impl DeckApp {
                 settings.save();
             }
         }
+        if !offline && settings.send_tasks {
+            crate::send::keep();
+            if !crate::send::is_on() {
+                settings.send_tasks = false;
+                settings.save();
+            }
+        }
+        #[cfg(debug_assertions)]
+        if offline && std::env::var_os("DOTCREW_SEND").is_some() {
+            settings.send_tasks = true;
+        }
+        let outbox = if settings.send_tasks && !offline { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
@@ -231,6 +246,8 @@ impl DeckApp {
             show_week: cfg!(debug_assertions) && std::env::var_os("DOTCREW_WEEK").is_some(),
             ask_error: None,
             codex_error: None,
+            send_error: None,
+            outbox,
             codex_trusted: false,
             write_to: None,
             keep_awake: KeepAwake::new(),
@@ -435,6 +452,12 @@ impl DeckApp {
 
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
+        if self.settings.send_tasks && self.shot_path.is_none() {
+            self.outbox.look();
+            if self.outbox.is_busy() {
+                ctx.request_repaint_after(Duration::from_millis(400));
+            }
+        }
         let (snap, accounts) = (self.snapshot(), self.shared.lock().unwrap().accounts);
         if snap.scanned_at.is_some() {
             self.react_to_snapshot(ctx, &snap);
@@ -641,6 +664,16 @@ impl DeckApp {
             std::process::exit(2);
         }
     }
+}
+
+/// With DOTCREW_SEND=1 to 4 the sample sessions take words.
+fn demo_outbox(_ko: bool) -> crate::send::Outbox {
+    #[cfg(debug_assertions)]
+    if let Some(which) = std::env::var("DOTCREW_SEND").ok().and_then(|w| w.parse().ok()) {
+        let keys: Vec<String> = monitor::demo_sessions(_ko).into_iter().map(|s| s.key).collect();
+        return crate::send::Outbox::demo(which, &keys, _ko);
+    }
+    Default::default()
 }
 
 /// The search, to look at in a debug build with DOTCREW_FIND=1 or some words.

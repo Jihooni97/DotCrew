@@ -302,6 +302,9 @@ pub fn leave() {
         }
     }
     crate::codex_link::leave();
+    if let Err(e) = crate::send::set(false) {
+        eprintln!("next task: {e}");
+    }
     if is_ours() == Some(true) {
         if let Err(e) = set(false) {
             eprintln!("status line: {e}");

@@ -1,0 +1,4 @@
+{
+  "description": "Hands over what you write in DotCrew",
+  "modules": ["./register.js"]
+}
