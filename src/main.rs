@@ -11,6 +11,7 @@ mod budget;
 mod card;
 mod changes;
 mod claude_link;
+mod codex_link;
 mod cowork;
 mod crew;
 mod day;
@@ -127,10 +128,10 @@ fn main() -> eframe::Result {
                 std::process::exit(claude_link::go_on(folder, old, &input));
             }
             return Ok(());
-        } else if args[i] == "--ask" {
-            // Started by Claude Code when it needs a permission. Says nothing unless the person clicked.
+        } else if args[i] == "--ask" || args[i] == "--ask-codex" {
+            // Started by the agent when it needs a permission. Says nothing unless the person clicked.
             let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
-            if let Some(answer) = ask::wait(&input) {
+            if let Some(answer) = if args[i] == "--ask" { ask::wait(&input) } else { ask::wait_codex(&input) } {
                 println!("{answer}");
             }
             return Ok(());
@@ -165,10 +166,21 @@ fn main() -> eframe::Result {
                 Err(e) => eprintln!("nothing was changed: {e}"),
             }
             return Ok(());
+        } else if args[i] == "--connect-codex" || args[i] == "--disconnect-codex" {
+            // Codex hands over its permission questions, once the person has told it to trust the hook.
+            match codex_link::set(args[i] == "--connect-codex", settings::Settings::load().language == settings::Lang::Ko) {
+                Ok(()) => println!("done"),
+                Err(e) => eprintln!("nothing was changed: {e}"),
+            }
+            return Ok(());
         } else if args[i] == "--go-to" && i + 1 < args.len() {
             // What a click on a waiting session does, for the process of an agent.
             let there = args[i + 1].parse().is_ok_and(|pid| os::jump::go(pid, ""));
             std::process::exit(if there { 0 } else { 1 });
+        } else if args[i] == "--where" && i + 2 < args.len() {
+            // The programs that show this process or a Codex in this folder, and the one that the person uses now.
+            println!("{:?}\n{:?}", jump::places(args[i + 1].parse().unwrap_or(0), &args[i + 2]), os::jump::front());
+            return Ok(());
         } else if args[i] == "--test-notification" {
             // Looks like a finished session. Run the binary inside the installed app, or it cannot
             // send under its own name. A folder after it is what a click opens.

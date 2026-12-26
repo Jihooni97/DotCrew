@@ -1,10 +1,12 @@
-//! Lets the person answer Claude Code's permission questions in DotCrew. Only when they ask for it.
+//! Lets the person answer the permission questions of Claude Code and Codex in DotCrew. Only when they ask for it.
 //!
 //! Claude Code starts `DotCrew --ask` when it needs a permission (a documented "PermissionRequest" hook)
 //! and shows its own question at the same time. That process lays the request into a folder that only this
 //! person can read and waits. The app shows it word for word; a click lays the answer next to it. Without
 //! an answer nothing is said, and the question in the terminal stays as it is. Nothing is ever allowed without
 //! a click, and for later only what Claude Code itself suggests and what stands next to the button.
+//!
+//! Codex does the same with `DotCrew --ask-codex`, but asks nothing itself in the meantime (see `codex_link`).
 
 use crate::monitor::Session;
 use crate::settings::data_dir;
@@ -31,6 +33,9 @@ const WAIT_AT_MOST: Duration = Duration::from_secs(55 * 60);
 pub const TIME_LIMIT: u64 = 3600;
 /// How much of the end of a transcript is searched for the call.
 const TAIL: u64 = 2 << 20;
+/// How long Codex waits for a click if nobody knows where it runs, and so whether the person is there.
+const BLIND_FOR: Duration = Duration::from_secs(30);
+const APPEARS_IN: Duration = Duration::from_secs(6);
 /// An answered session counts as working until its transcript goes on.
 const ANSWERED_FOR: Duration = Duration::from_secs(8);
 /// Longer texts are only shown in the window.
@@ -57,6 +62,9 @@ pub struct Ask {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later: Vec<Value>,
     pub at: DateTime<Utc>,
+    /// The folder of a session of Codex. `None` for Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<String>,
     /// The call in the transcript. Found by the app.
     #[serde(skip)]
     pub call: String,
@@ -264,12 +272,24 @@ fn text(v: &Value, key: &str) -> String {
 }
 
 impl Ask {
+    pub fn new(id: String, transcript: String, session: String, tool: String, input: Value) -> Ask {
+        Ask { id, transcript, session, tool, input, later: vec![], at: Utc::now(), codex: None, call: String::new(), draft: Draft::default() }
+    }
+
+    /// The process that waits for the answer.
+    fn asker(&self) -> u32 {
+        self.id.rsplit('-').next().and_then(|p| p.parse().ok()).unwrap_or(0)
+    }
+
     /// The whole request as text. Nothing is left out, and signs that cannot be seen are written out.
     pub fn full(&self) -> String {
         let part = |key: &str| text(&self.input, key);
         let known = |keys: &[&str]| self.input.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
         let all = match self.tool.as_str() {
             "Bash" | "PowerShell" if known(&["command", "description", "timeout"]) && !part("command").is_empty() => part("command"),
+            // A command that asks Codex to leave its sandbox always says so, and that is what is asked here.
+            "Bash" if self.codex.is_some() && known(&["command", "description", "sandbox_permissions"]) && matches!(part("sandbox_permissions").as_str(), "" | "require_escalated") && !part("command").is_empty() => part("command"),
+            "apply_patch" if known(&["command", "description"]) && !part("command").is_empty() => part("command"),
             "WebFetch" if known(&["url", "prompt"]) => part("url"),
             "WebSearch" if known(&["query"]) => part("query"),
             "Edit" if known(&["file_path", "old_string", "new_string", "replace_all"]) => {
@@ -400,6 +420,13 @@ impl Ask {
         words.iter().any(|w| WORDS.contains(w)) || PARTS.iter().any(|p| command.contains(p))
     }
 
+    /// The call of Codex that asks, by its command or its patch.
+    fn is_call(&self, call: &Value) -> bool {
+        let words = text(&self.input, "command");
+        let given = serde_json::from_str::<Value>(&text(call, "arguments")).unwrap_or_default();
+        !words.is_empty() && (text(&given, "cmd") == words || text(&given, "command") == words || text(call, "input") == words)
+    }
+
     fn matches(&self, call: &Value) -> bool {
         call.get("name").and_then(Value::as_str) == Some(&self.tool) && call.get("input") == Some(&self.input)
     }
@@ -464,7 +491,8 @@ fn read(input: &str, id: String) -> Option<Ask> {
     let session = text(&v, "transcript_path");
     let helper = v.get("agent_id").and_then(Value::as_str).map(|a| Path::new(&session).with_extension("").join("subagents").join(format!("agent-{a}.jsonl")));
     let transcript = helper.filter(|h| h.is_file()).map_or_else(|| session.clone(), |h| h.to_string_lossy().into());
-    let ask = Ask { id, transcript, session, tool, input: v.get("tool_input")?.clone(), later: v.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default(), at: Utc::now(), call: String::new(), draft: Draft::default() };
+    let later = v.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let ask = Ask { later, ..Ask::new(id, transcript, session, tool, v.get("tool_input")?.clone()) };
     // These want more than a yes or no.
     let is_plain = !matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
     (is_plain || ask.questions().is_some()).then_some(ask)
@@ -552,13 +580,21 @@ pub fn wait(input: &str) -> Option<String> {
     wait_in(&folder(), input, claude)
 }
 
+/// `DotCrew --ask-codex`: the same for Codex, which ends this process itself when the turn is stopped.
+pub fn wait_codex(input: &str) -> Option<String> {
+    hold(&folder(), None, |id| crate::codex_link::request(input, id))
+}
+
 fn wait_in(dir: &Path, input: &str, claude: Option<u32>) -> Option<String> {
+    hold(dir, claude, |id| read(input, id))
+}
+
+fn hold(dir: &Path, claude: Option<u32>, request: impl FnOnce(String) -> Option<Ask>) -> Option<String> {
     let is_open = || age(&dir.join(OPEN)).is_some_and(|a| a < OPEN_FOR);
     if !is_open() {
         return None;
     }
-    let id = format!("{}-{}", Utc::now().timestamp_millis(), std::process::id());
-    let ask = read(input, id)?;
+    let ask = request(format!("{}-{}", Utc::now().timestamp_millis(), std::process::id()))?;
     let (request, answer) = (dir.join(format!("{}.json", ask.id)), dir.join(format!("{}.answer", ask.id)));
     put(&request, &serde_json::to_string(&ask).ok()?).ok()?;
     let (began, mut touched) = (Instant::now(), Instant::now());
@@ -595,6 +631,8 @@ struct Followed {
     read_to: u64,
     /// Somebody has answered, here or there.
     over: bool,
+    /// The programs that show this session of Codex.
+    shown_in: Vec<String>,
 }
 
 /// The app's side: takes the requests, and gives them back when they are answered elsewhere.
@@ -602,6 +640,9 @@ pub struct Desk {
     dir: PathBuf,
     naps: Naps,
     all: HashMap<String, Followed>,
+    /// What the person looks at, and where a process and the sessions of Codex in a folder are shown.
+    front: fn() -> Option<String>,
+    places: fn(u32, &str) -> Vec<String>,
 }
 
 impl Desk {
@@ -610,11 +651,16 @@ impl Desk {
     }
 
     fn at(dir: PathBuf) -> Desk {
-        Desk { dir, naps: Naps::new(), all: HashMap::new() }
+        Desk { dir, naps: Naps::new(), all: HashMap::new(), front: crate::os::jump::front, places: crate::jump::places }
     }
 
-    /// Call several times a second. Returns the open requests, oldest first.
-    pub fn look(&mut self) -> Vec<Ask> {
+    #[cfg(test)]
+    fn look(&mut self) -> Vec<Ask> {
+        self.look_with(|_| true)
+    }
+
+    /// Call several times a second, with the sessions that the person can see. Returns the open requests, oldest first.
+    pub fn look_with(&mut self, listed: impl Fn(&str) -> bool) -> Vec<Ask> {
         if let Err(e) = self.open() {
             eprintln!("cannot take questions: {e}");
             return vec![];
@@ -636,7 +682,8 @@ impl Desk {
             if !self.all.contains_key(id) {
                 let ask = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Ask>(&t).ok()).filter(|a| a.id == id);
                 if let Some(ask) = ask {
-                    self.all.insert(id.into(), Followed { ask, read_to: 0, over: false });
+                    let shown_in = ask.codex.as_deref().map(|folder| (self.places)(ask.asker(), folder)).unwrap_or_default();
+                    self.all.insert(id.into(), Followed { ask, read_to: 0, over: false, shown_in });
                 }
             }
         }
@@ -644,11 +691,13 @@ impl Desk {
         let mut taken: HashSet<String> = self.all.values().map(|f| f.ask.call.clone()).collect();
         let mut ids: Vec<String> = self.all.keys().cloned().collect();
         ids.sort();
+        let front = self.all.values().any(|f| f.ask.codex.is_some() && !f.over).then(self.front).flatten();
         for id in &ids {
             let f = self.all.get_mut(id).unwrap();
-            // Tried again if the file was in use.
-            if f.over || f.is_answered(&mut taken) {
+            // Codex asks by itself as soon as nobody waits here.
+            if f.over || f.is_there(front.as_deref()) || f.is_hidden(&listed) || f.is_answered(&mut taken) {
                 f.over = true;
+                // Tried again if the file was in use.
                 let _ = std::fs::remove_file(self.dir.join(format!("{id}.json")));
             }
         }
@@ -677,6 +726,39 @@ fn answer_in(dir: &Path, ask: &Ask, said: &Said, given: &[Given]) -> std::io::Re
 }
 
 impl Followed {
+    /// Whether Codex had better ask by itself.
+    fn is_there(&self, front: Option<&str>) -> bool {
+        if self.ask.codex.is_none() {
+            return false;
+        }
+        let waited = (Utc::now() - self.ask.at).to_std().unwrap_or_default();
+        front.is_some_and(|f| self.shown_in.iter().any(|s| s == f)) || self.shown_in.is_empty() && waited > BLIND_FOR
+    }
+
+    /// Nobody can answer a question of a session that is not in the list, and Codex would wait for nothing. A new
+    /// session gets the time to appear there.
+    fn is_hidden(&self, listed: &impl Fn(&str) -> bool) -> bool {
+        self.ask.codex.is_some() && !listed(&self.ask.session) && (Utc::now() - self.ask.at).to_std().unwrap_or_default() > APPEARS_IN
+    }
+
+    /// Codex says when a call or the whole turn has ended. The call stands there before the hook runs.
+    fn has_moved_on(&mut self, lines: &[Value], taken: &mut HashSet<String>) -> bool {
+        let of = |l: &Value, kind: &str| l.get("payload").filter(|_| text(l, "type") == kind).cloned();
+        if self.ask.call.is_empty() {
+            let calls = lines.iter().filter_map(|l| of(l, "response_item")).filter(|p| self.ask.is_call(p)).map(|p| text(&p, "call_id"));
+            if let Some(id) = calls.filter(|id| !id.is_empty() && !taken.contains(id)).last() {
+                taken.insert(id.clone());
+                self.ask.call = id;
+            }
+        }
+        let since = |l: &Value| text(l, "timestamp").parse::<DateTime<Utc>>().is_ok_and(|at| at >= self.ask.at);
+        lines.iter().filter(|l| since(l)).any(|l| {
+            let ended = of(l, "event_msg").is_some_and(|p| ["turn_aborted", "task_complete", "task_started"].contains(&text(&p, "type").as_str()));
+            let done = of(l, "response_item").is_some_and(|p| text(&p, "type").ends_with("_call_output") && !self.ask.call.is_empty() && text(&p, "call_id") == self.ask.call);
+            ended || done
+        })
+    }
+
     /// Reads what is new in the transcript. The result of the call is there as soon as it was answered.
     fn is_answered(&mut self, taken: &mut HashSet<String>) -> bool {
         let Ok(mut file) = std::fs::File::open(&self.ask.transcript) else { return false };
@@ -696,6 +778,9 @@ impl Followed {
         let end = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         self.read_to += end as u64;
         let lines: Vec<Value> = new[..end].split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect();
+        if self.ask.codex.is_some() {
+            return self.has_moved_on(&lines, taken);
+        }
         let parts = |v: &Value| v.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
         let results: HashSet<String> = lines.iter().flat_map(parts).map(|p| text(&p, "tool_use_id")).filter(|i| !i.is_empty()).collect();
         if self.ask.call.is_empty() {
@@ -811,7 +896,7 @@ impl Asks {
 /// A sample for design work and tests.
 #[cfg(any(test, debug_assertions))]
 pub fn demo(session: &str, tool: &str, input: Value) -> Ask {
-    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, later: vec![], at: Utc::now() - chrono::Duration::seconds(130), call: String::new(), draft: Draft::default() }
+    Ask { id: format!("demo-{session}"), transcript: String::new(), session: session.into(), tool: tool.into(), input, later: vec![], at: Utc::now() - chrono::Duration::seconds(130), codex: None, call: String::new(), draft: Draft::default() }
 }
 
 /// The sample session that asks, with a request that can be answered. Another one has more to read. With a number
@@ -970,6 +1055,65 @@ mod tests {
     }
 
     #[test]
+    fn codex_asks_by_itself_as_soon_as_the_person_is_there() {
+        let dir = place("codex");
+        let log = dir.join("t.log");
+        let call = |id: &str, cmd: &str| json!({"type": "response_item", "payload": {"type": "function_call", "call_id": id, "arguments": json!({"cmd": cmd}).to_string()}}).to_string() + "\n";
+        let new = |ago: i64| Ask { codex: Some("/u/App".into()), at: Utc::now() - chrono::Duration::seconds(ago), ..Ask::new("1-77".into(), log.to_string_lossy().into(), "s".into(), "Bash".into(), json!({"command": "ls", "sandbox_permissions": "require_escalated"})) };
+        let start = |ask: &Ask, places: fn(u32, &str) -> Vec<String>, front: fn() -> Option<String>| {
+            std::fs::write(&log, call("a", "pwd") + &call("b", "ls")).unwrap();
+            let _ = std::fs::remove_dir_all(dir.join("asks"));
+            let mut desk = Desk { front, places, ..Desk::at(dir.join("asks")) };
+            desk.look();
+            put(&desk.dir.join("1-77.json"), &serde_json::to_string(ask).unwrap()).unwrap();
+            desk
+        };
+        let in_terminal: fn(u32, &str) -> Vec<String> = |asker, folder| {
+            assert_eq!((asker, folder), (77, "/u/App"));
+            vec!["Terminal".into()]
+        };
+        let elsewhere: fn() -> Option<String> = || Some("Browser".into());
+        let add = |line: Value| {
+            use std::io::Write;
+            writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "{line}").unwrap();
+        };
+        let mut desk = start(&new(0), in_terminal, elsewhere);
+        let open = desk.look();
+        assert_eq!((open[0].full().as_str(), open[0].call.as_str(), open[0].short().is_some()), ("ls", "b", true));
+        // Another call of the same turn ends, and then this one.
+        let done = |id: &str| json!({"type": "response_item", "timestamp": Utc::now(), "payload": {"type": "function_call_output", "call_id": id}});
+        add(done("a"));
+        assert_eq!(desk.look().len(), 1);
+        add(done("b"));
+        assert!(desk.look().is_empty() && !desk.dir.join("1-77.json").exists());
+        // The turn was stopped.
+        let mut desk = start(&new(0), in_terminal, elsewhere);
+        assert_eq!(desk.look().len(), 1);
+        add(json!({"type": "event_msg", "timestamp": Utc::now(), "payload": {"type": "turn_aborted"}}));
+        assert!(desk.look().is_empty());
+        // The person is there, or comes back.
+        assert!(start(&new(0), in_terminal, || Some("Terminal".into())).look().is_empty());
+        // Known places keep it as long as the person is elsewhere, unknown ones only for a short time.
+        assert_eq!(start(&new(300), in_terminal, elsewhere).look().len(), 1);
+        assert_eq!((start(&new(7), in_terminal, elsewhere).look_with(|_| false).len(), start(&new(0), in_terminal, elsewhere).look_with(|_| false).len()), (0, 1), "not in the list");
+        assert_eq!(start(&new(5), |_, _| vec![], elsewhere).look().len(), 1);
+        assert!(start(&new(31), |_, _| vec![], elsewhere).look().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn codex_shows_all_that_it_asks_for() {
+        let of = |tool: &str, input: Value| Ask { codex: Some("/".into()), ..demo("s", tool, input) };
+        let patch = of("apply_patch", json!({"command": "*** Begin Patch\n+a\n*** End Patch"}));
+        assert_eq!((patch.full().as_str(), patch.short()), ("*** Begin Patch\n+a\n*** End Patch", None), "only the window has room for a change");
+        let more = of("Bash", json!({"command": "ls", "sandbox_permissions": "with_additional_permissions", "additional_permissions": {"network": true}}));
+        assert!(more.full().contains("network"), "nothing unknown is left out");
+        assert_eq!(more.always(), None);
+        let said = reply(&patch, &Answer::new(&Said::Allow, &[], patch.clone())).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&said).unwrap()["hookSpecificOutput"]["decision"], json!({"behavior": "allow"}), "Codex refuses anything more");
+    }
+
+    #[test]
     fn a_click_answers_its_own_request() {
         let dir = place("click");
         let log = dir.join("t.log");
@@ -1027,7 +1171,7 @@ mod tests {
         let at = |seconds: i64| result("a").replacen('{', &format!("{{\"timestamp\":\"{}\",", (ask.at + chrono::Duration::seconds(seconds)).to_rfc3339()), 1);
         let looks = |lines: String| {
             std::fs::write(&log, lines).unwrap();
-            Followed { ask: ask.clone(), read_to: 0, over: false }.is_answered(&mut HashSet::new())
+            Followed { ask: ask.clone(), read_to: 0, over: false, shown_in: vec![] }.is_answered(&mut HashSet::new())
         };
         assert!(looks(call("a", "ls") + &at(1)));
         assert!(!looks(call("a", "ls") + &at(-60)), "the same command, a minute before");
