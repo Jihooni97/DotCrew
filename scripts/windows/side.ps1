@@ -54,7 +54,7 @@ function Until($what, $check, $times = 60) {
     Screen 'failed-side'
     throw "not ok: $what"
 }
-function Type($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
+function Press-Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
 
 $project = "$env:USERPROFILE\Side App"
 $stored = "$env:USERPROFILE\.claude\projects\" + ($project -replace '[^A-Za-z0-9]', '-')
@@ -103,14 +103,14 @@ try {
     Start-Sleep 2
     Screen 'screen-side-page'
     [Side]::Press($left + 150, $in[1] + 250)
-    Type 'abc'
+    Press-Keys 'abc'
     Until 'the page gets the keys' { Asked '/typed?abc' }
     # To the terminal: the keys have to come back from the page.
     [Side]::Press($left + 38, $in[1] + 27)
     Start-Sleep 8
-    Type 'Set-Content typed.txt "한글 $PWD"{ENTER}'
+    Press-Keys 'Set-Content typed.txt "한글 $PWD"{ENTER}'
     Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
-    Type 'ping -n 300 127.0.0.1{ENTER}'
+    Press-Keys 'ping -n 300 127.0.0.1{ENTER}'
     Start-Sleep 3
     Screen 'screen-side-terminal'
     $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app1.Id) AND Name = 'powershell.exe'"
