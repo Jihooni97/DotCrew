@@ -21,6 +21,8 @@ pub enum Theme {
 pub struct Hues {
     /// "Your turn", and the text on top of it. That text also stands on gold.
     pub fire: Color32,
+    /// "Your turn" as words, which are thinner than a button and need to stand out more.
+    pub fire_text: Color32,
     pub on_bright: Color32,
     /// Gold: bars, charts and what comes next.
     pub accent: Color32,
@@ -55,6 +57,7 @@ pub const fn rgb(c: u32) -> Color32 {
 /// Also the colours of the picture of the day, whatever the app looks like.
 pub static FIRESIDE: Hues = Hues {
     fire: rgb(0xFF5A3C),
+    fire_text: rgb(0xFF8469),
     on_bright: rgb(0x2A1408),
     accent: rgb(0xFFD48A),
     bg: rgb(0x271A18),
@@ -69,7 +72,7 @@ pub static FIRESIDE: Hues = Hues {
     hover: rgb(0x563C32),
     text: rgb(0xFFEFD8),
     dim: rgb(0xD6BFAC),
-    faint: rgb(0xB0968A),
+    faint: rgb(0xC2A99C),
     warn: rgb(0xFFC27A),
     added: rgb(0xB5DB9B),
     err: rgb(0xFF9BA6),
@@ -78,6 +81,7 @@ pub static FIRESIDE: Hues = Hues {
 /// Greys without a colour of their own.
 static INK: Hues = Hues {
     fire: rgb(0xFF5A3C),
+    fire_text: rgb(0xFF8469),
     on_bright: rgb(0x2A1408),
     accent: rgb(0xF2CB82),
     bg: rgb(0x1F1F1E),
@@ -92,7 +96,7 @@ static INK: Hues = Hues {
     hover: rgb(0x3F3F3D),
     text: rgb(0xF7F6F1),
     dim: rgb(0xCBC9C1),
-    faint: rgb(0xA8A69D),
+    faint: rgb(0xB0AEA5),
     warn: rgb(0xFFC27A),
     added: rgb(0xA9D99B),
     err: rgb(0xFF9BA6),
@@ -100,6 +104,7 @@ static INK: Hues = Hues {
 
 static NIGHT: Hues = Hues {
     fire: rgb(0xFF5A3C),
+    fire_text: rgb(0xFF8469),
     on_bright: rgb(0x2A1408),
     accent: rgb(0xFFD98A),
     bg: rgb(0x141A2B),
@@ -114,7 +119,7 @@ static NIGHT: Hues = Hues {
     hover: rgb(0x2F3B58),
     text: rgb(0xEEF2FF),
     dim: rgb(0xBFC9E2),
-    faint: rgb(0x9AA7C7),
+    faint: rgb(0xA3B0CF),
     warn: rgb(0xFFC27A),
     added: rgb(0xA6DDA4),
     err: rgb(0xFF9BA6),
@@ -123,6 +128,7 @@ static NIGHT: Hues = Hues {
 /// The only light one.
 static PAPER: Hues = Hues {
     fire: rgb(0xC8381A),
+    fire_text: rgb(0xB02D10),
     on_bright: rgb(0xFFFFFF),
     accent: rgb(0x855600),
     bg: rgb(0xFAF9F5),
@@ -268,6 +274,9 @@ fn dress(ctx: &egui::Context) {
     ctx.set_theme(if is_dark { egui::Theme::Dark } else { egui::Theme::Light });
     let hues = hues();
     let mut style = (*ctx.global_style()).clone();
+    for kind in [egui::TextStyle::Body, egui::TextStyle::Button] {
+        style.text_styles.insert(kind, egui::FontId::proportional(13.0));
+    }
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 5.0);
     style.spacing.interact_size.y = 24.0;
@@ -323,14 +332,17 @@ mod tests {
         for theme in Theme::ALL {
             let h = theme.hues();
             for (what, ground) in [("bg", h.bg), ("card", h.card), ("card_hi", h.card_hi), ("selected", h.selected), ("code", h.code), ("control", h.control), ("hover", h.hover)] {
-                let is_strong = matches!(what, "bg" | "card" | "code" | "control");
-                for (ink, color, least) in [("text", h.text, 7.0), ("dim", h.dim, 4.5), ("faint", h.faint, if is_strong { 4.5 } else { 3.0 })] {
+                // Nothing faint is written on what is selected.
+                for (ink, color, least) in [("text", h.text, 7.0), ("dim", h.dim, 4.5), ("faint", h.faint, if what == "selected" { 3.0 } else { 4.5 })] {
                     let found = contrast(color, ground);
                     assert!(found >= least, "{theme:?}: {ink} on {what} is {found:.1}");
                 }
             }
             for (what, ink, ground) in [
                 ("fire", h.on_bright, h.fire),
+                ("your turn", h.fire_text, h.bg),
+                ("your turn on card", h.fire_text, h.card),
+                ("your turn on a marked row", h.fire_text, h.card_hi),
                 ("gold", h.on_bright, h.accent),
                 ("bg on gold", h.bg, h.accent),
                 ("gold as text", h.accent, h.bg),

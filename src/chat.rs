@@ -284,7 +284,7 @@ fn under_answer(ui: &mut Ui, look: &Look, text: &str, when: &str) {
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
     if ui.is_rect_visible(row) {
         let from = row.left_center() + Vec2::new(INWARD, 0.0);
-        let time = ui.painter().text(from, Align2::LEFT_CENTER, when, FontId::proportional(12.0), hues().faint);
+        let time = ui.painter().text(from, Align2::LEFT_CENTER, when, FontId::proportional(13.0), hues().faint);
         let sign = Pos2::new(if when.is_empty() { from.x } else { time.right() + 14.0 }, from.y - 6.5);
         reading::copy_button(ui, Rect::from_min_size(sign, Vec2::splat(13.0)), text, look.lang, false, true);
     }
@@ -306,14 +306,14 @@ fn mine(ui: &mut Ui, text: &str, below: Option<(&str, Color32)>, fill: Color32, 
     let mut words = egui::text::LayoutJob::simple(text.into(), FontId::proportional(reading::SIZE), hues().text, most - 2.0 * pad.x);
     words.sections.iter_mut().for_each(|s| s.format.line_height = Some(reading::line_high(reading::SIZE)));
     let words = ui.painter().layout_job(search::marked(ui, words));
-    let note = below.map(|(t, color)| ui.painter().layout(t.into(), FontId::proportional(12.0), color, most - 2.0 * pad.x));
+    let note = below.map(|(t, color)| ui.painter().layout(t.into(), FontId::proportional(13.0), color, most - 2.0 * pad.x));
     let under = note.as_ref().map_or(Vec2::ZERO, |n| n.size() + Vec2::new(0.0, if text.is_empty() { 0.0 } else { 5.0 }));
     let words_high = if text.is_empty() { 0.0 } else { words.size().y };
     let size = Vec2::new(words.size().x.max(under.x), words_high + under.y) + 2.0 * pad;
     let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
     let bubble = Rect::from_min_size(Pos2::new(row.right() - size.x, row.top()), size);
     ui.painter().rect_filled(bubble, 10.0, fill);
-    ui.painter().text(bubble.left_bottom() - Vec2::new(8.0, 3.0), Align2::RIGHT_BOTTOM, when, FontId::proportional(12.0), hues().faint);
+    ui.painter().text(bubble.left_bottom() - Vec2::new(8.0, 3.0), Align2::RIGHT_BOTTOM, when, FontId::proportional(13.0), hues().dim);
     if !text.is_empty() {
         let at = Rect::from_min_size(bubble.min + pad, words.size());
         // A child of its own, so that what comes next begins below the bubble.
@@ -418,7 +418,7 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
                 Note::Denied => tr(look.lang, "거절했어요", "You said no"),
             };
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), hues().faint);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), hues().faint);
         }
         What::Error(text) => {
             inside(ui, &mut |ui| drop(ui.add(Label::new(RichText::new(text).size(14.0).color(hues().err)).wrap())));
@@ -446,7 +446,47 @@ fn to_end(ui: &mut Ui, area: Rect, asks: bool, news: bool, lang: Lang) -> bool {
     ui.new_child(place).add_sized(size, label).clicked()
 }
 
+/// The least a list beside a chat needs, and the least that stays for what is next to it.
+const SIDE: f32 = 180.0;
+const BESIDE: f32 = 400.0;
+
+/// How wide the list is in a window with this much room: as it was pulled, or its own width when it never was.
+pub fn side_width(pulled: f32, room: f32, own: f32) -> f32 {
+    // Whole points, or the line next to it gets lost between two of them.
+    if pulled > 0.0 { pulled.clamp(SIDE, (room - BESIDE).max(SIDE)).round() } else { own.round() }
+}
+
+/// Draws the line at the right end of a list. It can be pulled, and two clicks put it back. Says when the width is to
+/// be kept.
+fn pull_line(ui: &mut Ui, whole: Rect, wide: f32, pulled: &mut f32, tip: &str) -> bool {
+    let x = whole.left() + wide;
+    let grip = Rect::from_x_y_ranges(x - 4.0..=x + 4.0, whole.y_range());
+    let resp = ui.interact(grip, egui::Id::unique("side"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+        *pulled = side_width((at.x - whole.left()).max(1.0), whole.width(), wide);
+        ui.ctx().request_repaint();
+    }
+    if resp.double_clicked() {
+        *pulled = 0.0;
+    }
+    let is_held = resp.hovered() || resp.dragged();
+    ui.painter().vline(x, whole.y_range(), if is_held { Stroke::new(2.0, hues().accent) } else { Stroke::new(1.0, hues().border) });
+    let is_done = resp.drag_stopped() || resp.double_clicked();
+    if !resp.dragged() {
+        resp.on_hover_text_at_pointer(tip);
+    }
+    is_done
+}
+
 impl DeckApp {
+    /// The line between a list and what is next to it.
+    pub fn pull_side(&mut self, ui: &mut Ui, whole: Rect, wide: f32) {
+        let tip = self.t("끌어서 너비를 바꿔요. 두 번 누르면 처음대로", "Pull to change the width. Two clicks put it back");
+        if pull_line(ui, whole, wide, &mut self.settings.list_width, tip) {
+            self.save_settings();
+        }
+    }
+
     /// Opens the talk with a session.
     pub fn open_chat(&mut self, s: &Session) {
         self.look_at(std::slice::from_ref(s));
@@ -490,7 +530,8 @@ impl DeckApp {
         }
         let mut next = None;
         let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape)) && ui.memory(|m| m.focused().is_none());
-        let wide = (ui.available_width() * 0.3).clamp(210.0, 280.0);
+        let whole = ui.max_rect();
+        let wide = side_width(self.settings.list_width, whole.width(), (whole.width() * 0.3).clamp(210.0, 280.0));
         egui::Panel::left("chats")
             .exact_size(wide)
             .resizable(false)
@@ -498,8 +539,6 @@ impl DeckApp {
             .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
             .show(ui, |ui| self.chat_list(ui, snap, &chat, &mut next, &mut close));
         egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
-            let r = ui.max_rect().expand2(Vec2::new(18.0, 16.0));
-            ui.painter().vline(r.left(), r.y_range(), Stroke::new(1.0, hues().border));
             match &mut chat.fresh {
                 Some(Fresh::Choosing(_)) => self.choose_folder(ui, snap, &mut chat),
                 Some(Fresh::Starting(_)) => self.starting(ui, &mut chat),
@@ -509,6 +548,7 @@ impl DeckApp {
                 },
             }
         });
+        self.pull_side(ui, whole, wide);
         // The menu bar can have closed or changed it in the meantime.
         if let Some(next) = next {
             self.chat = Some(next);
@@ -577,14 +617,14 @@ impl DeckApp {
         };
         let line = |top: f32| Rect::from_min_max(Pos2::new(rect.left() + 54.0, rect.top() + top), Pos2::new(rect.right() - 10.0, rect.top() + top + 18.0));
         let (state, color) = match s.status {
-            Status::YourTurn => (self.t("내 차례", "Your turn").to_string(), hues().fire),
+            Status::YourTurn => (self.t("내 차례", "Your turn").to_string(), hues().fire_text),
             Status::Failed => (self.t("에러", "Error").to_string(), hues().err),
             Status::Working => (self.t("일하는 중", "At work").to_string(), hues().accent),
             Status::Done if s.unseen => (self.t("새로 끝남", "New").to_string(), hues().accent),
             _ => (fmt_ago(s.modified, ko), hues().faint),
         };
         let above = line(9.0);
-        let taken = put(&state, FontId::proportional(12.0), color, above, Align2::RIGHT_CENTER);
+        let taken = put(&state, FontId::proportional(13.0), color, above, Align2::RIGHT_CENTER);
         put(&s.project_name, bold(14.0), if quiet { hues().dim } else { hues().text }, above.with_max_x(above.right() - taken - 8.0), Align2::LEFT_CENTER);
         let below = match s.status {
             Status::YourTurn | Status::Working if s.title.is_empty() => s.activity.clone(),
@@ -741,7 +781,7 @@ impl DeckApp {
                     day = Some(new_day);
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
                     if ui.is_rect_visible(rect) {
-                        ui.painter().text(rect.center() - Vec2::new(0.0, 6.0), Align2::CENTER_CENTER, day_text(new_day, today, look.lang), FontId::proportional(12.0), hues().faint);
+                        ui.painter().text(rect.center() - Vec2::new(0.0, 6.0), Align2::CENTER_CENTER, day_text(new_day, today, look.lang), FontId::proportional(13.0), hues().faint);
                     }
                 }
                 // The figure stands next to its first words after something else was said.
@@ -837,7 +877,7 @@ impl DeckApp {
             Frame::NONE.fill(hues().bg).stroke(Stroke::new(1.0, hues().fire)).corner_radius(10.0).inner_margin(Margin { left: 14, right: 14, top: 12, bottom: 0 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new(self.t("내 차례", "Your turn")).font(bold(12.0)).color(hues().fire));
+                ui.label(RichText::new(self.t("내 차례", "Your turn")).font(bold(13.0)).color(hues().fire_text));
                 ui.add(Label::new(RichText::new(self.state_text(s)).font(bold(15.0)).color(hues().text)).wrap());
                 ui.add_space(2.0);
                 if let Some(ask) = &s.ask {
@@ -1006,7 +1046,7 @@ impl DeckApp {
             if line.halt.is_some() {
                 Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 4 }).show(ui, |ui| {
                     if is_loud {
-                        ui.label(RichText::new(self.t("줄을 멈췄어요", "The next tasks have halted")).font(bold(12.0)).color(hues().fire));
+                        ui.label(RichText::new(self.t("줄을 멈췄어요", "The next tasks have halted")).font(bold(13.0)).color(hues().fire_text));
                     }
                     ui.add(Label::new(RichText::new(self.halt_text(&line)).size(if is_loud { 14.0 } else { 13.0 }).color(if is_loud { hues().text } else { hues().dim })).wrap());
                     ui.add_space(2.0);
@@ -1081,7 +1121,7 @@ impl DeckApp {
                         "한도를 90% 넘게 쓰면 줄이 멈춰요. 켜 두면 한도가 다시 풀렸을 때 이어서 보내요. 에러가 났거나 직접 멈춘 줄은 그대로 있어요. DotCrew와 세션이 열려 있어야 해요",
                         "The queue halts once 90% of a limit is used. With this it goes on when the limit starts anew. After an error, or if you have stopped it, it still waits for you. DotCrew and the session have to stay open",
                     );
-                    if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+                    if crate::ui::check(ui, &mut on, label).on_hover_text(tip).changed() {
                         click = Some(Click::ByItself(on));
                     }
                 });
@@ -1367,6 +1407,59 @@ impl DeckApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a real pointer: press on the line, move, let go. Then two clicks.
+    #[test]
+    fn the_line_beside_the_list_can_be_pulled() {
+        let ctx = egui::Context::default();
+        let whole = Rect::from_min_size(Pos2::new(84.0, 0.0), Vec2::new(896.0, 600.0));
+        let mut pulled = 0.0;
+        let mut time = 0.0;
+        let mut step = |events: Vec<egui::Event>, pulled: &mut f32| {
+            time += 0.05;
+            let mut kept = false;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(980.0, 600.0))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let wide = side_width(*pulled, whole.width(), 269.0);
+                egui::CentralPanel::default().show(ui, |ui| kept = pull_line(ui, whole, wide, pulled, "tip"));
+            });
+            out.textures_delta.clear();
+            kept
+        };
+        let to = |x: f32| egui::Event::PointerMoved(Pos2::new(x, 300.0));
+        let press = |x: f32, pressed| egui::Event::PointerButton { pos: Pos2::new(x, 300.0), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        step(vec![to(353.0)], &mut pulled);
+        step(vec![], &mut pulled);
+        assert!(!step(vec![press(353.0, true)], &mut pulled));
+        step(vec![to(400.0)], &mut pulled);
+        assert!(!step(vec![to(470.0)], &mut pulled));
+        assert_eq!(pulled, 386.0);
+        assert!(step(vec![press(470.0, false)], &mut pulled));
+        assert_eq!(pulled, 386.0);
+        // Far to the right the chat keeps its room.
+        step(vec![press(470.0, true)], &mut pulled);
+        step(vec![to(960.0)], &mut pulled);
+        step(vec![press(960.0, false)], &mut pulled);
+        assert_eq!(pulled, 896.0 - BESIDE);
+        let x = 84.0 + pulled;
+        step(vec![to(x)], &mut pulled);
+        for pressed in [true, false, true] {
+            step(vec![press(x, pressed)], &mut pulled);
+        }
+        assert!(step(vec![press(x, false)], &mut pulled));
+        assert_eq!(pulled, 0.0);
+    }
+
+    #[test]
+    fn a_pulled_list_leaves_room_for_the_chat() {
+        assert_eq!(side_width(0.0, 900.0, 270.0), 270.0);
+        assert_eq!(side_width(340.0, 900.0, 270.0), 340.0);
+        assert_eq!(side_width(20.0, 900.0, 270.0), SIDE);
+        assert_eq!(side_width(800.0, 900.0, 270.0), 900.0 - BESIDE);
+        // A small window later on: the chat keeps its room, and the width comes back with the window.
+        assert_eq!(side_width(500.0, 676.0, 210.0), 276.0);
+        assert_eq!(side_width(500.0, 300.0, 210.0), SIDE);
+    }
 
     #[test]
     fn a_long_text_shows_its_start() {

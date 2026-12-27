@@ -237,7 +237,7 @@ fn copy_sign(ui: &mut egui::Ui, at: Rect, lang: Lang, says_left: bool, name: boo
     let label = if copied { tr(lang, "복사했어요", "Copied") } else { tr(lang, "복사", "Copy") };
     if copied || name {
         let (place, align) = if says_left { (at.left_center() - Vec2::new(7.0, 0.0), Align2::RIGHT_CENTER) } else { (at.right_center() + Vec2::new(6.0, 0.0), Align2::LEFT_CENTER) };
-        let words = ui.painter().layout_no_wrap(label.into(), FontId::proportional(12.0), ink);
+        let words = ui.painter().layout_no_wrap(label.into(), FontId::proportional(13.0), ink);
         let place = align.anchor_size(place, words.size());
         if says_left {
             // The program text can be as wide as its box.
@@ -265,7 +265,7 @@ fn code(ui: &mut egui::Ui, about: &str, lines: &[&str], lang: Lang) {
     let shown = Frame::NONE.fill(hues().code).corner_radius(7.0).inner_margin(sides).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !matches!(about, "" | "diff") {
-            ui.add(Label::new(RichText::new(about).size(12.0).color(hues().faint)).wrap());
+            ui.add(Label::new(RichText::new(about).size(13.0).color(hues().faint)).wrap());
         }
         ui.add(Label::new(crate::search::marked(ui, job)).wrap());
     });
