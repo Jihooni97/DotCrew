@@ -15,6 +15,7 @@ use crate::services;
 use crate::settings::{tr, Lang, Settings};
 use crate::talk::{sum_up, Deed, Note, Open, Piece, What};
 use crate::theme::*;
+use crate::todo::{self, Plan};
 use crate::turn::Status;
 use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
@@ -456,26 +457,88 @@ pub fn side_width(pulled: f32, room: f32, own: f32) -> f32 {
     if pulled > 0.0 { pulled.clamp(SIDE, (room - BESIDE).max(SIDE)).round() } else { own.round() }
 }
 
-/// Draws the line at the right end of a list. It can be pulled, and two clicks put it back. Says when the width is to
-/// be kept.
-fn pull_line(ui: &mut Ui, whole: Rect, wide: f32, pulled: &mut f32, tip: &str) -> bool {
-    let x = whole.left() + wide;
-    let grip = Rect::from_x_y_ranges(x - 4.0..=x + 4.0, whole.y_range());
-    let resp = ui.interact(grip, egui::Id::unique("side"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
-        *pulled = side_width((at.x - whole.left()).max(1.0), whole.width(), wide);
+/// What the person does with a line between two parts of the window.
+pub struct Grip {
+    /// Where the line is pulled to.
+    pub at: Option<f32>,
+    /// Two clicks: back to where it was at first.
+    pub reset: bool,
+    /// The new width is to be kept.
+    pub done: bool,
+}
+
+/// Draws a line from top to bottom that can be pulled.
+pub fn grip(ui: &mut Ui, name: &str, x: f32, high: egui::Rangef, tip: &str) -> Grip {
+    let area = Rect::from_x_y_ranges(x - 4.0..=x + 4.0, high);
+    let resp = ui.interact(area, egui::Id::unique(name), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let at = resp.interact_pointer_pos().filter(|_| resp.dragged()).map(|p| p.x);
+    if at.is_some() {
         ui.ctx().request_repaint();
     }
-    if resp.double_clicked() {
-        *pulled = 0.0;
-    }
     let is_held = resp.hovered() || resp.dragged();
-    ui.painter().vline(x, whole.y_range(), if is_held { Stroke::new(2.0, hues().accent) } else { Stroke::new(1.0, hues().border) });
-    let is_done = resp.drag_stopped() || resp.double_clicked();
+    ui.painter().vline(x, high, if is_held { Stroke::new(2.0, hues().accent) } else { Stroke::new(1.0, hues().border) });
+    let reset = resp.double_clicked();
+    let done = resp.drag_stopped() || reset;
     if !resp.dragged() {
         resp.on_hover_text_at_pointer(tip);
     }
-    is_done
+    Grip { at, reset, done }
+}
+
+/// The line at the right end of a list. Says when the width is to be kept.
+fn pull_line(ui: &mut Ui, whole: Rect, wide: f32, pulled: &mut f32, tip: &str) -> bool {
+    let held = grip(ui, "side", whole.left() + wide, whole.y_range(), tip);
+    if let Some(x) = held.at {
+        *pulled = side_width((x - whole.left()).max(1.0), whole.width(), wide);
+    }
+    if held.reset {
+        *pulled = 0.0;
+    }
+    held.done
+}
+
+/// The steps of the agent: done, at work, and to come.
+fn steps(ui: &mut Ui, plan: &Plan) {
+    ui.add_space(8.0);
+    ui.horizontal_top(|ui| {
+        ui.add_space(INWARD);
+        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().border)).corner_radius(10.0).inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 8.0);
+            if !plan.intro.is_empty() {
+                ui.add(Label::new(RichText::new(&plan.intro).size(14.0).color(hues().text)).wrap());
+                ui.add_space(2.0);
+            }
+            for step in &plan.steps {
+                ui.horizontal_top(|ui| {
+                    let (place, resp) = ui.allocate_exact_size(Vec2::new(12.0, 19.0), Sense::hover());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, step.state == todo::State::Done, &step.text));
+                    let mark = Rect::from_center_size(place.center(), Vec2::splat(10.0));
+                    let color = match step.state {
+                        todo::State::Done => {
+                            ui.painter().rect_filled(mark, 2.0, hues().control_border);
+                            hues().faint
+                        }
+                        todo::State::Runs => {
+                            ui.painter().rect_filled(mark, 2.0, hues().accent);
+                            hues().text
+                        }
+                        todo::State::Waits => {
+                            ui.painter().rect_stroke(mark, 2.0, Stroke::new(1.0, hues().control_border), egui::StrokeKind::Inside);
+                            hues().dim
+                        }
+                    };
+                    let mut words = RichText::new(&step.text).size(14.0).color(color);
+                    if step.state == todo::State::Done {
+                        words = words.strikethrough();
+                    } else if step.state == todo::State::Runs {
+                        words = words.font(bold(14.0));
+                    }
+                    ui.add(Label::new(words).wrap());
+                });
+            }
+        }));
+    });
 }
 
 impl DeckApp {
@@ -532,23 +595,58 @@ impl DeckApp {
         let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape)) && ui.memory(|m| m.focused().is_none());
         let whole = ui.max_rect();
         let wide = side_width(self.settings.list_width, whole.width(), (whole.width() * 0.3).clamp(210.0, 280.0));
-        egui::Panel::left("chats")
-            .exact_size(wide)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
-            .show(ui, |ui| self.chat_list(ui, snap, &chat, &mut next, &mut close));
+        let beside = chat.last.clone().filter(|_| chat.fresh.is_none());
+        #[cfg(debug_assertions)]
+        if let Some(s) = &beside {
+            self.demo_side(s, ui.ctx());
+        }
+        let beside = beside.filter(|s| self.side.is_shown(s));
+        let (list, right) = match &beside {
+            Some(_) => crate::side::columns(whole.width(), wide, self.settings.right_width),
+            None => (Some(wide), 0.0),
+        };
+        if let Some(s) = &beside {
+            egui::Panel::right("beside")
+                .exact_size(right)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::NONE.fill(hues().bg))
+                .show(ui, |ui| self.side_pane(ui, s));
+        }
+        if let Some(wide) = list {
+            egui::Panel::left("chats")
+                .exact_size(wide)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
+                .show(ui, |ui| self.chat_list(ui, snap, &chat, &mut next, &mut close));
+        }
+        crate::side::catch_pages(beside.is_some() || chat.fresh.is_none());
         egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
             match &mut chat.fresh {
                 Some(Fresh::Choosing(_)) => self.choose_folder(ui, snap, &mut chat),
                 Some(Fresh::Starting(_)) => self.starting(ui, &mut chat),
                 None => match chat.last.clone() {
-                    Some(s) => self.talk_with(ui, &mut chat, &s),
+                    Some(s) => {
+                        if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
+                            close = true;
+                        }
+                        self.talk_with(ui, &mut chat, &s);
+                    }
                     None => close = snap.scanned_at.is_some(),
                 },
             }
         });
-        self.pull_side(ui, whole, wide);
+        if let (Some(url), Some(s)) = (crate::side::caught_page(), &chat.last) {
+            self.side.browse(s, &url, ui.ctx());
+        }
+        if beside.is_some() {
+            self.pull_right(ui, whole, right);
+        }
+        if let Some(wide) = list {
+            self.pull_side(ui, whole, wide);
+        }
+        self.beside = beside.filter(|_| next.is_none() && !close).map(|s| crate::side::place_of(&s).to_string());
         // The menu bar can have closed or changed it in the meantime.
         if let Some(next) = next {
             self.chat = Some(next);
@@ -650,40 +748,17 @@ impl DeckApp {
     }
 
     fn chat_head(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        // Next to a terminal there is too little room for the name and all of the buttons.
+        let narrow = ui.available_width() < 480.0;
         ui.horizontal(|ui| {
             ui.set_min_height(40.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::hover());
             let pose = if s.open { Pose::Sit } else { Pose::Sleep };
             crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, hues().bg);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if can_open(s) || s.host.is_some() {
-                    let label = match &s.host {
-                        Some(host) => host.label(self.ko()),
-                        None if s.project_path == services::CLAUDE_APP => self.t("Claude 열기", "Open Claude").into(),
-                        None => self.t("프로젝트 열기", "Open project").into(),
-                    };
-                    if button(ui, &label, false, true).on_hover_text(self.open_tip(s)).clicked() {
-                        self.go_to(s);
-                    }
-                }
-                let more = if chat.about { self.t("접기", "Show less") } else { self.t("자세히", "Details") };
-                if quiet_button(ui, more) {
-                    chat.about = !chat.about;
-                }
-                // Looking for changes would wake up a Linux, so there it waits for the click.
-                let asleep = crate::wsl::is_inside(&s.key);
-                if chat.review.is_none() && !asleep {
-                    chat.review = Some(Review::new(s, self.settings.language, ui.ctx()));
-                }
-                let n = chat.review.as_ref().and_then(Review::count);
-                if asleep || n.is_some_and(|n| n > 0) {
-                    let label = match n {
-                        Some(n) if self.ko() => format!("고친 파일 {n}"),
-                        Some(1) => "1 changed file".into(),
-                        Some(n) => format!("{n} changed files"),
-                        None => self.t("고친 파일", "Changed files").into(),
-                    };
-                    chat.reviews = quiet_button(ui, &label);
+                self.side_button(ui, s);
+                if !narrow {
+                    self.head_buttons(ui, chat, s);
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -700,10 +775,47 @@ impl DeckApp {
                 });
             });
         });
+        if narrow {
+            ui.add_space(4.0);
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| self.head_buttons(ui, chat, s));
+        }
         ui.add_space(8.0);
         let r = ui.available_rect_before_wrap();
         ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
         ui.add_space(1.0);
+    }
+
+    /// From right to left: where the session is, more about it, and what it has changed.
+    fn head_buttons(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        if can_open(s) || s.host.is_some() {
+            let label = match &s.host {
+                Some(host) => host.label(self.ko()),
+                None if s.project_path == services::CLAUDE_APP => self.t("Claude 열기", "Open Claude").into(),
+                None => self.t("프로젝트 열기", "Open project").into(),
+            };
+            if button(ui, &label, false, true).on_hover_text(self.open_tip(s)).clicked() {
+                self.go_to(s);
+            }
+        }
+        let more = if chat.about { self.t("접기", "Show less") } else { self.t("자세히", "Details") };
+        if quiet_button(ui, more) {
+            chat.about = !chat.about;
+        }
+        // Looking for changes would wake up a Linux, so there it waits for the click.
+        let asleep = crate::wsl::is_inside(&s.key);
+        if chat.review.is_none() && !asleep {
+            chat.review = Some(Review::new(s, self.settings.language, ui.ctx()));
+        }
+        let n = chat.review.as_ref().and_then(Review::count);
+        if asleep || n.is_some_and(|n| n > 0) {
+            let label = match n {
+                Some(n) if self.ko() => format!("고친 파일 {n}"),
+                Some(1) => "1 changed file".into(),
+                Some(n) => format!("{n} changed files"),
+                None => self.t("고친 파일", "Changed files").into(),
+            };
+            chat.reviews = quiet_button(ui, &label);
+        }
     }
 
     fn messages(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
@@ -820,7 +932,7 @@ impl DeckApp {
                     ui.push_id(("under", p.id), |ui| under_answer(ui, &look, text, &clock(p.when)));
                 }
             }
-            self.now(ui, &look, s, &talk.pieces);
+            self.now(ui, &look, s, &talk.pieces, &talk.plan);
             ui.add_space(8.0);
             ui.cursor().top() - top
         });
@@ -858,7 +970,7 @@ impl DeckApp {
     }
 
     /// Below what was said: what is on its way, what the agent does now, and what it asks.
-    fn now(&mut self, ui: &mut Ui, look: &Look, s: &Session, said: &[Piece]) {
+    fn now(&mut self, ui: &mut Ui, look: &Look, s: &Session, said: &[Piece], plan: &Plan) {
         let working = s.status == Status::Working;
         let doing = |app: &DeckApp, ui: &mut Ui| {
             ui.add_space(14.0);
@@ -866,11 +978,17 @@ impl DeckApp {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 24.0), Sense::hover());
                 crew::figure(look.figure).paint(ui.painter(), rect, Pose::Sit, hues().bg);
-                ui.add(Label::new(RichText::new(app.state_text(s)).size(14.0).color(hues().accent)).truncate());
+                // The step it is at stands below.
+                let words = app.state_text(s);
+                let words = if plan.is_shown() && plan.at_work() == Some(&words) { crate::turn::thinking(app.ko()) } else { words };
+                ui.add(Label::new(RichText::new(words).size(14.0).color(hues().accent)).truncate());
             });
         };
         if working {
             doing(self, ui);
+            if plan.is_shown() {
+                steps(ui, plan);
+            }
         }
         if s.status == Status::YourTurn {
             ui.add_space(16.0);

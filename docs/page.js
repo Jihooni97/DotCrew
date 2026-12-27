@@ -185,6 +185,8 @@ function speak() {
   $('#evening').src = `images/week-${lang}.png`;
   $('#evening').alt = t('한 주 그림: 난로가 있는 방에 일한 캐릭터 다섯이 앉아 있고, 아래에 7일 동안 끝낸 일 72개, 일한 시간, 나를 기다린 시간, 요일마다 끝낸 일의 수가 있어요.', 'The picture of a week: the five figures that worked sit in a room with a fire. Below it 72 finished pieces of work, the time the agents worked and waited, and what got done on each day.');
   demo();
+  $('#side').src = `images/side-${lang}.png`;
+  $('#side').alt = t('왼쪽에는 나눈 대화와 에이전트의 할 일 목록이 있고, 오른쪽에는 개발 서버를 켠 터미널이 있어요', 'A chat with the steps of the agent on the left, and a terminal with a development server on the right');
   $('#talk').src = `images/chat-${lang}.png`;
   $('#talk').alt = t('DotCrew 대화 화면: 왼쪽에는 세션 여섯 개, 오른쪽에는 결제 테이블 마이그레이션에 대해 나눈 말과 명령을 돌려도 되는지 묻는 상자가 있어요', 'A chat in DotCrew: six sessions on the left, and on the right what was said about migrating the payments table, with a box that asks whether a command may run');
   $('#shot').src = `images/window-${lang}.png`;
