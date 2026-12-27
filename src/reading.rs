@@ -144,14 +144,25 @@ fn bare_link(s: &str) -> usize {
     if link.ends_with("//") { 0 } else { link.len() }
 }
 
+/// Words to read, as large and with as much air as the chat in Claude's own app has for Korean.
+pub const SIZE: f32 = 15.0;
+/// Program text, and how high its lines are.
+pub const CODE: f32 = 13.0;
+const CODE_LINE: f32 = 20.0;
+
+/// How high a line of words of this size is.
+pub fn line_high(size: f32) -> f32 {
+    (size * 1.6).round()
+}
+
 pub fn job(spans: &[Span], size: f32, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     for s in spans {
-        let font_id = if s.code { FontId::monospace(size - 1.0) } else if s.strong { bold(size) } else { FontId::proportional(size) };
-        let background = if s.code { TRACK } else { Color32::TRANSPARENT };
-        let underline = if is_web(s.link) { Stroke::new(1.0, CONTROL_BORDER) } else { Stroke::NONE };
-        let color = if is_web(s.link) { ACCENT } else { color };
-        job.append(s.words, 0.0, TextFormat { font_id, color, background, underline, ..Default::default() });
+        let font_id = if s.code { FontId::monospace(size - 1.5) } else if s.strong { bold(size) } else { FontId::proportional(size) };
+        let background = if s.code { hues().track } else { Color32::TRANSPARENT };
+        let underline = if is_web(s.link) { Stroke::new(1.0, hues().control_border) } else { Stroke::NONE };
+        let color = if is_web(s.link) { hues().accent } else { color };
+        job.append(s.words, 0.0, TextFormat { font_id, color, background, underline, line_height: Some(line_high(size)), ..Default::default() });
     }
     job
 }
@@ -221,7 +232,7 @@ fn copy_sign(ui: &mut egui::Ui, at: Rect, lang: Lang, says_left: bool, name: boo
         ui.data_mut(|d| d.insert_temp(id, now));
     }
     let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|then| now - then < COPIED_FOR);
-    let ink = if copied { ACCENT } else if resp.hovered() { TEXT } else { FAINT };
+    let ink = if copied { hues().accent } else if resp.hovered() { hues().text } else { hues().faint };
     icons::paint(ui.painter(), Icon::Copy, at, ink);
     let label = if copied { tr(lang, "복사했어요", "Copied") } else { tr(lang, "복사", "Copy") };
     if copied || name {
@@ -230,7 +241,7 @@ fn copy_sign(ui: &mut egui::Ui, at: Rect, lang: Lang, says_left: bool, name: boo
         let place = align.anchor_size(place, words.size());
         if says_left {
             // The program text can be as wide as its box.
-            ui.painter().rect_filled(place.expand(3.0), 3.0, CODE);
+            ui.painter().rect_filled(place.expand(3.0), 3.0, hues().code);
         }
         ui.painter().galley(place.min, words, ink);
     }
@@ -243,18 +254,18 @@ fn code(ui: &mut egui::Ui, about: &str, lines: &[&str], lang: Lang) {
     let mut job = LayoutJob::default();
     for (i, line) in lines.iter().enumerate() {
         let color = match line.as_bytes().first() {
-            Some(b'+') if about == "diff" => ADDED,
-            Some(b'-') if about == "diff" => REMOVED,
-            _ => DIM,
+            Some(b'+') if about == "diff" => hues().added,
+            Some(b'-') if about == "diff" => hues().err,
+            _ => hues().dim,
         };
-        let format = TextFormat { font_id: FontId::monospace(12.0), color, ..Default::default() };
+        let format = TextFormat { font_id: FontId::monospace(CODE), color, line_height: Some(CODE_LINE), ..Default::default() };
         job.append(&format!("{}{line}", if i == 0 { "" } else { "\n" }), 0.0, format);
     }
     let sides = Margin { left: 11, right: 32, top: 8, bottom: 8 };
-    let shown = Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(sides).show(ui, |ui| {
+    let shown = Frame::NONE.fill(hues().code).corner_radius(7.0).inner_margin(sides).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !matches!(about, "" | "diff") {
-            ui.add(Label::new(RichText::new(about).size(11.0).color(FAINT)).wrap());
+            ui.add(Label::new(RichText::new(about).size(12.0).color(hues().faint)).wrap());
         }
         ui.add(Label::new(crate::search::marked(ui, job)).wrap());
     });
@@ -300,27 +311,27 @@ pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
                 if i > 0 {
                     ui.add_space(4.0);
                 }
-                let size = [17.0, 15.0][level.min(2) - 1] - if level > 2 { 1.0 } else { 0.0 };
+                let size = [19.0, 17.0][level.min(2) - 1] - if level > 2 { 1.0 } else { 0.0 };
                 let mut spans = spans(words);
                 spans.iter_mut().for_each(|s| (s.code, s.strong) = (false, true));
-                line_of_words(ui, &spans, size, TEXT);
+                line_of_words(ui, &spans, size, hues().text);
             }
             Line::Item(inward, number, words) => {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     ui.add_space(3.0 + inward.min(16) as f32 * 7.0);
                     if number.is_empty() {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(5.0, 18.0), egui::Sense::hover());
-                        ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), Vec2::splat(4.0)), 0.0, ACCENT);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(5.0, line_high(SIZE)), egui::Sense::hover());
+                        ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), Vec2::splat(4.0)), 0.0, hues().accent);
                     } else {
-                        ui.label(RichText::new(number).font(bold(13.5)).color(ACCENT));
+                        ui.label(RichText::new(number).font(bold(SIZE)).line_height(Some(line_high(SIZE))).color(hues().accent));
                     }
-                    line_of_words(ui, &spans(words), 13.5, TEXT);
+                    line_of_words(ui, &spans(words), SIZE, hues().text);
                 });
             }
             Line::Fence(what) => about = what,
             Line::Code(_) | Line::Row(_) => {}
-            Line::Text(line) => line_of_words(ui, &spans(line), 13.5, TEXT),
+            Line::Text(line) => line_of_words(ui, &spans(line), SIZE, hues().text),
         }
     }
     // Also when the end of it is missing.
@@ -335,7 +346,7 @@ pub fn words(ui: &mut egui::Ui, text: &str, lang: Lang) {
 /// New lines and those that go away have a sign and a colour of their own.
 pub fn change(ui: &mut egui::Ui, change: &Change) {
     if !change.file.is_empty() {
-        ui.add(Label::new(RichText::new(&change.file).font(FontId::monospace(12.5)).color(DIM)).wrap());
+        ui.add(Label::new(RichText::new(&change.file).font(FontId::monospace(CODE)).color(hues().dim)).wrap());
         ui.add_space(5.0);
     }
     lines(ui, change);
@@ -344,13 +355,13 @@ pub fn change(ui: &mut egui::Ui, change: &Change) {
 /// Without the name of the file.
 pub fn lines(ui: &mut egui::Ui, change: &Change) {
     ui.spacing_mut().item_spacing.y = 1.0;
-    let mono = |text: &str, color| RichText::new(text).font(FontId::monospace(12.5)).color(color);
+    let mono = |text: &str, color| RichText::new(text).font(FontId::monospace(CODE)).color(color);
     for (sign, line) in &change.lines {
         let color = match sign {
-            '+' => ADDED,
-            '-' => REMOVED,
-            '*' => FAINT,
-            _ => DIM,
+            '+' => hues().added,
+            '-' => hues().err,
+            '*' => hues().faint,
+            _ => hues().dim,
         };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -430,7 +441,7 @@ mod tests {
     #[test]
     fn a_click_on_a_link_opens_only_that_link() {
         let text = "[Mac](https://a.b/mac) and [Windows](https://a.b/win) and [file](src/b.rs)";
-        let at = |x: f32| click(Pos2::new(x, 8.0), |ui| line(ui, &spans(text), 13.5, TEXT).map(String::from), Option::is_some);
+        let at = |x: f32| click(Pos2::new(x, 8.0), |ui| line(ui, &spans(text), 13.5, hues().text).map(String::from), Option::is_some);
         let all: Vec<_> = (0..300).step_by(3).map(|x| at(x as f32)).collect();
         let mut seen = all.clone();
         seen.dedup();
@@ -450,7 +461,7 @@ mod tests {
     fn the_letter_under_the_pointer_is_found() {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            let mut job = job(&spans("one two three four five six"), 13.5, TEXT);
+            let mut job = job(&spans("one two three four five six"), 13.5, hues().text);
             job.wrap.max_width = 60.0;
             let galley = ui.painter().layout_job(job);
             assert!(galley.rows.len() > 1);

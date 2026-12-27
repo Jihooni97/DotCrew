@@ -420,6 +420,17 @@ have begun. Projects that are silent or off stay so in it.
 DotCrew runs `claude auth status` and `codex login status` every 30 minutes, or every minute while a
 login is missing. It uses only whether the answer is yes or no.
 
+## Colours (`src/theme.rs`)
+
+- Four themes: Fireside (what a new person gets), Ink, Night and Paper, the only light one. All code asks `hues()` for a colour by its
+  task, never for a fixed one.
+- In each of them the fire is only for "your turn", and gold for what comes next. A test holds every pair of text and ground to a
+  contrast of at least 4.5, body text to 7, and the quietest text on a marked row to 3.
+- The figures get darker on Paper, and the samples of the menu bar in the settings are those for a light one.
+- The room, the pictures of the first steps and the picture of the day always look the same.
+- Words in a chat are 15 points with lines of 24, as in Claude's own app for Korean; program text is 13 with lines of 20.
+- `DOTCREW_THEME=Ink`, `Night` or `Paper` takes a picture in that theme.
+
 ## Menu bar lights (`src/pixels.rs`)
 
 One light per agent, at most six, in this order: fire red waits for the person, gold works, blue

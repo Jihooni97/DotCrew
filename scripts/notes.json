@@ -1,23 +1,23 @@
 {
-  "version": "0.1.29",
+  "version": "0.1.30",
   "mac": {
     "ko": [
-      "한도 때문에 멈춘 줄이 한도가 풀리면 저절로 이어져요. 대화의 다음 할 일 아래에서 \"한도가 풀리면 저절로 이어서 보내기\"를 켜세요",
-      "컴퓨터가 잠들었다 깨어난 뒤에 열려 있는 세션의 줄이 멈출 수 있던 문제를 고쳤어요"
+      "설정 맨 위에서 색상 테마를 고를 수 있어요: 난롯가, 먹색, 밤하늘, 종이",
+      "대화의 글자가 더 크고 줄 사이가 넓어졌어요"
     ],
     "en": [
-      "A queue that a limit has halted can go on by itself once the limit is free: tick \"Go on by itself once a limit is free\" below the next tasks in a chat",
-      "Fixed: after the computer had slept, the queue of an open session could halt"
+      "Choose the colors at the top of the settings: Fireside, Ink, Night sky or Paper",
+      "The words in a chat are larger, with more room between the lines"
     ]
   },
   "windows": {
     "ko": [
-      "한도 때문에 멈춘 줄이 한도가 풀리면 저절로 이어져요. 대화의 다음 할 일 아래에서 \"한도가 풀리면 저절로 이어서 보내기\"를 켜세요",
-      "컴퓨터가 잠들었다 깨어난 뒤에 열려 있는 세션의 줄이 멈출 수 있던 문제를 고쳤어요"
+      "설정 맨 위에서 색상 테마를 고를 수 있어요: 난롯가, 먹색, 밤하늘, 종이",
+      "대화의 글자가 더 크고 줄 사이가 넓어졌어요"
     ],
     "en": [
-      "A queue that a limit has halted can go on by itself once the limit is free: tick \"Go on by itself once a limit is free\" below the next tasks in a chat",
-      "Fixed: after the computer had slept, the queue of an open session could halt"
+      "Choose the colors at the top of the settings: Fireside, Ink, Night sky or Paper",
+      "The words in a chat are larger, with more room between the lines"
     ]
   }
 }

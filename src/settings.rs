@@ -125,6 +125,8 @@ pub struct Settings {
     pub look_for_updates: bool,
     /// Character for the app icon, the logo and the menu bar.
     pub pixel: Pixel,
+    /// The colours of the window and of the card.
+    pub theme: crate::theme::Theme,
     pub lights: Lights,
     /// Show the menu bar item; closing the window then keeps the app running.
     pub show_in_menu_bar: bool,
@@ -178,6 +180,7 @@ impl Default for Settings {
             launch_at_login: false,
             look_for_updates: true,
             pixel: Default::default(),
+            theme: Default::default(),
             lights: Default::default(),
             show_in_menu_bar: true,
             clipboard_enabled: false,

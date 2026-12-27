@@ -36,7 +36,17 @@ foreach ($lang in 'Ko', 'En') {
     # And waiting for a limit.
     $env:DOTCREW_LINE = 'waits'
     Start-Process $app -ArgumentList '--screenshot', "$out/waiting-$lang.png" -Wait -NoNewWindow
-    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND, Env:DOTCREW_LINE
+    Remove-Item Env:DOTCREW_LINE
+    # The other colours.
+    foreach ($theme in 'Ink', 'Night', 'Paper') {
+        $env:DOTCREW_THEME = $theme
+        Start-Process $app -ArgumentList '--screenshot', "$out/chat-$theme-$lang.png" -Wait -NoNewWindow
+    }
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SEND
+    $env:DOTCREW_TAB = 'settings'
+    Start-Process $app -ArgumentList '--screenshot', "$out/settings-Paper-$lang.png" -Wait -NoNewWindow
+    $env:DOTCREW_TAB = 'sessions'
+    Remove-Item Env:DOTCREW_THEME
     $env:DOTCREW_FIND = 'API'
     Start-Process $app -ArgumentList '--screenshot', "$out/find-$lang.png" -Wait -NoNewWindow
     Remove-Item Env:DOTCREW_FIND
@@ -47,6 +57,9 @@ Start-Process $app -ArgumentList '--screenshot', "$out/new-version.png" -Wait -N
 & $app --screenshot-card "$out/taskbar-icon.png"
 & $app --screenshot-board "$out/card.png" 1
 & $app --screenshot-board "$out/card-150.png" 1.5
+$env:DOTCREW_THEME = 'Paper'
+& $app --screenshot-board "$out/card-Paper.png" 1
+Remove-Item Env:DOTCREW_THEME
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 34) { throw "$made pictures instead of 34" }
+if ($made -ne 43) { throw "$made pictures instead of 43" }

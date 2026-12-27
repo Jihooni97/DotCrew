@@ -2,10 +2,10 @@
 //! had the most work, and how long the agents waited for the person.
 
 use crate::board::Board;
-use crate::card::{BG, DIM, FAINT, GOLD, TEXT, TRACK};
 use crate::monitor::{Snapshot, DAYS};
 use crate::notify::Note;
 use crate::pixels::Image;
+use crate::theme::FIRESIDE;
 use crate::room::{self, Decor, Guest, Place};
 use crate::settings::{tr, Lang};
 use crate::transcript;
@@ -226,9 +226,10 @@ impl Day {
     }
 
     fn paint(&self, p: &Painter, room: &Image, lang: Lang, names: bool) {
-        let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        // The picture is sent to others and always looks the same.
+        let hues = &FIRESIDE;
         let bold = |size| FontId::new(size, FontFamily::Name("bold".into()));
-        p.rect_filled(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDE as f32, self.high() as f32)), 0.0, ink(BG));
+        p.rect_filled(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDE as f32, self.high() as f32)), 0.0, hues.bg);
         for y in 0..room.h {
             let row = &room.rgba[y * room.w * 4..(y + 1) * room.w * 4];
             let mut x = 0;
@@ -242,14 +243,14 @@ impl Day {
         }
         let (left, right) = (SIDE, WIDE as f32 - SIDE);
         let mut y = room.h as f32 * CELL + 28.0;
-        p.text(pos2(left, y), Align2::LEFT_CENTER, self.date_text(lang), FontId::proportional(14.0), ink(FAINT));
-        p.text(pos2(right, y), Align2::RIGHT_CENTER, "DotCrew", bold(14.0), ink(FAINT));
+        p.text(pos2(left, y), Align2::LEFT_CENTER, self.date_text(lang), FontId::proportional(14.0), hues.faint);
+        p.text(pos2(right, y), Align2::RIGHT_CENTER, "DotCrew", bold(14.0), hues.faint);
         y += 33.0;
-        p.text(pos2(left, y), Align2::LEFT_CENTER, self.headline(lang), bold(28.0), ink(TEXT));
+        p.text(pos2(left, y), Align2::LEFT_CENTER, self.headline(lang), bold(28.0), hues.text);
         y += 44.0;
         for (name, value) in self.facts(lang, names) {
-            p.text(pos2(left, y), Align2::LEFT_CENTER, name, FontId::proportional(15.0), ink(DIM));
-            one_line(p, &value, left + 190.0, y, WIDE as f32 / 2.0 - 190.0 - SIDE, bold(15.0), ink(TEXT));
+            p.text(pos2(left, y), Align2::LEFT_CENTER, name, FontId::proportional(15.0), hues.dim);
+            one_line(p, &value, left + 190.0, y, WIDE as f32 / 2.0 - 190.0 - SIDE, bold(15.0), hues.text);
             y += 27.0;
         }
         // The projects, with pixels for their share.
@@ -258,13 +259,13 @@ impl Day {
         let mut y = room.h as f32 * CELL + 105.0;
         for (i, w) in self.projects.iter().take(3).enumerate() {
             let name = if names { w.name.clone() } else { format!("{} {}", tr(lang, "프로젝트", "Project"), i + 1) };
-            one_line(p, &name, from, y, 128.0, FontId::proportional(14.0), ink(DIM));
+            one_line(p, &name, from, y, 128.0, FontId::proportional(14.0), hues.dim);
             let lit = ((w.secs / most * 14.0).ceil() as usize).clamp(1, 14);
             for k in 0..14 {
                 let cell = Rect::from_min_size(pos2(from + 140.0 + k as f32 * 11.0, y - 4.0), vec2(8.0, 8.0));
-                p.rect_filled(cell, 1.0, ink(if k < lit { GOLD } else { TRACK }));
+                p.rect_filled(cell, 1.0, if k < lit { hues.accent } else { hues.track });
             }
-            p.text(pos2(right, y), Align2::RIGHT_CENTER, w.done.to_string(), bold(14.0), ink(TEXT));
+            p.text(pos2(right, y), Align2::RIGHT_CENTER, w.done.to_string(), bold(14.0), hues.text);
             y += 27.0;
         }
         // The days, with a stack of pixels for what got done.
@@ -277,13 +278,13 @@ impl Day {
             for row in 0..STACK {
                 for k in 0..6 {
                     let at = pos2(middle - 32.0 + k as f32 * 11.0, HIGH as f32 + 8.0 + (STACK - 1 - row) as f32 * 11.0);
-                    p.rect_filled(Rect::from_min_size(at, vec2(8.0, 8.0)), 1.0, ink(if row < lit { GOLD } else { TRACK }));
+                    p.rect_filled(Rect::from_min_size(at, vec2(8.0, 8.0)), 1.0, if row < lit { hues.accent } else { hues.track });
                 }
             }
             let y = HIGH as f32 + 8.0 + STACK as f32 * 11.0 + 14.0;
             let date = self.date - chrono::Duration::days(DAYS - 1 - i as i64);
-            p.text(pos2(middle - 4.0, y), Align2::RIGHT_CENTER, weekday(date, lang), FontId::proportional(14.0), ink(DIM));
-            p.text(pos2(middle + 4.0, y), Align2::LEFT_CENTER, done.to_string(), bold(14.0), ink(TEXT));
+            p.text(pos2(middle - 4.0, y), Align2::RIGHT_CENTER, weekday(date, lang), FontId::proportional(14.0), hues.dim);
+            p.text(pos2(middle + 4.0, y), Align2::LEFT_CENTER, done.to_string(), bold(14.0), hues.text);
         }
     }
 }

@@ -1,6 +1,8 @@
 //! What stands on the card of the menu bar item or of the Windows icon, and where.
 
 use crate::crew::Pose;
+use crate::theme::hues;
+use egui::Color32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -87,7 +89,7 @@ pub fn spoken(part: &Part) -> String {
     }
 }
 
-/// Measures and colors, the same on every system.
+/// Measures, the same on every system.
 pub const WIDTH: f64 = 340.0;
 pub const EDGE: f64 = 10.0;
 pub const INNER: f64 = 10.0;
@@ -108,29 +110,12 @@ pub const LAST: f64 = 32.0;
 /// Pixels of a gauge.
 pub const CELLS: usize = 10;
 
-pub const BG: u32 = 0x271A18;
-pub const BORDER: u32 = 0x4F382F;
-pub const CARD: u32 = 0x33231F;
-pub const CARD_HOT: u32 = 0x48322B;
-pub const TEXT: u32 = 0xFFEFD8;
-pub const DIM: u32 = 0xD6BFAC;
-pub const FAINT: u32 = 0xB0968A;
-pub const TRACK: u32 = 0x48322B;
-
-/// The answer that lets the agent go on, and the text on it.
-pub const GOLD: u32 = 0xFFD48A;
-pub const ON_GOLD: u32 = 0x2A1408;
-
-/// Behind the time that an agent has been waiting, and the text on it. Nothing else has this color.
-pub const FIRE: u32 = 0xFF5A3C;
-pub const ON_FIRE: u32 = 0x2A1408;
-
 /// The colors of the title and of the state. What a session does shows in its figure and its words.
-pub fn inks(tone: Tone) -> (u32, u32) {
+pub fn inks(tone: Tone) -> (Color32, Color32) {
     match tone {
-        Tone::Turn => (TEXT, ON_FIRE),
-        Tone::Failed | Tone::Working | Tone::Done => (TEXT, DIM),
-        Tone::Sleeping => (DIM, FAINT),
+        Tone::Turn => (hues().text, hues().on_bright),
+        Tone::Failed | Tone::Working | Tone::Done => (hues().text, hues().dim),
+        Tone::Sleeping => (hues().dim, hues().faint),
     }
 }
 
@@ -143,11 +128,11 @@ pub fn pose(tone: Tone) -> Pose {
     }
 }
 
-pub fn gauge_color(percent: u8) -> u32 {
+pub fn gauge_color(percent: u8) -> Color32 {
     match percent {
-        90.. => 0xFF9BA6,
-        70.. => 0xFFC27A,
-        _ => 0xFFD48A,
+        90.. => hues().err,
+        70.. => hues().warn,
+        _ => hues().accent,
     }
 }
 

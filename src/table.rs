@@ -5,8 +5,8 @@ use crate::reading::{job, line_of_words, spans};
 use crate::theme::*;
 use egui::{Align, Layout, Pos2, Rect, Stroke, Vec2};
 
-const SIZE: f32 = 13.5;
-const HEAD: f32 = 12.0;
+const SIZE: f32 = 14.0;
+const HEAD: f32 = 13.0;
 /// Between two columns, and above and below the words of a row.
 const GAP: f32 = 16.0;
 const AIR: f32 = 6.0;
@@ -95,7 +95,7 @@ impl Table {
             let from = ui.cursor().min;
             let (mut x, mut high) = (from.x, 0f32);
             for (i, cell) in cells.iter().enumerate() {
-                let (size, color) = if is_head { (HEAD, DIM) } else { (SIZE, TEXT) };
+                let (size, color) = if is_head { (HEAD, hues().dim) } else { (SIZE, hues().text) };
                 let place = Rect::from_min_size(Pos2::new(x, from.y + AIR), Vec2::new(widths[i], f32::INFINITY));
                 high = high.max(words(ui, place, self.sides[i], cell, size, color, is_head));
                 x += widths[i] + GAP;
@@ -105,9 +105,9 @@ impl Table {
                 ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, color));
             }
         };
-        row(&self.head, true, Some(CONTROL_BORDER));
+        row(&self.head, true, Some(hues().control_border));
         for (i, cells) in self.rows.iter().enumerate() {
-            row(cells, false, (i + 1 < self.rows.len()).then_some(BORDER));
+            row(cells, false, (i + 1 < self.rows.len()).then_some(hues().border));
         }
     }
 
@@ -122,20 +122,20 @@ impl Table {
         let names = named[1..].iter().copied().fold(0.0, f32::max).min(wide * 0.4);
         for row in &self.rows {
             let y = ui.cursor().top() + AIR;
-            ui.painter().hline(ui.available_rect_before_wrap().x_range(), y, Stroke::new(1.0, BORDER));
+            ui.painter().hline(ui.available_rect_before_wrap().x_range(), y, Stroke::new(1.0, hues().border));
             ui.add_space(2.0 * AIR + 1.0);
             let mut from = ui.cursor().min;
             let top = from.y;
             if !row[0].is_empty() {
                 let place = Rect::from_min_size(from, Vec2::new(wide, f32::INFINITY));
-                from.y += words(ui, place, Align::Min, &row[0], SIZE, TEXT, true) + 3.0;
+                from.y += words(ui, place, Align::Min, &row[0], SIZE, hues().text, true) + 3.0;
             }
             for (i, cell) in row.iter().enumerate().skip(1).filter(|(_, c)| !c.is_empty()) {
                 let place = |x: f32, w: f32, down: f32| Rect::from_min_size(from + Vec2::new(x, down), Vec2::new(w, f32::INFINITY));
                 let (x, side) = if short { (named[i] + GAP, Align::Max) } else { (names + GAP, Align::Min) };
                 // Smaller words stand a little lower, so that both are on one line.
-                let name = words(ui, place(0.0, x - GAP, 1.5), Align::Min, &self.head[i], HEAD, FAINT, false);
-                from.y += name.max(words(ui, place(x, wide - x, 0.0), side, cell, SIZE, TEXT, false)) + 3.0;
+                let name = words(ui, place(0.0, x - GAP, 1.5), Align::Min, &self.head[i], HEAD, hues().faint, false);
+                from.y += name.max(words(ui, place(x, wide - x, 0.0), side, cell, SIZE, hues().text, false)) + 3.0;
             }
             ui.allocate_space(Vec2::new(wide, from.y - top));
         }
@@ -161,7 +161,7 @@ fn measure(ui: &egui::Ui, cell: &str, size: f32, strong: bool) -> (f32, f32) {
     for line in cell.split('\n') {
         let mut spans = spans(line);
         spans.iter_mut().for_each(|s| s.strong |= strong);
-        let galley = ui.painter().layout_job(crate::search::marked(ui, job(&spans, size, TEXT)));
+        let galley = ui.painter().layout_job(crate::search::marked(ui, job(&spans, size, hues().text)));
         wide = wide.max(galley.size().x.ceil() + 1.0);
         let mut word = 0.0;
         for g in galley.rows.iter().flat_map(|r| &r.glyphs) {

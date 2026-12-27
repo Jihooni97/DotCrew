@@ -155,8 +155,12 @@ impl DeckApp {
                 Ok("ko") => settings.language = Lang::Ko,
                 _ => {}
             }
+            if let Some(theme) = crate::theme::Theme::of_picture() {
+                settings.theme = theme;
+            }
             settings.show_room &= std::env::var_os("DOTCREW_NO_ROOM").is_none();
         }
+        crate::theme::wear(&cc.egui_ctx, settings.theme);
         #[allow(unused_mut)]
         let mut store = if shot_path.is_some() { Store::load() } else { Store::begin() };
         // Sample words for pictures, and never what this person has kept.
@@ -319,11 +323,13 @@ impl DeckApp {
 
     /// A pixel character as a texture: its tile, or its menu bar item with this many lights and waiting ones.
     pub fn art(&mut self, ctx: &egui::Context, key: ArtKey) -> egui::load::SizedTexture {
+        // The samples of the menu bar stand on the page. A change of the theme empties `art`.
+        let is_dark = self.settings.theme.is_dark();
         let tex = self.art.entry(key).or_insert_with(|| {
             let img = match key {
                 ArtKey::Tile(p) => pixels::tile(p, 144, false),
-                ArtKey::MenuBar(p, lights, counts) => pixels::menu_bar(p, lights, counts, menubar::inks(true)),
-                ArtKey::Glitter(p, awake, frame) => pixels::glitter(p, true, awake, frame),
+                ArtKey::MenuBar(p, lights, counts) => pixels::menu_bar(p, lights, counts, menubar::inks(is_dark)),
+                ArtKey::Glitter(p, awake, frame) => pixels::glitter(p, is_dark, awake, frame),
             };
             let image = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
             ctx.load_texture(format!("{key:?}"), image, egui::TextureOptions::LINEAR)
