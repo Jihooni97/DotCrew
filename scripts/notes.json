@@ -1,23 +1,23 @@
 {
-  "version": "0.1.30",
+  "version": "0.1.31",
   "mac": {
     "ko": [
-      "설정 맨 위에서 색상 테마를 고를 수 있어요: 난롯가, 먹색, 밤하늘, 종이",
-      "대화의 글자가 더 크고 줄 사이가 넓어졌어요"
+      "작은 글자가 커지고, 설정의 제목과 켜진 칸이 더 잘 보여요",
+      "대화 목록의 너비를 끌어서 바꾸고, 사용량은 AI마다 한 상자에 모아 봐요"
     ],
     "en": [
-      "Choose the colors at the top of the settings: Fireside, Ink, Night sky or Paper",
-      "The words in a chat are larger, with more room between the lines"
+      "Small words are larger, and headings and ticked boxes in the settings stand out",
+      "Pull the chat list to the width you like, and see the usage of each AI in its own box"
     ]
   },
   "windows": {
     "ko": [
-      "설정 맨 위에서 색상 테마를 고를 수 있어요: 난롯가, 먹색, 밤하늘, 종이",
-      "대화의 글자가 더 크고 줄 사이가 넓어졌어요"
+      "작은 글자가 커지고, 설정의 제목과 켜진 칸이 더 잘 보여요",
+      "대화 목록의 너비를 끌어서 바꾸고, 사용량은 AI마다 한 상자에 모아 봐요"
     ],
     "en": [
-      "Choose the colors at the top of the settings: Fireside, Ink, Night sky or Paper",
-      "The words in a chat are larger, with more room between the lines"
+      "Small words are larger, and headings and ticked boxes in the settings stand out",
+      "Pull the chat list to the width you like, and see the usage of each AI in its own box"
     ]
   }
 }

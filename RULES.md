@@ -425,7 +425,10 @@ login is missing. It uses only whether the answer is yes or no.
 - Four themes: Fireside (what a new person gets), Ink, Night and Paper, the only light one. All code asks `hues()` for a colour by its
   task, never for a fixed one.
 - In each of them the fire is only for "your turn", and gold for what comes next. A test holds every pair of text and ground to a
-  contrast of at least 4.5, body text to 7, and the quietest text on a marked row to 3.
+  contrast of at least 4.5, body text to 7. Nothing quiet is written on what is selected. "Your turn" as words has a brighter
+  colour of its own, `fire_text`.
+- No words in the window are smaller than 13 points. The card of the menu bar and the picture of the day have sizes of their own.
+- A box that is ticked is filled with gold (`ui::check`).
 - The figures get darker on Paper, and the samples of the menu bar in the settings are those for a light one.
 - The room, the pictures of the first steps and the picture of the day always look the same.
 - Words in a chat are 15 points with lines of 24, as in Claude's own app for Korean; program text is 13 with lines of 20.

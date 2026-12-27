@@ -13,7 +13,7 @@ use egui::{Align, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, Ric
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-const ROW: f32 = 48.0;
+const ROW: f32 = 52.0;
 /// So many lines of a change are shown at first.
 const AT_FIRST: usize = 60;
 
@@ -79,18 +79,19 @@ fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Ar
 }
 
 fn file_row(ui: &mut Ui, f: &File, chosen: bool, lang: Lang) -> bool {
+    let quiet = if chosen { hues().dim } else { hues().faint };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     if chosen || resp.hovered() {
         ui.painter().rect_filled(rect, 9.0, if chosen { hues().card_hi } else { hues().card });
     }
     let (folder, name) = f.split();
     let inner = rect.shrink2(Vec2::new(12.0, 0.0));
-    let above = one_line(ui, name, FontId::monospace(12.5), hues().text, inner.width());
+    let above = one_line(ui, name, FontId::monospace(13.0), hues().text, inner.width());
     ui.painter().galley(Pos2::new(inner.left(), rect.top() + 8.0), above, hues().text);
-    let number = ui.painter().layout_job(counts(f.count, 12.0));
-    let row = rect.top() + 26.0;
+    let number = ui.painter().layout_job(counts(f.count, 13.0));
+    let row = rect.top() + 28.0;
     let left = inner.right() - number.size().x;
-    ui.painter().galley(Pos2::new(left, row), number, hues().faint);
+    ui.painter().galley(Pos2::new(left, row), number, quiet);
     let kind = match (f.is_new(), f.is_gone()) {
         (true, _) => tr(lang, "새 파일", "New file"),
         (_, true) => tr(lang, "지운 파일", "Deleted"),
@@ -98,8 +99,8 @@ fn file_row(ui: &mut Ui, f: &File, chosen: bool, lang: Lang) -> bool {
     };
     let folder = if folder.is_empty() { tr(lang, "맨 위 폴더", "Top folder") } else { folder };
     let below = [folder, kind].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-    let below = one_line(ui, &below, FontId::proportional(12.0), hues().faint, left - inner.left() - 8.0);
-    ui.painter().galley(Pos2::new(inner.left(), row), below, hues().faint);
+    let below = one_line(ui, &below, FontId::proportional(13.0), quiet, left - inner.left() - 8.0);
+    ui.painter().galley(Pos2::new(inner.left(), row), below, quiet);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} +{} −{}", f.name, f.count.0, f.count.1)));
     resp.on_hover_text(&f.name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -113,7 +114,7 @@ fn time_of(e: &Edit) -> String {
 /// About how high a change will be.
 fn guess(e: &Edit, full: bool) -> f32 {
     let lines: usize = e.parts.iter().map(|p| p.lines.len()).sum();
-    62.0 + 22.0 * e.parts.len() as f32 + 17.0 * if full { lines } else { lines.min(AT_FIRST) } as f32
+    62.0 + 22.0 * e.parts.len() as f32 + 20.0 * if full { lines } else { lines.min(AT_FIRST) } as f32
 }
 
 /// One change: when, what for, and its lines. Says whether the person wants to see it in the chat.
@@ -127,10 +128,10 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new(time_of(e)).size(12.0).color(hues().faint));
+                ui.label(RichText::new(time_of(e)).size(13.0).color(hues().faint));
                 if let Some(a) = asked {
                     let words = a.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    ui.add(Label::new(RichText::new(format!("“{words}”")).size(12.5).color(hues().dim)).truncate());
+                    ui.add(Label::new(RichText::new(format!("“{words}”")).size(13.0).color(hues().dim)).truncate());
                 }
             });
         });
@@ -143,7 +144,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             (_, Some((a, r))) => format!("Changed by a command. Only the number of lines (+{a} −{r}) was written down"),
             _ => tr(lang, "명령으로 바뀌었어요. 무엇이 바뀌었는지는 기록에 없어요", "Changed by a command. What is different was not written down").into(),
         };
-        ui.add(Label::new(RichText::new(text).size(12.5).color(hues().faint)).wrap());
+        ui.add(Label::new(RichText::new(text).size(13.0).color(hues().faint)).wrap());
         return go;
     }
     Frame::NONE.fill(hues().code).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
@@ -160,7 +161,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             match p.line {
                 Some(line) if line > 1 => {
                     let text = if lang == Lang::Ko { format!("{line}번째 줄부터") } else { format!("From line {line}") };
-                    ui.label(RichText::new(text).size(12.0).color(hues().faint));
+                    ui.label(RichText::new(text).size(13.0).color(hues().faint));
                 }
                 None if i > 0 => {
                     ui.add_space(6.0);
@@ -176,7 +177,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
                     _ => hues().dim,
                 };
                 let end = if n + 1 < lines.len() { "\n" } else { "" };
-                job.append(&format!("{sign} {line}{end}"), 0.0, TextFormat { line_height: Some(17.0), ..TextFormat::simple(FontId::monospace(12.5), color) });
+                job.append(&format!("{sign} {line}{end}"), 0.0, TextFormat { line_height: Some(20.0), ..TextFormat::simple(FontId::monospace(13.0), color) });
             }
             ui.add(Label::new(job).selectable(true));
         }
@@ -189,7 +190,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
         let rest = e.count.map_or(0, |(a, r)| (a + r) as usize).saturating_sub(kept);
         if rest > 0 {
             let text = if lang == Lang::Ko { format!("바뀐 줄이 {rest}줄 더 있어요. 파일에서 볼 수 있어요") } else { format!("{rest} more lines have changed. They are in the file") };
-            ui.label(RichText::new(text).size(12.0).color(hues().faint));
+            ui.label(RichText::new(text).size(13.0).color(hues().faint));
         }
     });
     go
@@ -213,7 +214,8 @@ impl DeckApp {
             at = if up { at.saturating_sub(1) } else { (at + 1).min(found.files.len() - 1) };
             show = Some(at);
         }
-        let wide = (ui.available_width() * 0.34).clamp(220.0, 330.0);
+        let whole = ui.max_rect();
+        let wide = crate::chat::side_width(self.settings.list_width, whole.width(), (whole.width() * 0.34).clamp(220.0, 330.0));
         egui::Panel::left("changed files")
             .exact_size(wide)
             .resizable(false)
@@ -239,14 +241,14 @@ impl DeckApp {
                 if !found.files.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        ui.label(counts(found.count(), 12.5));
+                        ui.label(counts(found.count(), 13.0));
                     });
                 }
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 egui::Panel::bottom("what is missing").resizable(false).show_separator_line(false).frame(Frame::NONE.inner_margin(Margin { left: 8, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
                     let text = tr(lang, "명령으로 바꾼 파일은 빠질 수 있어요", "Files changed by commands may be missing");
-                    ui.add(Label::new(RichText::new(text).size(12.0).color(hues().faint)).wrap());
+                    ui.add(Label::new(RichText::new(text).size(13.0).color(hues().faint)).wrap());
                 });
                 let mut area = egui::ScrollArea::vertical().id_salt("changed files").auto_shrink([false, false]);
                 if let Some(i) = show {
@@ -265,8 +267,6 @@ impl DeckApp {
                 ui.data_mut(|d| d.insert_temp(egui::Id::unique("changed files at"), out.state.unclamped_offset().y));
             });
         egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
-            let r = ui.max_rect().expand2(Vec2::new(18.0, 16.0));
-            ui.painter().vline(r.left(), r.y_range(), Stroke::new(1.0, hues().border));
             let Some(f) = found.files.get(at) else {
                 let (text, below) = match found.ready {
                     false => (tr(lang, "기록을 읽고 있어요", "Reading the transcript"), ""),
@@ -299,7 +299,7 @@ impl DeckApp {
                             Lang::En if n == 1 => "Changed once".into(),
                             Lang::En => format!("Changed {n} times"),
                         };
-                        ui.label(RichText::new(times).size(12.5).color(hues().faint));
+                        ui.label(RichText::new(times).size(13.0).color(hues().faint));
                     });
                 });
             });
@@ -346,6 +346,7 @@ impl DeckApp {
             review.chosen = found.files.get(at).map(|f| f.name.clone());
         }
         drop(found);
+        self.pull_side(ui, whole, wide);
         if next.is_some() && crate::wsl::is_inside(&s.key) {
             // It was read only once.
             chat.review = None;
