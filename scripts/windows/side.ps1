@@ -108,7 +108,7 @@ try {
     # To the terminal: the keys have to come back from the page.
     [Side]::Press($left + 38, $in[1] + 27)
     Start-Sleep 8
-    Press-Keys 'Set-Content typed.txt "한글 $PWD"{ENTER}'
+    Press-Keys 'Set-Content -Encoding UTF8 typed.txt "한글 $PWD"{ENTER}'
     Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
     Press-Keys 'ping -n 300 127.0.0.1{ENTER}'
     Start-Sleep 3
