@@ -29,13 +29,13 @@ enum Help {
 
 /// Why a provider shows nothing, and the one thing to do about it.
 fn account_help(ui: &mut egui::Ui, lang: Lang, title: &str, hint: &str, help: Help) {
-    ui.label(RichText::new(title).font(bold(14.5)).color(WARN));
+    ui.label(RichText::new(title).font(bold(14.5)).color(hues().warn));
     ui.add_space(2.0);
-    ui.label(RichText::new(hint).color(DIM));
+    ui.label(RichText::new(hint).color(hues().dim));
     ui.add_space(6.0);
     ui.horizontal(|ui| match help {
         Help::Command(c) => {
-            ui.label(RichText::new(c).monospace().size(13.0).color(TEXT));
+            ui.label(RichText::new(c).monospace().size(13.0).color(hues().text));
             if ui.button(tr(lang, "명령 복사", "Copy command")).clicked() {
                 services::copy_text(c);
             }
@@ -64,7 +64,7 @@ fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui
             ui.set_max_width(ui.available_width() - 165.0);
             ui.label(RichText::new(title).size(13.5));
             if !sub.is_empty() {
-                ui.label(RichText::new(sub).color(FAINT).size(11.0));
+                ui.label(RichText::new(sub).color(hues().faint).size(11.0));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -102,6 +102,21 @@ fn projects(settings: &Settings, snap: &Snapshot) -> Vec<String> {
 /// More would make the page too long. The others can be chosen for in the list of sessions.
 const MOST_PROJECTS: usize = 8;
 
+/// What a chat looks like in these colours: words of the person at the right, and an answer.
+fn small_chat(p: &egui::Painter, page: egui::Rect, hues: &Hues) {
+    let line = |x: f32, y: f32, wide: f32, high: f32, color| {
+        p.rect_filled(egui::Rect::from_min_size(page.min + Vec2::new(x, y), Vec2::new(wide, high)), 2.0, color);
+    };
+    let wide = page.width();
+    p.rect(page, 7.0, hues.bg, egui::Stroke::new(1.0, hues.border), egui::StrokeKind::Inside);
+    p.rect_filled(egui::Rect::from_min_size(page.min + Vec2::new(wide * 0.45, 8.0), Vec2::new(wide * 0.55 - 9.0, 15.0)), 5.0, hues.selected);
+    line(wide * 0.45 + 7.0, 14.0, wide * 0.55 - 23.0, 3.0, hues.text);
+    line(10.0, 32.0, 7.0, 7.0, hues.accent);
+    line(24.0, 31.0, wide * 0.55, 3.0, hues.text);
+    line(24.0, 39.0, wide * 0.42, 3.0, hues.dim);
+    line(24.0, 47.0, wide * 0.3, 3.0, hues.faint);
+}
+
 impl DeckApp {
     pub fn usage_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
         let lang = self.settings.language;
@@ -131,21 +146,21 @@ impl DeckApp {
                 let limits = if agent == Agent::Claude { &snap.claude_limits } else { &snap.codex_limits };
                 self.limits_part(ui, agent, login, limits.as_ref(), &snap.pace);
                 if !used {
-                    ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(DIM));
+                    ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(hues().dim));
                     return;
                 }
                 ui.columns(2, |cols| {
                     for (col, (label, t)) in cols.iter_mut().zip([(tr(lang, "오늘", "Today"), &usage.today), (tr(lang, "최근 7일", "Last 7 days"), &usage.week)]) {
-                        col.label(RichText::new(label).color(DIM).size(12.0));
+                        col.label(RichText::new(label).color(hues().dim).size(12.0));
                         col.label(RichText::new(fmt_tokens(t.tokens())).font(bold(24.0)));
-                        col.label(RichText::new(cost_text(t, lang)).size(13.5).color(ACCENT));
+                        col.label(RichText::new(cost_text(t, lang)).size(13.5).color(hues().accent));
                         col.add_space(4.0);
                         for (part, n) in [
                             (tr(lang, "새로 읽음", "Newly read"), t.fresh + t.kept),
                             (tr(lang, "캐시에서 다시 읽음", "Read again from the cache"), t.again),
                             (tr(lang, "답변", "Answers"), t.output),
                         ] {
-                            col.label(RichText::new(format!("{part} {}", fmt_tokens(n))).size(12.0).color(FAINT));
+                            col.label(RichText::new(format!("{part} {}", fmt_tokens(n))).size(12.0).color(hues().faint));
                         }
                     }
                 });
@@ -161,11 +176,11 @@ impl DeckApp {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::right_to_left(Align::Center), |ui| {
                                 ui.set_min_width(190.0);
-                                ui.label(RichText::new(amounts(t, lang)).size(12.0).color(DIM));
+                                ui.label(RichText::new(amounts(t, lang)).size(12.0).color(hues().dim));
                             });
                             ui.vertical(|ui| {
                                 ui.add_space(6.0);
-                                progress_bar(ui, t.tokens() as f32 / most as f32, ACCENT, 8.0);
+                                progress_bar(ui, t.tokens() as f32 / most as f32, hues().accent, 8.0);
                             });
                         });
                     });
@@ -178,7 +193,7 @@ impl DeckApp {
         } else {
             format!("Amounts use the official API prices as of {CHECKED_ON}. Subscriptions are not billed this way.")
         };
-        ui.label(RichText::new(note).size(12.0).color(FAINT));
+        ui.label(RichText::new(note).size(12.0).color(hues().faint));
     }
 
     /// The limits of one agent, or how to see them.
@@ -199,7 +214,7 @@ impl DeckApp {
         ui.horizontal(|ui| {
             section_title(ui, tr(lang, "쓴 한도", "Limits used"));
             let age = span((now - l.at).max(0) as f64, ko);
-            ui.label(RichText::new(if ko { format!("{age} 전 기준") } else { format!("as of {age} ago") }).size(11.5).color(FAINT));
+            ui.label(RichText::new(if ko { format!("{age} 전 기준") } else { format!("as of {age} ago") }).size(11.5).color(hues().faint));
         });
         for w in &l.windows {
             ui.horizontal(|ui| {
@@ -213,10 +228,10 @@ impl DeckApp {
                         ui.add_space(4.0);
                         ui.label(RichText::new(format!("{:.0}%", w.used)).font(bold(14.0)));
                         let left = wait(left, ko);
-                        ui.label(RichText::new(if ko { format!("{left} 뒤 다시 시작") } else { format!("starts anew in {left}") }).size(12.0).color(FAINT));
+                        ui.label(RichText::new(if ko { format!("{left} 뒤 다시 시작") } else { format!("starts anew in {left}") }).size(12.0).color(hues().faint));
                     }
                     None => {
-                        ui.label(RichText::new(tr(lang, "새로 시작됐어요. 다음 답이 오면 나와요", "Started anew. Shows up with the next answer")).size(12.5).color(DIM));
+                        ui.label(RichText::new(tr(lang, "새로 시작됐어요. 다음 답이 오면 나와요", "Started anew. Shows up with the next answer")).size(12.5).color(hues().dim));
                     }
                 }
             });
@@ -224,7 +239,7 @@ impl DeckApp {
                 ui.add_space(-8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(52.0 + ui.spacing().item_spacing.x);
-                    ui.label(RichText::new(guess).size(12.0).color(WARN));
+                    ui.label(RichText::new(guess).size(12.0).color(hues().warn));
                 });
             }
         }
@@ -238,7 +253,7 @@ impl DeckApp {
         let asked = self.shared.lock().unwrap().asked;
         match asked {
             Asked::NotYet | Asked::Fine => {
-                ui.label(RichText::new(tr(lang, "Claude Code에 한도를 물어보고 있어요", "Asking Claude Code for the limits")).size(12.5).color(DIM));
+                ui.label(RichText::new(tr(lang, "Claude Code에 한도를 물어보고 있어요", "Asking Claude Code for the limits")).size(12.5).color(hues().dim));
             }
             // The page already asks the person to log in.
             _ if login == Login::Out => {}
@@ -336,8 +351,8 @@ impl DeckApp {
             ui.checkbox(&mut names, tr(lang, "프로젝트 이름 넣기", "With the project names"));
             ui.add_space(4.0);
             match &self.day_saved {
-                Some(Ok(file)) => drop(ui.label(RichText::new(file.to_string_lossy()).size(12.0).color(FAINT))),
-                Some(Err(e)) => drop(ui.label(RichText::new(format!("{} {e}", tr(lang, "저장하지 못했어요:", "Could not save it:"))).size(12.0).color(ERR))),
+                Some(Ok(file)) => drop(ui.label(RichText::new(file.to_string_lossy()).size(12.0).color(hues().faint))),
+                Some(Err(e)) => drop(ui.label(RichText::new(format!("{} {e}", tr(lang, "저장하지 못했어요:", "Could not save it:"))).size(12.0).color(hues().err))),
                 None => {}
             }
         });
@@ -352,7 +367,7 @@ impl DeckApp {
         self.day_part(ui, snap);
         let lang = self.settings.language;
         if self.settings.grows {
-            ui.label(RichText::new(self.store.grown.text(lang)).size(12.5).color(DIM));
+            ui.label(RichText::new(self.store.grown.text(lang)).size(12.5).color(hues().dim));
             ui.add_space(8.0);
         }
         let s = &snap.stats;
@@ -365,7 +380,7 @@ impl DeckApp {
             ];
             for (col, (k, v)) in cols.iter_mut().zip(items) {
                 card(col, |ui| {
-                    ui.label(RichText::new(k).color(DIM).size(12.0));
+                    ui.label(RichText::new(k).color(hues().dim).size(12.0));
                     ui.label(RichText::new(v).font(bold(22.0)));
                 });
             }
@@ -387,14 +402,14 @@ impl DeckApp {
                         egui::pos2(x + bw * 0.22, rect.top() + h - bh.max(2.0)),
                         egui::pos2(x + bw * 0.78, rect.top() + h),
                     );
-                    let col = if i + 1 == n { ACCENT } else { ACCENT.linear_multiply(0.28) };
+                    let col = if i + 1 == n { hues().accent } else { hues().accent.linear_multiply(0.28) };
                     ui.painter().rect_filled(bar, CornerRadius::same(4), col);
                     ui.painter().text(
                         egui::pos2(x + bw / 2.0, rect.top() + h + 10.0),
                         Align2::CENTER_CENTER,
                         label,
                         FontId::proportional(11.0),
-                        FAINT,
+                        hues().faint,
                     );
                 }
             });
@@ -414,21 +429,21 @@ impl DeckApp {
                             egui::pos2(rect.left() + c as f32 * cw + 2.0, rect.top() + 2.0),
                             Vec2::new(cw - 4.0, cell - 4.0),
                         );
-                        let col = if v == 0 { TRACK } else { ACCENT.linear_multiply(0.12 + 0.88 * a) };
+                        let col = if v == 0 { hues().track } else { hues().accent.linear_multiply(0.12 + 0.88 * a) };
                         ui.painter().rect_filled(r, CornerRadius::same(5), col);
                         ui.painter().text(
                             r.center(),
                             Align2::CENTER_CENTER,
                             hr.to_string(),
                             FontId::proportional(10.5),
-                            if a > 0.42 { BG } else { DIM },
+                            if a > 0.42 { hues().bg } else { hues().dim },
                         );
                     }
                 }
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(tr(lang, "숫자는 시각(0–23시), 밝을수록 활동이 많아요", "Hours 0–23; brighter means more activity"))
-                        .color(FAINT)
+                        .color(hues().faint)
                         .size(11.0),
                 );
             });
@@ -437,28 +452,28 @@ impl DeckApp {
         card(ui, |ui| {
             section_title(ui, tr(lang, "프로젝트 (7일)", "Projects (7 days)"));
             if s.projects.is_empty() {
-                ui.label(RichText::new(tr(lang, "아직 데이터 없음", "No data yet")).color(DIM));
+                ui.label(RichText::new(tr(lang, "아직 데이터 없음", "No data yet")).color(hues().dim));
             }
             let max = s.projects.first().map(|p| p.spent.tokens()).unwrap_or(1).max(1);
             for p in s.projects.iter().take(12) {
                 let figure = crew::figure(self.figure_of(&p.name));
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    figure.paint(ui.painter(), rect, crate::crew::Pose::Sit, BG);
+                    figure.paint(ui.painter(), rect, crate::crew::Pose::Sit, hues().bg);
                     ui.allocate_ui_with_layout(Vec2::new(190.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.set_min_width(190.0);
                         ui.add(egui::Label::new(RichText::new(&p.name).size(13.5)).truncate());
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_sized([84.0, 20.0], egui::Label::new(RichText::new(cost_text(&p.spent, lang)).color(DIM).size(12.0)));
+                        ui.add_sized([84.0, 20.0], egui::Label::new(RichText::new(cost_text(&p.spent, lang)).color(hues().dim).size(12.0)));
                         ui.add_sized([64.0, 20.0], egui::Label::new(RichText::new(fmt_tokens(p.spent.tokens())).size(12.5)));
                         ui.add_sized(
                             [60.0, 20.0],
-                            egui::Label::new(RichText::new(format!("{} {}", p.sessions, tr(lang, "세션", "sess."))).color(FAINT).size(11.5)),
+                            egui::Label::new(RichText::new(format!("{} {}", p.sessions, tr(lang, "세션", "sess."))).color(hues().faint).size(11.5)),
                         );
                         ui.vertical(|ui| {
                             ui.add_space(6.0);
-                            progress_bar(ui, p.spent.tokens() as f32 / max as f32, ACCENT, 8.0);
+                            progress_bar(ui, p.spent.tokens() as f32 / max as f32, hues().accent, 8.0);
                         });
                     });
                 });
@@ -471,21 +486,21 @@ impl DeckApp {
         card(ui, |ui| {
             section_title(ui, tr(lang, "시스템 지표", "System metrics"));
             if m.mem_total == 0 {
-                ui.label(RichText::new(tr(lang, "시스템 지표 로딩 중...", "Loading system metrics...")).color(DIM));
+                ui.label(RichText::new(tr(lang, "시스템 지표 로딩 중...", "Loading system metrics...")).color(hues().dim));
                 return;
             }
             let gb = |b: u64| b as f64 / 1024f64.powi(3);
             let mp = m.mem_used as f64 / m.mem_total as f64;
             ui.columns(3, |cols| {
-                cols[0].label(RichText::new(format!("CPU · {} cores", m.cores)).color(DIM).size(12.0));
+                cols[0].label(RichText::new(format!("CPU · {} cores", m.cores)).color(hues().dim).size(12.0));
                 cols[0].label(RichText::new(format!("{:.0}%", m.cpu)).font(bold(20.0)));
                 progress_bar(&mut cols[0], m.cpu / 100.0, load_color(m.cpu as f64), 7.0);
-                cols[1].label(RichText::new(tr(lang, "메모리", "Memory")).color(DIM).size(12.0));
+                cols[1].label(RichText::new(tr(lang, "메모리", "Memory")).color(hues().dim).size(12.0));
                 cols[1].label(RichText::new(format!("{:.1} / {:.0} GB", gb(m.mem_used), gb(m.mem_total))).font(bold(20.0)));
                 progress_bar(&mut cols[1], mp as f32, load_color(mp * 100.0), 7.0);
-                cols[2].label(RichText::new(tr(lang, "에이전트 프로세스", "Agent processes")).color(DIM).size(12.0));
+                cols[2].label(RichText::new(tr(lang, "에이전트 프로세스", "Agent processes")).color(hues().dim).size(12.0));
                 cols[2].label(RichText::new(format!("{} · {:.0}%", m.agent_procs, m.agent_cpu)).font(bold(20.0)));
-                cols[2].label(RichText::new(format!("{:.0} MB", m.agent_mem as f64 / 1048576.0)).color(FAINT).size(11.5));
+                cols[2].label(RichText::new(format!("{:.0} MB", m.agent_mem as f64 / 1048576.0)).color(hues().faint).size(11.5));
             });
         });
         ui.add_space(10.0);
@@ -505,8 +520,8 @@ impl DeckApp {
                     });
                 });
                 if !self.settings.clipboard_enabled {
-                    ui.label(RichText::new(tr(lang, "클립보드 히스토리가 꺼져 있습니다", "Clipboard history is off")).color(DIM));
-                    ui.label(RichText::new(tr(lang, "기능을 켜야 복사한 텍스트가 여기에 저장됩니다", "Turn it on to save copied text here")).color(FAINT).size(11.5));
+                    ui.label(RichText::new(tr(lang, "클립보드 히스토리가 꺼져 있습니다", "Clipboard history is off")).color(hues().dim));
+                    ui.label(RichText::new(tr(lang, "기능을 켜야 복사한 텍스트가 여기에 저장됩니다", "Turn it on to save copied text here")).color(hues().faint).size(11.5));
                 } else {
                     ui.label(
                         RichText::new(tr(
@@ -514,17 +529,17 @@ impl DeckApp {
                             "복사한 글을 암호화하지 않고 저장해요. 비밀번호 관리 앱이 숨긴 것은 빼지만, 직접 복사한 비밀번호는 남아요",
                             "Copied text is saved without encryption. What a password manager hides is left out, but not a password that you copy by hand",
                         ))
-                        .color(WARN)
+                        .color(hues().warn)
                         .size(11.0),
                     );
                     if self.store.clipboard.is_empty() {
-                        ui.label(RichText::new(tr(lang, "복사한 텍스트가 여기에 표시됩니다", "Copied text will appear here")).color(DIM));
+                        ui.label(RichText::new(tr(lang, "복사한 텍스트가 여기에 표시됩니다", "Copied text will appear here")).color(hues().dim));
                     }
                     egui::ScrollArea::vertical().id_salt("clips").max_height(220.0).show(ui, |ui| {
                         for e in self.store.clipboard.iter() {
                             let short: String = e.text.chars().take(80).collect::<String>().replace('\n', " ⏎ ");
                             if ui
-                                .add(egui::Button::new(RichText::new(short).size(12.5)).fill(CARD_HI))
+                                .add(egui::Button::new(RichText::new(short).size(12.5)).fill(hues().card_hi))
                                 .on_hover_text(tr(lang, "클릭해서 다시 복사", "Click to copy again"))
                                 .clicked()
                             {
@@ -537,7 +552,7 @@ impl DeckApp {
                 if !self.store.clipboard.is_empty() {
                     if self.confirm_clear {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(tr(lang, "모든 클립보드 히스토리를 삭제할까요?", "Delete all clipboard history?")).color(WARN));
+                            ui.label(RichText::new(tr(lang, "모든 클립보드 히스토리를 삭제할까요?", "Delete all clipboard history?")).color(hues().warn));
                             if ui.button(tr(lang, "삭제", "Delete")).clicked() {
                                 clear = true;
                             }
@@ -578,6 +593,47 @@ impl DeckApp {
         }
     }
 
+    /// Choose the colours, from a small chat in each of them.
+    fn theme_picker(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.language;
+        let now = self.settings.theme;
+        let mut picked = None;
+        card(ui, |ui| {
+            section_title(ui, tr(lang, "색상 테마", "Colors"));
+            ui.label(RichText::new(tr(lang, here("창과 메뉴 막대 카드의 색이 바뀝니다", "창과 작업 표시줄 카드의 색이 바뀝니다"), here("Changes the window and the menu bar card", "Changes the window and the taskbar card"))).color(hues().faint).size(11.0));
+            ui.add_space(6.0);
+            const GAP: f32 = 8.0;
+            let many = Theme::ALL.len() as f32;
+            let width = ((ui.available_width() - (many - 1.0) * GAP) / many).floor();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for theme in Theme::ALL {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 104.0), Sense::click());
+                    let p = ui.painter();
+                    if theme == now {
+                        p.rect_filled(rect, 12.0, hues().selected);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 12.0, hues().card_hi);
+                    }
+                    let page = egui::Rect::from_min_max(rect.min + Vec2::splat(8.0), rect.max - Vec2::new(8.0, 28.0));
+                    small_chat(p, page, theme.hues());
+                    let color = if theme == now { hues().text } else { hues().dim };
+                    p.text(rect.center_bottom() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, theme.name(lang), FontId::proportional(12.5), color);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, theme == now, theme.name(lang)));
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        picked = Some(theme);
+                    }
+                }
+            });
+        });
+        if let Some(theme) = picked.filter(|t| *t != now) {
+            self.settings.theme = theme;
+            self.save_settings();
+            wear(ui.ctx(), theme);
+            self.art.clear();
+        }
+    }
+
     /// Choose the character used for the menu bar, the Dock icon and the logo.
     fn pixel_picker(&mut self, ui: &mut egui::Ui) {
         let ko = self.ko();
@@ -615,7 +671,7 @@ impl DeckApp {
         let mut picked = None;
         card(ui, |ui| {
             section_title(ui, tr(lang, "픽셀", "Pixel"));
-            ui.label(RichText::new(tr(lang, here("메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "작업 표시줄 아이콘과 로고가 고른 픽셀로 바뀝니다"), here("Changes the menu bar, the Dock icon and the logo", "Changes the taskbar icons and the logo"))).color(FAINT).size(11.0));
+            ui.label(RichText::new(tr(lang, here("메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "작업 표시줄 아이콘과 로고가 고른 픽셀로 바뀝니다"), here("Changes the menu bar, the Dock icon and the logo", "Changes the taskbar icons and the logo"))).color(hues().faint).size(11.0));
             ui.add_space(6.0);
             // Two even rows of six at any window width.
             let width = ((ui.available_width() - 5.0 * 6.0) / 6.0).floor();
@@ -627,13 +683,13 @@ impl DeckApp {
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 84.0), egui::Sense::click());
                     let painter = ui.painter();
                     if p == now {
-                        painter.rect_filled(rect, 12, SELECTED);
+                        painter.rect_filled(rect, 12, hues().selected);
                     } else if resp.hovered() {
-                        painter.rect_filled(rect, 12, CARD_HI);
+                        painter.rect_filled(rect, 12, hues().card_hi);
                     }
                     let image = egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 9.0), egui::Vec2::splat(48.0));
                     egui::Image::new(tex).paint_at(ui, image);
-                    let color = if p == now { TEXT } else { DIM };
+                    let color = if p == now { hues().text } else { hues().dim };
                     painter.text(rect.center_bottom() - egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, p.name(ko), egui::FontId::proportional(11.5), color);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, p == now, p.name(ko)));
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -643,16 +699,16 @@ impl DeckApp {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(lang, here("메뉴 막대 표시", "작업 표시줄 표시"), here("Menu bar style", "Taskbar style"))).size(12.0).color(DIM));
+                ui.label(RichText::new(tr(lang, here("메뉴 막대 표시", "작업 표시줄 표시"), here("Menu bar style", "Taskbar style"))).size(12.0).color(hues().dim));
                 for (color, name) in [
                     (WORKING, tr(lang, "작업 중", "Working")),
                     (SLEEPING, tr(lang, "잠자는 중", "Sleeping")),
-                    (BRAND, tr(lang, "내 차례", "Your turn")),
+                    (WAITING, tr(lang, "내 차례", "Your turn")),
                 ] {
                     ui.add_space(10.0);
                     let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(9.0), egui::Sense::hover());
                     ui.painter().rect_filled(r, 2, color);
-                    ui.label(RichText::new(name).size(11.5).color(FAINT));
+                    ui.label(RichText::new(name).size(11.5).color(hues().faint));
                 }
             });
             ui.add_space(4.0);
@@ -666,7 +722,7 @@ impl DeckApp {
                             if waiting > 0 {
                                 ui.label(RichText::new(waiting.to_string()).size(13.0));
                             }
-                            ui.label(RichText::new(label).size(11.5).color(FAINT));
+                            ui.label(RichText::new(label).size(11.5).color(hues().faint));
                         });
                     }
                     ui.end_row();
@@ -713,6 +769,8 @@ impl DeckApp {
         let send_error = self.send_error_text();
         let lang = self.settings.language;
         let mut changed = false;
+        self.theme_picker(ui);
+        ui.add_space(10.0);
         self.pixel_picker(ui);
         ui.add_space(10.0);
         self.check_link(ui);
@@ -747,7 +805,7 @@ impl DeckApp {
                 }
                 changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
                 if let Some(e) = &trouble {
-                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                    ui.label(RichText::new(e).size(11.0).color(hues().err));
                 }
                 changed |= row(ui, tr(lang, "순서", "Order"), "", |ui| {
                     let a = ui.selectable_value(&mut s.list_style, ListStyle::Flat, tr(lang, "최근 순서", "Newest first")).changed();
@@ -787,7 +845,7 @@ impl DeckApp {
                     c
                 });
                 if key_taken {
-                    ui.label(RichText::new(guide::key_taken(lang)).size(11.0).color(WARN));
+                    ui.label(RichText::new(guide::key_taken(lang)).size(11.0).color(hues().warn));
                 }
                 changed |= switch(ui, &mut s.answer_here, guide::answer_here_name(lang), tr(
                     lang,
@@ -795,10 +853,10 @@ impl DeckApp {
                     "Answer Claude Code's permission requests, questions and plans on the card and in the window. The terminal goes on asking as well",
                 ));
                 if s.answer_here {
-                    ui.label(RichText::new(guide::answer_here_warning(lang)).size(11.0).color(WARN));
+                    ui.label(RichText::new(guide::answer_here_warning(lang)).size(11.0).color(hues().warn));
                 }
                 if let Some(e) = &ask_error {
-                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                    ui.label(RichText::new(e).size(11.0).color(hues().err));
                 }
                 if has_codex && s.watch_codex {
                     ui.add_space(8.0);
@@ -813,17 +871,17 @@ impl DeckApp {
                         lang,
                         "한 가지가 남았어요. Codex를 새로 열고, Review hooks에서 DotCrew 훅을 믿는다고(Trust) 해 주세요. ChatGPT 앱에서는 설정의 Hooks에 있어요. 그 전에는 원래대로 Codex에서 물어요.",
                         "One step is left: start Codex again and trust the DotCrew hook under \"Review hooks\". In the ChatGPT app it is in the settings under Hooks. Until then Codex asks as before.",
-                    )).size(11.0).color(WARN));
+                    )).size(11.0).color(hues().warn));
                 }
                 if s.answer_codex && s.watch_codex {
                     ui.label(RichText::new(tr(
                         lang,
                         "~/.codex/hooks.json에 훅 하나를 넣고, 끄면 빼요. Codex가 스스로 검토하게 해 두었다면 사람에게 묻지 않으니 여기에도 안 나와요.",
                         "Adds one hook to ~/.codex/hooks.json and removes it when you switch this off. If Codex reviews requests by itself, it asks nobody, and nothing shows up here either.",
-                    )).size(11.0).color(FAINT));
+                    )).size(11.0).color(hues().faint));
                 }
                 if let Some(e) = &codex_error {
-                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                    ui.label(RichText::new(e).size(11.0).color(hues().err));
                 }
                 ui.add_space(8.0);
                 changed |= switch(ui, &mut s.send_tasks, crate::guide::send_tasks_name(lang), tr(
@@ -836,11 +894,11 @@ impl DeckApp {
                         lang,
                         "이미 열려 있는 세션은 그 세션에 /reload-plugins를 한 번 입력하거나 다시 열어 주세요. 터미널과 Claude 앱 모두 같아요. Claude Code 2.1.287부터 돼요.",
                         "In sessions that are open already, in a terminal or in the Claude app, enter /reload-plugins once, or open them again. Needs Claude Code 2.1.287 or newer.",
-                    )).size(11.0).color(WARN));
-                    ui.label(RichText::new(crate::guide::send_tasks_warning(lang)).size(11.0).color(FAINT));
+                    )).size(11.0).color(hues().warn));
+                    ui.label(RichText::new(crate::guide::send_tasks_warning(lang)).size(11.0).color(hues().faint));
                 }
                 if let Some(e) = &send_error {
-                    ui.label(RichText::new(e).size(11.0).color(ERR));
+                    ui.label(RichText::new(e).size(11.0).color(hues().err));
                 }
             });
             cols[0].add_space(10.0);
@@ -881,7 +939,7 @@ impl DeckApp {
             card(&mut cols[1], |ui| {
                 section_title(ui, tr(lang, "알림", "Notifications"));
                 if notify::blocked() {
-                    ui.label(RichText::new(tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"))).color(WARN));
+                    ui.label(RichText::new(tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"))).color(hues().warn));
                     if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
                         notify::open_system_settings();
                     }
@@ -941,14 +999,14 @@ impl DeckApp {
                         changed |= ui.add(egui::DragValue::new(&mut s.quiet_to).range(0..=23).suffix(tr(lang, "시까지", ":00"))).changed();
                     });
                     if s.quiet_from == s.quiet_to {
-                        ui.label(RichText::new(tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time")).color(WARN).size(11.0));
+                        ui.label(RichText::new(tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time")).color(hues().warn).size(11.0));
                     }
                 }
             });
             cols[1].add_space(10.0);
             card(&mut cols[1], |ui| {
                 section_title(ui, tr(lang, "프로젝트별 알림", "Notifications by project"));
-                ui.label(RichText::new(tr(lang, here("목록과 메뉴 막대에는 그대로 보여요", "목록과 시계 옆 아이콘에는 그대로 보여요"), here("Shown in the list and the menu bar either way", "Shown in the list and next to the clock either way"))).color(FAINT).size(11.0));
+                ui.label(RichText::new(tr(lang, here("목록과 메뉴 막대에는 그대로 보여요", "목록과 시계 옆 아이콘에는 그대로 보여요"), here("Shown in the list and the menu bar either way", "Shown in the list and next to the clock either way"))).color(hues().faint).size(11.0));
                 ui.add_space(4.0);
                 for name in &projects {
                     let mut tell = s.tell(name);
@@ -968,7 +1026,7 @@ impl DeckApp {
                     here("에이전트가 이 Mac에 남기는 기록을 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록을 읽고, 어디로도 보내지 않아요."),
                     here("Reads what the agents write down on this Mac, and sends nothing anywhere.", "Reads what the agents write down on this PC, and sends nothing anywhere."),
                 );
-                ui.label(RichText::new(about).color(DIM).size(12.0));
+                ui.label(RichText::new(about).color(hues().dim).size(12.0));
                 // In a line of its own, or it would be as wide as the column.
                 ui.horizontal(|ui| show_guide = ui.button(tr(lang, "처음 안내 다시 보기", "Show me around again")).clicked());
             });

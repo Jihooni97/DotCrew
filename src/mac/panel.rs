@@ -3,9 +3,11 @@
 //!
 //! It does not bring the app to the front and also opens while the main window is hidden.
 
-use crate::card::{self, Press, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, Press, gauge_color, gauge_top, inks, pose, spoken, Entry, Part, Tone, CELLS, EDGE, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, INNER, LAST, LINE, RULE, WIDTH};
 use crate::ask::CALM;
 use crate::crew::{self, Pose};
+use crate::theme::{hues, rgb};
+use egui::Color32;
 use crate::menubar::{lets_go_on, stays};
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -29,12 +31,12 @@ fn layout(entries: &[Entry]) -> (Vec<NSRect>, f64) {
     (areas.into_iter().map(|a| rect(a.x, a.y, a.w, a.h)).collect(), high)
 }
 
-fn color(c: u32) -> Retained<NSColor> {
-    let part = |shift: u32| f64::from(c >> shift & 0xFF) / 255.0;
-    NSColor::colorWithSRGBRed_green_blue_alpha(part(16), part(8), part(0), 1.0)
+fn color(c: Color32) -> Retained<NSColor> {
+    let [r, g, b] = [c.r(), c.g(), c.b()].map(|part| f64::from(part) / 255.0);
+    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
 }
 
-fn fill(r: NSRect, radius: f64, c: u32) {
+fn fill(r: NSRect, radius: f64, c: Color32) {
     color(c).setFill();
     NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
 }
@@ -51,7 +53,7 @@ enum Weight {
 }
 
 /// One line of text, cut with "…" where it does not fit. Returns the width it would like to have.
-fn text(s: &str, r: NSRect, size: f64, weight: Weight, c: u32, right: bool) -> f64 {
+fn text(s: &str, r: NSRect, size: f64, weight: Weight, c: Color32, right: bool) -> f64 {
     // SAFETY: plain constants of AppKit.
     let weight = unsafe {
         match weight {
@@ -84,7 +86,7 @@ fn text(s: &str, r: NSRect, size: f64, weight: Weight, c: u32, right: bool) -> f
 fn code(s: &str, x: f64, y: f64) {
     // SAFETY: a plain constant of AppKit.
     let font = NSFont::monospacedSystemFontOfSize_weight(QUOTE_SIZE, unsafe { NSFontWeightRegular });
-    let color = color(TEXT);
+    let color = color(hues().text);
     let s = NSString::from_str(s);
     // SAFETY: each name gets a value of the type it asks for.
     unsafe {
@@ -95,15 +97,15 @@ fn code(s: &str, x: f64, y: f64) {
 }
 
 fn width_of(s: &str, size: f64, weight: Weight) -> f64 {
-    text(s, rect(0.0, 0.0, 0.0, 0.0), size, weight, 0, false)
+    text(s, rect(0.0, 0.0, 0.0, 0.0), size, weight, Color32::BLACK, false)
 }
 
-fn draw_figure(number: u32, pose: Pose, x: f64, y: f64, behind: u32) {
+fn draw_figure(number: u32, pose: Pose, x: f64, y: f64, behind: Color32) {
     const CELL: f64 = 3.0;
     let (w, h) = pose.size();
     let (left, top) = (x + ((FIGURE - w as f64 * CELL) / 2.0).floor(), y + ((FIGURE - h as f64 * CELL) / 2.0).floor());
     for (cx, cy, c) in crew::figure(number).cells(pose, behind) {
-        color(c).setFill();
+        color(rgb(c)).setFill();
         NSBezierPath::fillRect(rect(left + f64::from(cx) * CELL, top + f64::from(cy) * CELL, CELL, CELL));
     }
 }
@@ -111,7 +113,7 @@ fn draw_figure(number: u32, pose: Pose, x: f64, y: f64, behind: u32) {
 fn draw(part: &Part, size: NSSize, hot: bool) {
     let (w, h) = (size.width, size.height);
     let all = rect(0.0, 0.0, w, h);
-    let marked = |c: u32| {
+    let marked = |c: Color32| {
         if hot {
             fill(all, 8.0, c);
         }
@@ -119,14 +121,14 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
     match part {
         Part::Card { figure, tone, lines, side } => {
             let (ink, state) = inks(*tone);
-            marked(CARD_HOT);
-            draw_figure(*figure, pose(*tone), INNER, ((h - FIGURE) / 2.0).floor(), if hot { CARD_HOT } else { BG });
+            marked(hues().card_hi);
+            draw_figure(*figure, pose(*tone), INNER, ((h - FIGURE) / 2.0).floor(), if hot { hues().card_hi } else { hues().bg });
             let left = INNER + FIGURE + 10.0;
             let weight = if *tone == Tone::Turn { Weight::Bold } else { Weight::Medium };
             let mut side_width = width_of(side, 12.0, weight).min(w * 0.42);
             let mut edge = w - INNER;
             if *tone == Tone::Turn {
-                fill(rect(edge - side_width - 16.0, ((h - 22.0) / 2.0).floor(), side_width + 16.0, 22.0), 5.0, FIRE);
+                fill(rect(edge - side_width - 16.0, ((h - 22.0) / 2.0).floor(), side_width + 16.0, 22.0), 5.0, hues().fire);
                 edge -= 8.0;
             }
             text(side, rect(edge - side_width, 0.0, side_width, h), 12.0, weight, state, true);
@@ -136,84 +138,84 @@ fn draw(part: &Part, size: NSSize, hot: bool) {
             for (i, line) in lines.iter().enumerate() {
                 let (size, weight, c) = match i {
                     0 => (13.5, Weight::Bold, ink),
-                    _ => (12.0, Weight::Regular, if *tone == Tone::Sleeping { FAINT } else { DIM }),
+                    _ => (12.0, Weight::Regular, if *tone == Tone::Sleeping { hues().faint } else { hues().dim }),
                 };
                 text(line, rect(left, y, room, LINE), size, weight, c, false);
                 y += LINE;
             }
         }
         Part::Quote { lines } => {
-            fill(all, 6.0, CARD);
+            fill(all, 6.0, hues().card);
             for (i, line) in lines.iter().enumerate() {
                 code(line, 8.0, 6.0 + i as f64 * QUOTE_LINE);
             }
         }
         Part::Deny { text: t } | Part::Look { text: t } => {
-            fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            fill(all, 6.0, if hot { hues().border } else { hues().card_hi });
             let wide = width_of(t, 12.5, Weight::Bold);
-            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, TEXT, false);
+            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, hues().text, false);
         }
         Part::Steps { at, of, text: t } => {
             for i in 0..*of {
-                fill(rect(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { GOLD } else { TRACK });
+                fill(rect(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { hues().accent } else { hues().track });
             }
             let left = *of as f64 * (STEP + 4.0) + 6.0;
-            text(t, rect(left, 0.0, w - left, h), 12.0, Weight::Medium, DIM, false);
+            text(t, rect(left, 0.0, w - left, h), 12.0, Weight::Medium, hues().dim, false);
         }
         Part::Pick { text: t, more, many, on } => {
-            fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            fill(all, 6.0, if hot { hues().border } else { hues().card_hi });
             let mut left = INNER;
             if *many || *on {
                 let y = ((h - BOX) / 2.0).floor();
-                fill(rect(left, y, BOX, BOX), 2.5, if *on { GOLD } else { FAINT });
+                fill(rect(left, y, BOX, BOX), 2.5, if *on { hues().accent } else { hues().faint });
                 if !on {
-                    fill(rect(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, BG);
+                    fill(rect(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, hues().bg);
                 }
                 left += BOX + 9.0;
             }
             let line = |y: f64, h: f64| rect(left, y, w - left - INNER, h);
-            text(t, if more.is_empty() { line(0.0, h) } else { line(5.0, LINE) }, 12.5, Weight::Bold, TEXT, false);
+            text(t, if more.is_empty() { line(0.0, h) } else { line(5.0, LINE) }, 12.5, Weight::Bold, hues().text, false);
             if !more.is_empty() {
-                text(more, line(21.0, LINE), 11.5, Weight::Regular, DIM, false);
+                text(more, line(21.0, LINE), 11.5, Weight::Regular, hues().dim, false);
             }
         }
         Part::Allow { text: t, ready } => {
-            fill(all, 6.0, if !ready { TRACK } else if hot { TEXT } else { GOLD });
+            fill(all, 6.0, if !ready { hues().track } else if hot { hues().text } else { hues().accent });
             let wide = width_of(t, 12.5, Weight::Bold);
-            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, if *ready { ON_GOLD } else { FAINT }, false);
+            text(t, rect(((w - wide) / 2.0).max(0.0), 0.0, wide.min(w), h), 12.5, Weight::Bold, if *ready { hues().on_bright } else { hues().faint }, false);
         }
         Part::Line { text: t } => {
-            marked(CARD_HOT);
-            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 12.5, Weight::Medium, DIM, false);
+            marked(hues().card_hi);
+            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 12.5, Weight::Medium, hues().dim, false);
         }
         Part::Note { text: t } => {
-            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Regular, DIM, false);
+            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Regular, hues().dim, false);
         }
         Part::Limits(gauges) => {
-            marked(CARD);
+            marked(hues().card);
             for (i, g) in gauges.iter().enumerate() {
                 let y = 7.0 + gauge_top(gauges, i);
                 if i == 0 || gauges[i - 1].agent != g.agent {
-                    text(g.agent, rect(INNER, y, 56.0, 20.0), 12.5, Weight::Bold, TEXT, false);
+                    text(g.agent, rect(INNER, y, 56.0, 20.0), 12.5, Weight::Bold, hues().text, false);
                 }
-                text(&g.window, rect(INNER + 58.0, y, 48.0, 20.0), 12.0, Weight::Regular, DIM, false);
+                text(&g.window, rect(INNER + 58.0, y, 48.0, 20.0), 12.0, Weight::Regular, hues().dim, false);
                 let c = gauge_color(g.percent);
                 let from = INNER + 108.0;
                 let step = ((w - INNER - 44.0 - from) / CELLS as f64).floor();
                 let lit = (g.percent as usize * CELLS).div_ceil(100);
                 for k in 0..CELLS {
-                    fill(rect(from + k as f64 * step, y + 6.0, step - 3.0, 8.0), 2.0, if k < lit { c } else { TRACK });
+                    fill(rect(from + k as f64 * step, y + 6.0, step - 3.0, 8.0), 2.0, if k < lit { c } else { hues().track });
                 }
-                text(&format!("{}%", g.percent), rect(w - INNER - 40.0, y, 40.0, 20.0), 12.5, Weight::Bold, TEXT, true);
+                text(&format!("{}%", g.percent), rect(w - INNER - 40.0, y, 40.0, 20.0), 12.5, Weight::Bold, hues().text, true);
             }
         }
         Part::Open { text: t } => {
-            marked(CARD_HOT);
-            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Bold, TEXT, false);
+            marked(hues().card_hi);
+            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Bold, hues().text, false);
         }
         Part::Quit { text: t } => {
-            marked(CARD_HOT);
-            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Regular, DIM, true);
+            marked(hues().card_hi);
+            text(t, rect(INNER, 0.0, w - 2.0 * INNER, h), 13.0, Weight::Regular, hues().dim, true);
         }
     }
 }
@@ -323,10 +325,10 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             let s = self.bounds().size;
-            fill(rect(0.0, 0.0, s.width, s.height), 14.0, BORDER);
-            fill(rect(1.0, 1.0, s.width - 2.0, s.height - 2.0), 13.0, BG);
+            fill(rect(0.0, 0.0, s.width, s.height), 14.0, hues().border);
+            fill(rect(1.0, 1.0, s.width - 2.0, s.height - 2.0), 13.0, hues().bg);
             // The rule above "open" and "quit", which are always the last line.
-            fill(rect(EDGE + INNER, s.height - EDGE - LAST - RULE, s.width - 2.0 * (EDGE + INNER), 1.0), 0.0, BORDER);
+            fill(rect(EDGE + INNER, s.height - EDGE - LAST - RULE, s.width - 2.0 * (EDGE + INNER), 1.0), 0.0, hues().border);
         }
     }
 );

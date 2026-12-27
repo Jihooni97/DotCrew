@@ -287,6 +287,11 @@ pub fn current() -> Model {
     use crate::settings::Settings;
     let settings = Settings::load();
     let ko = settings.language == Lang::Ko;
+    crate::theme::choose(settings.theme);
+    #[cfg(debug_assertions)]
+    if let Some(theme) = crate::theme::Theme::of_picture() {
+        crate::theme::choose(theme);
+    }
     #[allow(unused_mut)]
     let mut snap = crate::monitor::Monitor::new().scan(settings.show_resting, settings.watch_codex, false, ko);
     #[allow(unused_mut)]

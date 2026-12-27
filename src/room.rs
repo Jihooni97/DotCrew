@@ -137,7 +137,7 @@ impl Canvas {
     }
 
     pub fn figure(&mut self, number: u32, pose: Pose, x: i32, y: i32) {
-        for (cx, cy, c) in crew::figure(number).cells(pose, DARK) {
+        for (cx, cy, c) in crew::figure(number).cells(pose, crate::theme::rgb(DARK)) {
             self.dot(x + cx, y + cy, c, 1.0);
         }
     }

@@ -2,9 +2,9 @@
 //! the app's own window, but the processor instead of the graphics card, so it looks the same on every
 //! PC and costs nothing while it is closed. A Mac draws the card with AppKit (`mac/panel.rs`).
 
-use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, BG, BORDER, CARD, CARD_HOT, CELLS, DIM, EDGE, FAINT, GOLD, ON_GOLD, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, FIRE, INNER, LAST, LINE, RULE, TEXT, TRACK, WIDTH};
+use crate::card::{self, gauge_color, gauge_top, inks, pose, Area, Entry, Part, Tone, CELLS, EDGE, QUOTE_LINE, QUOTE_SIZE, BOX, STEP, FIGURE, INNER, LAST, LINE, RULE, WIDTH};
 use crate::crew;
-use crate::theme;
+use crate::theme::{self, hues};
 use egui::epaint::{Mesh, Primitive, Shadow, Vertex};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, ImageData, LayerId, Painter, Rect, TextureId, ViewportId};
@@ -34,11 +34,6 @@ pub fn at(entries: &[Entry], x: f64, y: f64) -> Option<&str> {
     entries.iter().zip(&places).find(|(e, a)| !e.id.is_empty() && hit(a)).map(|(e, _)| e.id.as_str())
 }
 
-fn color(c: u32) -> Color32 {
-    let [_, r, g, b] = c.to_be_bytes();
-    Color32::from_rgb(r, g, b)
-}
-
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::from_min_size(pos2(x as f32, y as f32), vec2(w as f32, h as f32))
 }
@@ -51,8 +46,8 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn fill(&self, a: Area, radius: f32, c: u32) {
-        self.p.rect_filled(rect(self.x + a.x, self.y + a.y, a.w, a.h), radius, color(c));
+    fn fill(&self, a: Area, radius: f32, c: Color32) {
+        self.p.rect_filled(rect(self.x + a.x, self.y + a.y, a.w, a.h), radius, c);
     }
 
     fn width_of(&self, s: &str, size: f64, bold: bool) -> f64 {
@@ -61,24 +56,24 @@ impl Pen<'_> {
 
     /// Never cut: the lines were made to fit.
     fn code(&self, s: &str, a: Area) {
-        let galley = self.p.layout_no_wrap(s.into(), FontId::monospace(QUOTE_SIZE as f32), color(TEXT));
+        let galley = self.p.layout_no_wrap(s.into(), FontId::monospace(QUOTE_SIZE as f32), hues().text);
         let r = rect(self.x + a.x, self.y + a.y, a.w, a.h);
-        self.p.galley(Align2::LEFT_CENTER.align_size_within_rect(galley.size(), r).min, galley, color(TEXT));
+        self.p.galley(Align2::LEFT_CENTER.align_size_within_rect(galley.size(), r).min, galley, hues().text);
     }
 
-    fn middle(&self, s: &str, a: Area, c: u32) {
+    fn middle(&self, s: &str, a: Area, c: Color32) {
         let r = rect(self.x + a.x, self.y + a.y, a.w, a.h);
-        self.p.text(r.center(), Align2::CENTER_CENTER, s, font(12.5, true), color(c));
+        self.p.text(r.center(), Align2::CENTER_CENTER, s, font(12.5, true), c);
     }
 
     /// One line of text, cut with "…" where it does not fit.
-    fn text(&self, s: &str, a: Area, size: f64, bold: bool, c: u32, right: bool) {
-        let mut job = LayoutJob::single_section(s.replace('\n', " "), TextFormat::simple(font(size, bold), color(c)));
+    fn text(&self, s: &str, a: Area, size: f64, bold: bool, c: Color32, right: bool) {
+        let mut job = LayoutJob::single_section(s.replace('\n', " "), TextFormat::simple(font(size, bold), c));
         job.wrap = TextWrapping::truncate_at_width(a.w.max(0.0) as f32);
         let galley = self.p.layout_job(job);
         let r = rect(self.x + a.x, self.y + a.y, a.w, a.h);
         let from = if right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }.align_size_within_rect(galley.size(), r);
-        self.p.galley(from.min, galley, color(c));
+        self.p.galley(from.min, galley, c);
     }
 }
 
@@ -93,7 +88,7 @@ fn area(x: f64, y: f64, w: f64, h: f64) -> Area {
 fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
     let all = area(0.0, 0.0, w, h);
     let line = area(INNER, 0.0, w - 2.0 * INNER, h);
-    let marked = |c: u32| {
+    let marked = |c: Color32| {
         if hot {
             pen.fill(all, 8.0, c);
         }
@@ -101,15 +96,15 @@ fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
     match part {
         Part::Card { figure, tone, lines, side } => {
             let (ink, state) = inks(*tone);
-            marked(CARD_HOT);
+            marked(hues().card_hi);
             let spot = rect(pen.x + INNER, pen.y + ((h - FIGURE) / 2.0).floor(), FIGURE, FIGURE);
-            crew::figure(*figure).paint(pen.p, spot, pose(*tone), color(if hot { CARD_HOT } else { BG }));
+            crew::figure(*figure).paint(pen.p, spot, pose(*tone), if hot { hues().card_hi } else { hues().bg });
             let left = INNER + FIGURE + 10.0;
             let turn = *tone == Tone::Turn;
             let mut side_width = pen.width_of(side, 12.0, turn).min(w * 0.42);
             let mut edge = w - INNER;
             if turn {
-                pen.fill(area(edge - side_width - 16.0, ((h - 22.0) / 2.0).floor(), side_width + 16.0, 22.0), 5.0, FIRE);
+                pen.fill(area(edge - side_width - 16.0, ((h - 22.0) / 2.0).floor(), side_width + 16.0, 22.0), 5.0, hues().fire);
                 edge -= 8.0;
             }
             pen.text(side, area(edge - side_width, 0.0, side_width, h), 12.0, turn, state, true);
@@ -119,79 +114,79 @@ fn draw(pen: &Pen, part: &Part, w: f64, h: f64, hot: bool) {
             for (i, line) in lines.iter().enumerate() {
                 let (size, bold, c) = match i {
                     0 => (13.5, true, ink),
-                    _ => (12.0, false, if *tone == Tone::Sleeping { FAINT } else { DIM }),
+                    _ => (12.0, false, if *tone == Tone::Sleeping { hues().faint } else { hues().dim }),
                 };
                 pen.text(line, area(left, y, room, LINE), size, bold, c, false);
                 y += LINE;
             }
         }
         Part::Quote { lines } => {
-            pen.fill(all, 6.0, CARD);
+            pen.fill(all, 6.0, hues().card);
             for (i, line) in lines.iter().enumerate() {
                 pen.code(line, area(8.0, 6.0 + i as f64 * QUOTE_LINE, w - 10.0, QUOTE_LINE));
             }
         }
         Part::Deny { text } | Part::Look { text } => {
-            pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
-            pen.middle(text, all, TEXT);
+            pen.fill(all, 6.0, if hot { hues().border } else { hues().card_hi });
+            pen.middle(text, all, hues().text);
         }
         Part::Steps { at, of, text } => {
             for i in 0..*of {
-                pen.fill(area(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { GOLD } else { TRACK });
+                pen.fill(area(i as f64 * (STEP + 4.0), ((h - STEP) / 2.0).floor(), STEP, STEP), 1.5, if i <= *at { hues().accent } else { hues().track });
             }
             let left = *of as f64 * (STEP + 4.0) + 6.0;
-            pen.text(text, area(left, 0.0, w - left, h), 12.0, false, DIM, false);
+            pen.text(text, area(left, 0.0, w - left, h), 12.0, false, hues().dim, false);
         }
         Part::Pick { text, more, many, on } => {
-            pen.fill(all, 6.0, if hot { BORDER } else { CARD_HOT });
+            pen.fill(all, 6.0, if hot { hues().border } else { hues().card_hi });
             let mut left = INNER;
             if *many || *on {
                 let y = ((h - BOX) / 2.0).floor();
-                pen.fill(area(left, y, BOX, BOX), 2.5, if *on { GOLD } else { FAINT });
+                pen.fill(area(left, y, BOX, BOX), 2.5, if *on { hues().accent } else { hues().faint });
                 if !on {
-                    pen.fill(area(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, BG);
+                    pen.fill(area(left + 1.5, y + 1.5, BOX - 3.0, BOX - 3.0), 1.5, hues().bg);
                 }
                 left += BOX + 9.0;
             }
             let wide = w - left - INNER;
-            pen.text(text, if more.is_empty() { area(left, 0.0, wide, h) } else { area(left, 5.0, wide, LINE) }, 12.5, true, TEXT, false);
+            pen.text(text, if more.is_empty() { area(left, 0.0, wide, h) } else { area(left, 5.0, wide, LINE) }, 12.5, true, hues().text, false);
             if !more.is_empty() {
-                pen.text(more, area(left, 21.0, wide, LINE), 11.5, false, DIM, false);
+                pen.text(more, area(left, 21.0, wide, LINE), 11.5, false, hues().dim, false);
             }
         }
         Part::Allow { text, ready } => {
-            pen.fill(all, 6.0, if !ready { TRACK } else if hot { TEXT } else { GOLD });
-            pen.middle(text, all, if *ready { ON_GOLD } else { FAINT });
+            pen.fill(all, 6.0, if !ready { hues().track } else if hot { hues().text } else { hues().accent });
+            pen.middle(text, all, if *ready { hues().on_bright } else { hues().faint });
         }
         Part::Line { text } => {
-            marked(CARD_HOT);
-            pen.text(text, line, 12.5, false, DIM, false);
+            marked(hues().card_hi);
+            pen.text(text, line, 12.5, false, hues().dim, false);
         }
-        Part::Note { text } => pen.text(text, line, 13.0, false, DIM, false),
+        Part::Note { text } => pen.text(text, line, 13.0, false, hues().dim, false),
         Part::Limits(gauges) => {
-            marked(CARD);
+            marked(hues().card);
             for (i, g) in gauges.iter().enumerate() {
                 let y = 7.0 + gauge_top(gauges, i);
                 if i == 0 || gauges[i - 1].agent != g.agent {
-                    pen.text(g.agent, area(INNER, y, 56.0, 20.0), 12.5, true, TEXT, false);
+                    pen.text(g.agent, area(INNER, y, 56.0, 20.0), 12.5, true, hues().text, false);
                 }
-                pen.text(&g.window, area(INNER + 58.0, y, 48.0, 20.0), 12.0, false, DIM, false);
+                pen.text(&g.window, area(INNER + 58.0, y, 48.0, 20.0), 12.0, false, hues().dim, false);
                 let from = INNER + 108.0;
                 let step = ((w - INNER - 44.0 - from) / CELLS as f64).floor();
                 let lit = (g.percent as usize * CELLS).div_ceil(100);
                 for k in 0..CELLS {
-                    pen.fill(area(from + k as f64 * step, y + 6.0, step - 3.0, 8.0), 2.0, if k < lit { gauge_color(g.percent) } else { TRACK });
+                    pen.fill(area(from + k as f64 * step, y + 6.0, step - 3.0, 8.0), 2.0, if k < lit { gauge_color(g.percent) } else { hues().track });
                 }
-                pen.text(&format!("{}%", g.percent), area(w - INNER - 40.0, y, 40.0, 20.0), 12.5, true, TEXT, true);
+                pen.text(&format!("{}%", g.percent), area(w - INNER - 40.0, y, 40.0, 20.0), 12.5, true, hues().text, true);
             }
         }
         Part::Open { text } => {
-            marked(CARD_HOT);
-            pen.text(text, line, 13.0, true, TEXT, false);
+            marked(hues().card_hi);
+            pen.text(text, line, 13.0, true, hues().text, false);
         }
         Part::Quit { text } => {
-            marked(CARD_HOT);
-            pen.text(text, line, 13.0, false, DIM, true);
+            marked(hues().card_hi);
+            pen.text(text, line, 13.0, false, hues().dim, true);
         }
     }
 }
@@ -223,11 +218,11 @@ impl Board {
             let card = rect(MARGIN, MARGIN, WIDTH, high);
             let shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(110) };
             p.add(shadow.as_shape(card, 14.0));
-            p.rect_filled(card, 14.0, color(BORDER));
-            p.rect_filled(card.shrink(1.0), 13.0, color(BG));
+            p.rect_filled(card, 14.0, hues().border);
+            p.rect_filled(card.shrink(1.0), 13.0, hues().bg);
             // The rule above "open" and "quit", which are always the last line.
             let pen = Pen { p, x: MARGIN, y: MARGIN };
-            pen.fill(area(EDGE + INNER, high - EDGE - LAST - RULE, WIDTH - 2.0 * (EDGE + INNER), 1.0), 0.0, BORDER);
+            pen.fill(area(EDGE + INNER, high - EDGE - LAST - RULE, WIDTH - 2.0 * (EDGE + INNER), 1.0), 0.0, hues().border);
             for (e, a) in entries.iter().zip(&places) {
                 let pen = Pen { p, x: MARGIN + a.x, y: MARGIN + a.y };
                 draw(&pen, &e.part, a.w, a.h, !e.id.is_empty() && hot == Some(e.id.as_str()));

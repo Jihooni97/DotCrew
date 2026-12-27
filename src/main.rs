@@ -256,8 +256,6 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
-            // The design is dark only, so keep the title bar dark on a light Mac as well.
-            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
             // Pictures of another size, whatever size the window had last.
             #[cfg(debug_assertions)]
             if let Some((w, h)) = std::env::var("DOTCREW_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {

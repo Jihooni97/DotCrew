@@ -99,13 +99,16 @@ impl Figure {
     }
 
     /// The colored cells: column, row and color. `behind` is what shows through open eyes.
-    pub fn cells(&self, pose: Pose, behind: u32) -> Vec<(i32, i32, u32)> {
+    pub fn cells(&self, pose: Pose, behind: Color32) -> Vec<(i32, i32, u32)> {
+        let behind = u32::from_be_bytes([0, behind.r(), behind.g(), behind.b()]);
+        // The colours are made for a dark ground. On paper they need more ink.
+        let body = if behind > 0x80_80_80 { mix(self.color, mix(self.color, 0)) } else { self.color };
         let mut out = Vec::with_capacity(COLS * ROWS + 3);
         for y in 0..ROWS {
             for x in 0..COLS {
                 let color = match self.cell(x, y) {
-                    Some(true) => self.color,
-                    Some(false) if pose == Pose::Sleep => mix(self.color, behind),
+                    Some(true) => body,
+                    Some(false) if pose == Pose::Sleep => mix(body, behind),
                     Some(false) => behind,
                     None => continue,
                 };
@@ -120,7 +123,7 @@ impl Figure {
         };
         // From a place where the body reaches the side.
         let from = (2..ROWS).find(|y| self.cell(COLS - 1, *y) == Some(true)).unwrap_or(2) as i32;
-        out.extend(arm.iter().map(|(x, y)| (COLS as i32 + x, from + y, self.color)));
+        out.extend(arm.iter().map(|(x, y)| (COLS as i32 + x, from + y, body)));
         out
     }
 
@@ -130,7 +133,6 @@ impl Figure {
         let (w, h) = pose.size();
         let cell = ((rect.width() / w as f32).min(rect.height() / h as f32) * scale).floor().max(1.0) / scale;
         let from = ((rect.center() - Vec2::new(w as f32, h as f32) * cell / 2.0) * scale).round() / scale;
-        let behind = u32::from_be_bytes([0, behind.r(), behind.g(), behind.b()]);
         let cells = self.cells(pose, behind).into_iter().map(|(x, y, color)| {
             let [_, r, g, b] = color.to_be_bytes();
             (Rect::from_min_size(from + Vec2::new(x as f32, y as f32) * cell, Vec2::splat(cell)), Color32::from_rgb(r, g, b))
@@ -154,10 +156,10 @@ mod tests {
     fn parts_fit_together() {
         for n in 0..3000 {
             let f = figure(n);
-            assert!(f.cells(Pose::Sit, 0).len() >= 24, "{n} is too thin");
+            assert!(f.cells(Pose::Sit, Color32::BLACK).len() >= 24, "{n} is too thin");
             for pose in [Pose::Sit, Pose::Wave, Pose::WaveLow, Pose::Down, Pose::Sleep] {
                 let (w, h) = pose.size();
-                assert!(f.cells(pose, 0).iter().all(|(x, y, _)| (0..w as i32).contains(x) && (0..h as i32).contains(y)), "{n} {pose:?}");
+                assert!(f.cells(pose, Color32::BLACK).iter().all(|(x, y, _)| (0..w as i32).contains(x) && (0..h as i32).contains(y)), "{n} {pose:?}");
             }
             assert_eq!((0..COLS).filter(|x| (0..ROWS).any(|y| f.cell(*x, y) == Some(false))).count() % 2, 0);
         }

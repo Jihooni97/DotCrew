@@ -148,7 +148,7 @@ impl DeckApp {
         let scenes = Scene::all(self.tucked_away.0 || scene == Scene::Icon);
         let number = scenes.iter().position(|s| *s == scene).unwrap_or(0);
         let (before, next) = (number.checked_sub(1).map(|i| scenes[i]), scenes.get(number + 1).copied());
-        Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(12.0).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().control_border)).corner_radius(12.0).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (title, about) = match scene {
@@ -158,7 +158,7 @@ impl DeckApp {
                     Scene::Answers => (self.t("답은 여기서 해도 돼요", "You can answer right here"), self.t("답하기", "Answers")),
                     Scene::Chat => (self.t("말도 여기서 걸 수 있어요", "You can talk to them right here"), self.t("대화", "Chat")),
                 };
-                ui.label(RichText::new(title).font(bold(17.0)).color(TEXT));
+                ui.label(RichText::new(title).font(bold(17.0)).color(hues().text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.scope(|ui| pixel_steps(ui, number, scenes.len(), about));
                 });
@@ -176,7 +176,7 @@ impl DeckApp {
                 ui.set_min_height(32.0);
                 match before {
                     Some(before) => {
-                        if ui.add(egui::Button::new(RichText::new(self.t("이전", "Back")).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0))).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(self.t("이전", "Back")).font(bold(13.0)).color(hues().text)).min_size(Vec2::new(76.0, 32.0))).clicked() {
                             to = before;
                         }
                     }
@@ -190,7 +190,7 @@ impl DeckApp {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let text = if next.is_some() { self.t("다음", "Next") } else { self.t("시작하기", "Start") };
-                    let button = egui::Button::new(RichText::new(text).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(Vec2::new(92.0, 32.0));
+                    let button = egui::Button::new(RichText::new(text).font(bold(13.0)).color(hues().bg)).fill(hues().accent).min_size(Vec2::new(92.0, 32.0));
                     if ui.add(button).clicked() {
                         match next {
                             Some(next) => to = next,
@@ -287,12 +287,12 @@ impl DeckApp {
             ];
             for (number, text) in steps {
                 ui.horizontal_top(|ui| {
-                    ui.add_sized([10.0, 18.0], egui::Label::new(RichText::new(number).font(bold(14.0)).color(ACCENT)));
-                    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(TEXT)).wrap());
+                    ui.add_sized([10.0, 18.0], egui::Label::new(RichText::new(number).font(bold(14.0)).color(hues().accent)));
+                    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(hues().text)).wrap());
                 });
             }
             ui.add_space(8.0);
-            ui.label(RichText::new(tr(lang, "안 해도 돼요. 알림은 그대로 와요.", "You can skip this. Notifications come anyway.")).size(12.5).color(DIM));
+            ui.label(RichText::new(tr(lang, "안 해도 돼요. 알림은 그대로 와요.", "You can skip this. Notifications come anyway.")).size(12.5).color(hues().dim));
         });
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -304,7 +304,7 @@ impl DeckApp {
                 "끌어다 놓기가 안 되면, 열린 창의 시스템 트레이 아이콘 목록에서 DotCrew를 켜세요",
                 "If dragging does not work, turn on DotCrew there in the list of system tray icons",
             );
-            ui.label(RichText::new(text).size(12.5).color(DIM));
+            ui.label(RichText::new(text).size(12.5).color(hues().dim));
         });
     }
 
@@ -329,13 +329,13 @@ impl DeckApp {
                 if ui.button(tr(lang, "알림 켜기", "Turn on notifications")).clicked() {
                     self.ask_for_notes();
                 }
-                ui.label(RichText::new(tr(lang, "macOS가 한 번 물어보면 허용을 눌러 주세요", "macOS asks once. Please choose Allow")).size(12.5).color(DIM));
+                ui.label(RichText::new(tr(lang, "macOS가 한 번 물어보면 허용을 눌러 주세요", "macOS asks once. Please choose Allow")).size(12.5).color(hues().dim));
             } else if notify::blocked() {
                 if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
                     notify::open_system_settings();
                 }
                 let text = tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"));
-                ui.label(RichText::new(text).size(12.5).color(WARN));
+                ui.label(RichText::new(text).size(12.5).color(hues().warn));
             } else {
                 if ui.button(tr(lang, "하나 받아 보기", "Send me one")).clicked() {
                     let note = notify::Note {
@@ -347,11 +347,11 @@ impl DeckApp {
                     };
                     notify::send(note, self.settings.sound_turn.clone());
                 }
-                ui.label(RichText::new(tr(lang, "알림이 켜져 있어요", "Notifications are on")).size(12.5).color(DIM));
+                ui.label(RichText::new(tr(lang, "알림이 켜져 있어요", "Notifications are on")).size(12.5).color(hues().dim));
             }
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(tr(lang, "무엇을 언제 알릴지는 설정에서 고를 수 있어요", "Choose in the settings what I tell you, and when")).size(12.0).color(FAINT));
+        ui.label(RichText::new(tr(lang, "무엇을 언제 알릴지는 설정에서 고를 수 있어요", "Choose in the settings what I tell you, and when")).size(12.0).color(hues().faint));
     }
 
     fn guide_answers(&mut self, ui: &mut egui::Ui) {
@@ -366,9 +366,9 @@ impl DeckApp {
         if ui.checkbox(&mut on, RichText::new(answer_here_name(lang)).font(bold(13.5))).changed() {
             self.set_answer_here(on);
         }
-        ui.label(RichText::new(answer_here_warning(lang)).size(12.0).color(if on { WARN } else { FAINT }));
+        ui.label(RichText::new(answer_here_warning(lang)).size(12.0).color(if on { hues().warn } else { hues().faint }));
         if let Some(e) = self.ask_error_text() {
-            ui.label(RichText::new(e).size(12.0).color(ERR));
+            ui.label(RichText::new(e).size(12.0).color(hues().err));
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -384,7 +384,7 @@ impl DeckApp {
             }
         });
         if self.keys.is_taken() {
-            ui.label(RichText::new(key_taken(lang)).size(12.0).color(WARN));
+            ui.label(RichText::new(key_taken(lang)).size(12.0).color(hues().warn));
         }
     }
 
@@ -401,9 +401,9 @@ impl DeckApp {
         if ui.checkbox(&mut on, RichText::new(send_tasks_name(lang)).font(bold(13.5))).changed() {
             self.set_send_tasks(on);
         }
-        ui.label(RichText::new(send_tasks_warning(lang)).size(12.0).color(if on { WARN } else { FAINT }));
+        ui.label(RichText::new(send_tasks_warning(lang)).size(12.0).color(if on { hues().warn } else { hues().faint }));
         if let Some(e) = self.send_error_text() {
-            ui.label(RichText::new(e).size(12.0).color(ERR));
+            ui.label(RichText::new(e).size(12.0).color(hues().err));
         }
         if self.settings.send_tasks && snap.sessions.iter().any(|s| takes_words(s) && !self.outbox.is_here(&s.key)) {
             ui.add_space(6.0);
@@ -412,10 +412,10 @@ impl DeckApp {
                 "지금 열려 있는 세션은 한 번만 연결해 주세요. 그 세션의 대화를 열면 방법이 나와요.",
                 "Sessions that are open now have to be connected once. Open the chat of a session to see how.",
             );
-            ui.label(RichText::new(text).size(12.5).color(DIM));
+            ui.label(RichText::new(text).size(12.5).color(hues().dim));
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(tr(lang, "Claude Code 2.1.287부터 돼요. Codex 대화는 읽을 수만 있어요", "Needs Claude Code 2.1.287 or newer. Chats of Codex can only be read")).size(12.0).color(FAINT));
+        ui.label(RichText::new(tr(lang, "Claude Code 2.1.287부터 돼요. Codex 대화는 읽을 수만 있어요", "Needs Claude Code 2.1.287 or newer. Chats of Codex can only be read")).size(12.0).color(hues().faint));
     }
 }
 
@@ -449,7 +449,7 @@ fn shows(scene: Scene, lang: Lang) -> &'static str {
 }
 
 fn says(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(DIM)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(14.0).color(hues().dim)).wrap());
 }
 
 pub fn answer_here_name(lang: Lang) -> &'static str {

@@ -163,7 +163,7 @@ pub fn light_up(mut job: LayoutJob, wanted: &Wanted) -> LayoutJob {
                 let mut new = part.clone();
                 (new.byte_range, new.leading_space) = (ByteIndex(at)..ByteIndex(to), std::mem::take(&mut space));
                 if lit {
-                    (new.format.color, new.format.background) = (ON_BRAND, ACCENT);
+                    (new.format.color, new.format.background) = (hues().on_bright, hues().accent);
                 }
                 job.sections.push(new);
                 at = to;
@@ -224,7 +224,7 @@ mod tests {
         job.append("und 환불", 0.0, format(Color32::GREEN));
         let new = light_up(job.clone(), &Wanted::new("refund give"));
         assert_eq!(new.text, job.text);
-        let parts: Vec<_> = new.sections.iter().map(|s| (&new.text[usize::from(s.byte_range.start)..usize::from(s.byte_range.end)], s.format.color == ON_BRAND)).collect();
+        let parts: Vec<_> = new.sections.iter().map(|s| (&new.text[usize::from(s.byte_range.start)..usize::from(s.byte_range.end)], s.format.color == hues().on_bright)).collect();
         assert_eq!(parts, [("Give", true), (" a ", false), ("ref", true), ("und", true), (" 환불", false)]);
         assert_eq!(new.sections.iter().map(|s| s.leading_space).collect::<Vec<_>>(), [3.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(light_up(job.clone(), &Wanted::new("none")), job);

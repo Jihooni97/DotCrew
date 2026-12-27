@@ -34,12 +34,12 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         add(ui)
     });
     let r = out.response.rect;
-    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
     out.inner
 }
 
 pub fn section_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(bold(12.0)).color(DIM));
+    ui.label(RichText::new(text).font(bold(12.0)).color(hues().dim));
     ui.add_space(2.0);
 }
 
@@ -50,7 +50,7 @@ pub fn progress_bar(ui: &mut egui::Ui, frac: f32, color: Color32, height: f32) {
     let lit = if frac > 0.0 { ((frac.min(1.0) * count as f32).round() as usize).max(1) } else { 0 };
     for i in 0..count {
         let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * (height + 2.0), 0.0), Vec2::splat(height));
-        ui.painter().rect_filled(r, 1.0, if i < lit { color } else { TRACK });
+        ui.painter().rect_filled(r, 1.0, if i < lit { color } else { hues().track });
     }
 }
 
@@ -61,7 +61,7 @@ pub fn pixel_bar(ui: &mut egui::Ui, percent: f64, color: Color32) {
     let lit = (percent / 5.0).ceil() as usize;
     for i in 0..20 {
         let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * STEP, 0.0), Vec2::splat(10.0));
-        ui.painter().rect_filled(r, 2.0, if i < lit { color } else { TRACK });
+        ui.painter().rect_filled(r, 2.0, if i < lit { color } else { hues().track });
     }
 }
 
@@ -72,15 +72,15 @@ pub fn pixel_steps(ui: &mut egui::Ui, at: usize, of: usize, text: &str) {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} / {of}", (at + 1).min(of))));
         for i in 0..of {
             let spot = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 13.0, 4.0), Vec2::splat(9.0));
-            ui.painter().rect_filled(spot, 2.0, if i <= at { ACCENT } else { TRACK });
+            ui.painter().rect_filled(spot, 2.0, if i <= at { hues().accent } else { hues().track });
         }
-        ui.label(RichText::new(text).size(12.5).color(DIM));
+        ui.label(RichText::new(text).size(12.5).color(hues().dim));
     });
 }
 
 /// A button for what matters less, without a frame.
 pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(text).size(12.5).color(DIM)).frame(false)).clicked()
+    ui.add(egui::Button::new(RichText::new(text).size(12.5).color(hues().dim)).frame(false)).clicked()
 }
 
 /// Whether there is something to open. The samples show the button as well.
@@ -107,7 +107,7 @@ fn activity_pixels(ui: &mut egui::Ui, bins: &[u16], color: Color32, hint: &str) 
         let lit = ((*n as f32 / max).sqrt() * ROWS as f32).ceil() as usize;
         for y in 0..ROWS {
             let corner = egui::pos2(rect.left() + x as f32 * STEP, rect.bottom() - (y + 1) as f32 * STEP + 1.5);
-            let fill = if y < lit { color } else { TRACK };
+            let fill = if y < lit { color } else { hues().track };
             ui.painter().rect_filled(egui::Rect::from_min_size(corner, Vec2::splat(4.5)), 1.0, fill);
         }
     }
@@ -154,11 +154,11 @@ pub fn cost_text(t: &Tally, lang: Lang) -> String {
 
 pub fn load_color(pct: f64) -> Color32 {
     if pct >= 90.0 {
-        ERR
+        hues().err
     } else if pct >= 70.0 {
-        WARN
+        hues().warn
     } else {
-        ACCENT
+        hues().accent
     }
 }
 
@@ -194,13 +194,13 @@ impl eframe::App for DeckApp {
             .exact_size(84.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::NONE.fill(BG).inner_margin(Margin::symmetric(10, 16)))
+            .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin::symmetric(10, 16)))
             .show(ui, |ui| self.rail(ui, &snap));
 
         const SIDES: Margin = Margin { left: 24, right: 24, top: 10, bottom: 16 };
         // Above the title when there is no room above it.
         const ALONE: i8 = 18;
-        egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg)).show(ui, |ui| {
             if self.tab == Tab::Sessions && self.chat.is_some() {
                 self.chat_page(ui, &snap);
                 return;
@@ -414,9 +414,9 @@ impl DeckApp {
     /// Says whether its button and "close" were clicked.
     fn note_line(&self, ui: &mut egui::Ui, text: &str, button: Option<&str>, away: &str) -> (bool, bool) {
         let (mut go, mut close) = (false, false);
-        Frame::NONE.fill(CARD_HI).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
+        Frame::NONE.fill(hues().card_hi).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(text).size(13.5).color(TEXT));
+                ui.label(RichText::new(text).size(13.5).color(hues().text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close = quiet_button(ui, away);
                     ui.add_space(6.0);
@@ -430,44 +430,44 @@ impl DeckApp {
 
     fn update_card(&mut self, ui: &mut egui::Ui, update: &Update, offer: Offer, step: Step) {
         let (mut install, mut close) = (false, false);
-        Frame::NONE.fill(CARD).stroke(Stroke::new(1.0, CONTROL_BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
+        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().control_border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let title = if self.ko() { format!("DotCrew {} 버전", update.name()) } else { format!("DotCrew {}", update.name()) };
-            ui.label(RichText::new(title).font(bold(16.0)).color(TEXT));
+            ui.label(RichText::new(title).font(bold(16.0)).color(hues().text));
             ui.add_space(4.0);
             for line in if self.ko() { &offer.ko } else { &offer.en } {
                 ui.horizontal_top(|ui| {
                     let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 18.0), Sense::hover());
-                    ui.painter().rect_filled(egui::Rect::from_center_size(dot.center(), Vec2::splat(5.0)), 1.0, ACCENT);
-                    ui.add(egui::Label::new(RichText::new(line).size(13.5).color(DIM)).wrap());
+                    ui.painter().rect_filled(egui::Rect::from_center_size(dot.center(), Vec2::splat(5.0)), 1.0, hues().accent);
+                    ui.add(egui::Label::new(RichText::new(line).size(13.5).color(hues().dim)).wrap());
                 });
             }
             ui.add_space(10.0);
             match step {
                 Step::Loading(part) => {
                     ui.horizontal(|ui| {
-                        pixel_bar(ui, f64::from(part) * 100.0, ACCENT);
+                        pixel_bar(ui, f64::from(part) * 100.0, hues().accent);
                         ui.add_space(8.0);
-                        ui.label(RichText::new(format!("{} {:.0}%", self.t("받는 중", "Downloading"), part * 100.0)).size(13.0).color(TEXT));
+                        ui.label(RichText::new(format!("{} {:.0}%", self.t("받는 중", "Downloading"), part * 100.0)).size(13.0).color(hues().text));
                     });
                 }
                 Step::Placing | Step::Done => {
                     ui.horizontal(|ui| {
-                        pixel_bar(ui, 100.0, ACCENT);
+                        pixel_bar(ui, 100.0, hues().accent);
                         ui.add_space(8.0);
-                        ui.label(RichText::new(self.t("바꾸는 중이에요. 곧 새 버전이 켜져요", "Installing. The new version opens in a moment")).size(13.0).color(TEXT));
+                        ui.label(RichText::new(self.t("바꾸는 중이에요. 곧 새 버전이 켜져요", "Installing. The new version opens in a moment")).size(13.0).color(hues().text));
                     });
                 }
                 Step::Rest | Step::Failed(_) => {
                     if let Step::Failed(trouble) = step {
-                        ui.add(egui::Label::new(RichText::new(self.trouble_text(trouble)).size(13.0).color(ERR)).wrap());
+                        ui.add(egui::Label::new(RichText::new(self.trouble_text(trouble)).size(13.0).color(hues().err)).wrap());
                         ui.add_space(8.0);
                     }
                     ui.horizontal(|ui| {
                         // A folder that cannot be changed stays like that.
                         if step != Step::Failed(Trouble::Place) {
                             let label = if step == Step::Rest { self.t("지금 업데이트", "Update now") } else { self.t("다시 해 보기", "Try again") };
-                            let button = egui::Button::new(RichText::new(label).font(bold(13.5)).color(BG)).fill(ACCENT);
+                            let button = egui::Button::new(RichText::new(label).font(bold(13.5)).color(hues().bg)).fill(hues().accent);
                             install = ui.add(button).clicked();
                             ui.add_space(6.0);
                         }
@@ -480,7 +480,7 @@ impl DeckApp {
                     if step == Step::Rest {
                         ui.add_space(6.0);
                         let text = self.t("DotCrew가 새 버전을 받아 바꾸고 다시 켜져요. 설정은 그대로예요", "DotCrew gets the new version and starts again. Your settings stay");
-                        ui.label(RichText::new(text).size(12.0).color(FAINT));
+                        ui.label(RichText::new(text).size(12.0).color(hues().faint));
                     }
                 }
             }
@@ -531,11 +531,11 @@ impl DeckApp {
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, sel, label));
                 let p = ui.painter();
                 if sel {
-                    p.rect_filled(rect, CornerRadius::same(12), CONTROL);
+                    p.rect_filled(rect, CornerRadius::same(12), hues().control);
                 } else if resp.hovered() {
-                    p.rect_filled(rect, CornerRadius::same(12), CARD);
+                    p.rect_filled(rect, CornerRadius::same(12), hues().card);
                 }
-                let col = if sel { TEXT } else { FAINT };
+                let col = if sel { hues().text } else { hues().faint };
                 icons::paint(p, icon, egui::Rect::from_center_size(rect.center() - Vec2::new(0.0, 9.0), Vec2::splat(20.0)), col);
                 p.text(
                     rect.center() + Vec2::new(0.0, 14.0),
@@ -546,8 +546,8 @@ impl DeckApp {
                 );
                 if badge > 0 {
                     let bc = rect.right_top() + Vec2::new(-14.0, 10.0);
-                    p.rect_filled(egui::Rect::from_center_size(bc, Vec2::splat(16.0)), 4.0, BRAND);
-                    p.text(bc, Align2::CENTER_CENTER, badge.to_string(), bold(11.0), ON_BRAND);
+                    p.rect_filled(egui::Rect::from_center_size(bc, Vec2::splat(16.0)), 4.0, hues().fire);
+                    p.text(bc, Align2::CENTER_CENTER, badge.to_string(), bold(11.0), hues().on_bright);
                 }
                 if resp.clicked() {
                     // From a talk back to everyone.
@@ -561,9 +561,9 @@ impl DeckApp {
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 let mode = self.settings.keep_awake;
                 let (icon, col, on) = match mode {
-                    KeepAwakeMode::Off => (Icon::CupEmpty, FAINT, false),
-                    KeepAwakeMode::DuringSessions => (Icon::CupHot, TEXT, false),
-                    KeepAwakeMode::Always => (Icon::CupHot, TEXT, true),
+                    KeepAwakeMode::Off => (Icon::CupEmpty, hues().faint, false),
+                    KeepAwakeMode::DuringSessions => (Icon::CupHot, hues().text, false),
+                    KeepAwakeMode::Always => (Icon::CupHot, hues().text, true),
                 };
                 let hover = match (mode, self.ko()) {
                     (KeepAwakeMode::Off, true) => "잠자기 방지: 꺼짐",
@@ -595,19 +595,19 @@ impl DeckApp {
                 Tab::Tools => self.t("도구", "Tools").into(),
                 Tab::Settings => self.t("설정", "Settings").into(),
             };
-            ui.label(RichText::new(title).font(bold(20.0)).color(TEXT));
+            ui.label(RichText::new(title).font(bold(20.0)).color(hues().text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let pin = self.settings.on_top;
                 let tip = self.t("항상 위에 표시", "Keep window on top");
-                if icon_button(ui, Icon::Pin, 16.0, if pin { TEXT } else { DIM }, pin, tip).clicked() {
+                if icon_button(ui, Icon::Pin, 16.0, if pin { hues().text } else { hues().dim }, pin, tip).clicked() {
                     self.settings.on_top = !pin;
                     self.save_settings();
                 }
-                if icon_button(ui, Icon::Refresh, 16.0, DIM, false, self.t("새로고침", "Refresh")).clicked() {
+                if icon_button(ui, Icon::Refresh, 16.0, hues().dim, false, self.t("새로고침", "Refresh")).clicked() {
                     *self.refresh_now.lock().unwrap() = true;
                 }
                 let lang_label = if self.ko() { "EN" } else { "한" };
-                if ui.add(egui::Button::new(RichText::new(lang_label).size(12.0).color(DIM)).frame(false)).clicked() {
+                if ui.add(egui::Button::new(RichText::new(lang_label).size(12.0).color(hues().dim)).frame(false)).clicked() {
                     self.settings.language = if self.ko() { Lang::En } else { Lang::Ko };
                     self.save_settings();
                 }
@@ -634,13 +634,13 @@ impl DeckApp {
                     ui.add_space(8.0);
                     let shown = ui.scope(|ui| {
                         ui.spacing_mut().item_spacing.x = 7.0;
-                        ui.label(RichText::new(format!("{:.0}%", most.used)).size(12.5).color(if most.used >= 70.0 { load_color(most.used) } else { DIM }));
+                        ui.label(RichText::new(format!("{:.0}%", most.used)).size(12.5).color(if most.used >= 70.0 { load_color(most.used) } else { hues().dim }));
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(48.0, 4.0), Sense::hover());
                         for i in 0..10 {
                             let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 5.0, 0.0), Vec2::new(3.5, 4.0));
-                            ui.painter().rect_filled(r, 0, if (i as f64) < (most.used / 10.0).ceil() { load_color(most.used) } else { TRACK });
+                            ui.painter().rect_filled(r, 0, if (i as f64) < (most.used / 10.0).ceil() { load_color(most.used) } else { hues().track });
                         }
-                        ui.label(RichText::new(format!("{name} {}", most.name(lang))).size(12.5).color(DIM));
+                        ui.label(RichText::new(format!("{name} {}", most.name(lang))).size(12.5).color(hues().dim));
                     });
                     shown.response.on_hover_text(tip);
                 }
@@ -648,7 +648,7 @@ impl DeckApp {
                 if today.tokens() > 0 && !any {
                     let text = format!("{} {}", self.t("오늘", "Today"), amounts(&today, self.settings.language));
                     let tip = self.t("오늘 쓴 토큰과 API 가격으로 셈한 값", "Tokens used today, and what they would cost through the API");
-                    ui.label(RichText::new(text).size(12.5).color(DIM)).on_hover_text(tip);
+                    ui.label(RichText::new(text).size(12.5).color(hues().dim)).on_hover_text(tip);
                 }
             });
         });
@@ -657,7 +657,7 @@ impl DeckApp {
     /// Stands where the usage would be; a click shows what to do.
     fn login_link(&mut self, ui: &mut egui::Ui, text: &str) {
         let tip = self.t("해결 방법 보기", "Show what to do");
-        if ui.add(egui::Button::new(RichText::new(text).size(12.5).color(WARN)).frame(false)).on_hover_text(tip).clicked() {
+        if ui.add(egui::Button::new(RichText::new(text).size(12.5).color(hues().warn)).frame(false)).on_hover_text(tip).clicked() {
             self.tab = Tab::Usage;
         }
     }
@@ -676,7 +676,7 @@ impl DeckApp {
             self.waiting_row(ui, s);
         }
         let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
         ui.add_space(8.0);
         for wanted in [Status::Working, Status::Done, Status::Resting] {
             let mut list: Vec<&Session> = snap.sessions.iter().filter(|s| s.status == wanted).collect();
@@ -716,7 +716,7 @@ impl DeckApp {
     /// The figure of a project; a click opens the picker under this session.
     fn figure_button(&mut self, ui: &mut egui::Ui, s: &Session, rect: egui::Rect, pose: Pose) {
         let resp = ui.interact(rect, ui.scope_id().with(("figure", &s.key)), Sense::click());
-        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, BG);
+        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, hues().bg);
         let tip = self.t("모습과 알림 바꾸기", "Change its figure and notifications");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
         if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -728,7 +728,7 @@ impl DeckApp {
     fn waiting_row(&mut self, ui: &mut egui::Ui, s: &Session) {
         let failed = s.status == Status::Failed;
         let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
         // A click next to the buttons opens the talk.
         let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("talk", &s.key)).sense(Sense::click()), |ui| Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 13, bottom: 6 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -745,9 +745,9 @@ impl DeckApp {
                         };
                         // With an answer below, that is the first thing to do.
                         let failed = failed || s.ask.is_some();
-                        let label = RichText::new(label).font(bold(13.0)).color(if failed { TEXT } else { ON_BRAND });
+                        let label = RichText::new(label).font(bold(13.0)).color(if failed { hues().text } else { hues().on_bright });
                         let b = egui::Button::new(label).min_size(Vec2::new(0.0, 32.0));
-                        let b = if failed { b.fill(BG).stroke(Stroke::new(1.0, CONTROL_BORDER)) } else { b.fill(BRAND).stroke(Stroke::NONE) };
+                        let b = if failed { b.fill(hues().bg).stroke(Stroke::new(1.0, hues().control_border)) } else { b.fill(hues().fire).stroke(Stroke::NONE) };
                         if ui.add(b).on_hover_text(self.open_tip(s)).clicked() {
                             self.go_to(s);
                         }
@@ -756,11 +756,11 @@ impl DeckApp {
                     // The whole request stands below.
                     let detail = if s.ask.is_some() { String::new() } else { detail };
                     let mono = |size| FontId::monospace(size);
-                    let long = ui.painter().layout_no_wrap(detail.clone(), mono(12.0), FAINT).size().x;
+                    let long = ui.painter().layout_no_wrap(detail.clone(), mono(12.0), hues().faint).size().x;
                     // A short command stands next to the question, a long one gets a line of its own.
                     let beside = !detail.is_empty() && long < (ui.available_width() - 260.0).min(300.0);
                     if beside {
-                        ui.label(RichText::new(&detail).font(mono(12.0)).color(FAINT));
+                        ui.label(RichText::new(&detail).font(mono(12.0)).color(hues().faint));
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -768,7 +768,7 @@ impl DeckApp {
                             // Both lines in the middle of the figure.
                             ui.add_space(1.0);
                         }
-                        ui.add(egui::Label::new(RichText::new(self.state_text(s)).font(bold(16.5)).color(TEXT)).truncate());
+                        ui.add(egui::Label::new(RichText::new(self.state_text(s)).font(bold(16.5)).color(hues().text)).truncate());
                         let when = match s.waiting_since {
                             Some(at) if !failed => fmt_waited(at, self.ko()),
                             _ => fmt_ago(s.modified, self.ko()),
@@ -778,9 +778,9 @@ impl DeckApp {
                             None => when,
                         };
                         let rest = if s.title.is_empty() { when } else { format!("{}, {when}", s.title) };
-                        two_tones(ui, &s.project_name, DIM, &rest, FAINT, 13.0);
+                        two_tones(ui, &s.project_name, hues().dim, &rest, hues().faint, 13.0);
                         if !beside && !detail.is_empty() {
-                            let line = ui.add(egui::Label::new(RichText::new(&detail).font(mono(12.0)).color(FAINT)).truncate());
+                            let line = ui.add(egui::Label::new(RichText::new(&detail).font(mono(12.0)).color(hues().faint)).truncate());
                             line.on_hover_text(&detail);
                         }
                     });
@@ -820,12 +820,12 @@ impl DeckApp {
         let mut said = None;
         Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+            Frame::NONE.fill(hues().card).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::ScrollArea::vertical().id_salt(("ask", &ask.id)).max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
                     match change {
                         Some(change) => crate::reading::change(ui, change),
-                        None => drop(ui.add(egui::Label::new(RichText::new(full).font(FontId::monospace(12.5)).color(TEXT)).wrap())),
+                        None => drop(ui.add(egui::Label::new(RichText::new(full).font(FontId::monospace(12.5)).color(hues().text)).wrap())),
                     }
                 });
             });
@@ -833,11 +833,11 @@ impl DeckApp {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let size = Vec2::new(76.0, 30.0);
-                    let allow = egui::Button::new(RichText::new(self.t("허락", "Allow")).font(bold(13.0)).color(BG)).fill(ACCENT).min_size(size);
+                    let allow = egui::Button::new(RichText::new(self.t("허락", "Allow")).font(bold(13.0)).color(hues().bg)).fill(hues().accent).min_size(size);
                     if ui.add_enabled(calm, allow).clicked() {
                         said = Some(Said::Allow);
                     }
-                    let deny = egui::Button::new(RichText::new(self.t("거절", "Deny")).font(bold(13.0)).color(TEXT)).min_size(size);
+                    let deny = egui::Button::new(RichText::new(self.t("거절", "Deny")).font(bold(13.0)).color(hues().text)).min_size(size);
                     if ui.add(deny).clicked() {
                         said = Some(Said::Deny);
                     }
@@ -846,17 +846,17 @@ impl DeckApp {
                         let reason = ask.reason();
                         if !reason.is_empty() {
                             let text = format!("{} {reason}", self.t("에이전트의 설명:", "The agent says:"));
-                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(DIM)).truncate());
+                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(hues().dim)).truncate());
                         }
                         if ask.is_risky() {
                             let text = self.t("되돌리기 어려운 명령일 수 있어요. 끝까지 읽고 정해 주세요", "This may be hard to undo. Please read it to the end");
-                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(WARN)).truncate());
+                            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(hues().warn)).truncate());
                         } else if let Some((new, gone)) = change.as_ref().map(crate::ask::Change::count) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let ko = self.ko();
                                 let word = |n: usize, ko_word: &str, en_word: &str| if ko { format!("{ko_word} {n}줄") } else { format!("{n} {}{en_word}", if n == 1 { "line " } else { "lines " }) };
-                                for (n, text, color) in [(new, word(new, "추가", "added"), ADDED), (gone, word(gone, "삭제", "removed"), REMOVED)] {
+                                for (n, text, color) in [(new, word(new, "추가", "added"), hues().added), (gone, word(gone, "삭제", "removed"), hues().err)] {
                                     if n > 0 {
                                         ui.label(RichText::new(text).size(12.0).color(color));
                                     }
@@ -864,7 +864,7 @@ impl DeckApp {
                             });
                         } else if lines > 12 {
                             let text = if self.ko() { format!("모두 {lines}줄이에요") } else { format!("{lines} lines in all") };
-                            ui.label(RichText::new(text).size(12.0).color(FAINT));
+                            ui.label(RichText::new(text).size(12.0).color(hues().faint));
                         }
                     });
                 });
@@ -874,16 +874,16 @@ impl DeckApp {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        let button = egui::Button::new(RichText::new(self.t("계속 허락", "Always allow")).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(158.0, 30.0));
+                        let button = egui::Button::new(RichText::new(self.t("계속 허락", "Always allow")).font(bold(13.0)).color(hues().text)).min_size(Vec2::new(158.0, 30.0));
                         if ui.add_enabled(calm, button).clicked() {
                             said = Some(Said::Always);
                         }
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             let text = if self.ko() { format!("{} 다시 묻지 않을 명령", always.place(true)) } else { format!("Never asked about again {}", always.place(false)) };
-                            ui.label(RichText::new(text).size(12.0).color(DIM));
+                            ui.label(RichText::new(text).size(12.0).color(hues().dim));
                             for rule in &always.rules {
-                                ui.add(egui::Label::new(RichText::new(rule).font(FontId::monospace(12.0)).color(TEXT)).wrap());
+                                ui.add(egui::Label::new(RichText::new(rule).font(FontId::monospace(12.0)).color(hues().text)).wrap());
                             }
                         });
                     });
@@ -904,7 +904,7 @@ impl DeckApp {
         let mut said = Vec::new();
         Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(14, 11)).show(ui, |ui| {
+            Frame::NONE.fill(hues().card).corner_radius(8.0).inner_margin(Margin::symmetric(14, 11)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let lang = self.settings.language;
                 let height = (ui.ctx().content_rect().height() - 330.0).clamp(200.0, 460.0);
@@ -924,8 +924,8 @@ impl DeckApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // The next thing to do is gold. With words in the field that is to send them.
                     let button = |text: &str, next: bool| {
-                        let label = RichText::new(text).font(bold(13.0)).color(if next { BG } else { FAINT });
-                        egui::Button::new(label).fill(if next { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0))
+                        let label = RichText::new(text).font(bold(13.0)).color(if next { hues().bg } else { hues().faint });
+                        egui::Button::new(label).fill(if next { hues().accent } else { hues().track }).min_size(Vec2::new(76.0, 32.0))
                     };
                     let go = ui.add_enabled(calm && !words, button(self.t("진행", "Go ahead"), !words));
                     if go.on_disabled_hover_text(self.t("적은 말을 먼저 보내거나 지워 주세요", "Send or delete your words first")).clicked() {
@@ -939,7 +939,7 @@ impl DeckApp {
                     } else {
                         self.t("진행해도 허락이 필요한 일은 그때마다 물어요", "Claude still asks for each permission that it needs")
                     };
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(DIM)).truncate()));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(hues().dim)).truncate()));
                 });
             });
         });
@@ -959,8 +959,8 @@ impl DeckApp {
         let calm = self.shot_path.is_some() || self.shared.lock().unwrap().asks.is_calm();
         let (at, of) = (ask.draft.at, all.len());
         let mut said = Vec::new();
-        let gold = |text: &str, ready: bool| egui::Button::new(RichText::new(text).font(bold(13.0)).color(if ready { BG } else { FAINT })).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
-        let plain = |text: &str| egui::Button::new(RichText::new(text).font(bold(13.0)).color(TEXT)).min_size(Vec2::new(76.0, 32.0));
+        let gold = |text: &str, ready: bool| egui::Button::new(RichText::new(text).font(bold(13.0)).color(if ready { hues().bg } else { hues().faint })).fill(if ready { hues().accent } else { hues().track }).min_size(Vec2::new(76.0, 32.0));
+        let plain = |text: &str| egui::Button::new(RichText::new(text).font(bold(13.0)).color(hues().text)).min_size(Vec2::new(76.0, 32.0));
         Frame::NONE.inner_margin(Margin { left, right: 0, top: 2, bottom: 14 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -969,13 +969,13 @@ impl DeckApp {
                 pixel_steps(ui, at, of, name);
             }
             let Some(q) = all.get(at) else {
-                Frame::NONE.fill(CARD).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+                Frame::NONE.fill(hues().card).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     for (i, q) in all.iter().enumerate() {
                         let format = |font_id, color| egui::TextFormat { font_id, color, ..Default::default() };
                         let mut text = egui::text::LayoutJob::default();
-                        text.append(&q.text, 0.0, format(FontId::proportional(12.5), DIM));
-                        text.append(&format!("\n{}", q.answer(&ask.draft.given(i))), 0.0, format(bold(13.5), TEXT));
+                        text.append(&q.text, 0.0, format(FontId::proportional(12.5), hues().dim));
+                        text.append(&format!("\n{}", q.answer(&ask.draft.given(i))), 0.0, format(bold(13.5), hues().text));
                         ui.add(egui::Label::new(text).wrap());
                     }
                 });
@@ -992,9 +992,9 @@ impl DeckApp {
                 return;
             };
             let given = ask.draft.given(at);
-            ui.add(egui::Label::new(RichText::new(&q.text).size(14.0).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(&q.text).size(14.0).color(hues().text)).wrap());
             if q.many {
-                ui.label(RichText::new(self.t("여러 개를 골라도 돼요", "You can pick more than one")).size(12.0).color(FAINT));
+                ui.label(RichText::new(self.t("여러 개를 골라도 돼요", "You can pick more than one")).size(12.0).color(hues().faint));
             }
             for (i, (label, more)) in q.options.iter().enumerate() {
                 let on = given.picked.contains(&i);
@@ -1002,18 +1002,18 @@ impl DeckApp {
                 let format = |font_id, color| egui::TextFormat { font_id, color, ..Default::default() };
                 // Room for the box.
                 let left = if q.many || on { 22.0 } else { 0.0 };
-                text.append(label, left, format(bold(13.0), TEXT));
+                text.append(label, left, format(bold(13.0), hues().text));
                 if !more.is_empty() {
-                    text.append("\n", 0.0, format(FontId::proportional(12.0), DIM));
-                    text.append(more, left, format(FontId::proportional(12.0), DIM));
+                    text.append("\n", 0.0, format(FontId::proportional(12.0), hues().dim));
+                    text.append(more, left, format(FontId::proportional(12.0), hues().dim));
                 }
                 let button = egui::Button::new(text).wrap().right_text("").min_size(Vec2::new(ui.available_width(), 32.0));
                 let resp = ui.add_enabled(calm, button);
                 if q.many || on {
                     let spot = egui::Rect::from_center_size(egui::pos2(resp.rect.left() + 16.0, resp.rect.center().y), Vec2::splat(12.0));
-                    ui.painter().rect_filled(spot, 2.5, if on { ACCENT } else { FAINT });
+                    ui.painter().rect_filled(spot, 2.5, if on { hues().accent } else { hues().faint });
                     if !on {
-                        ui.painter().rect_filled(spot.shrink(1.5), 1.5, BG);
+                        ui.painter().rect_filled(spot.shrink(1.5), 1.5, hues().bg);
                     }
                 }
                 if q.many {
@@ -1069,15 +1069,15 @@ impl DeckApp {
         let mut picked = None;
         let mut tell = self.settings.tell(project);
         card(ui, |ui| {
-            ui.label(RichText::new(title).color(DIM).size(12.0));
+            ui.label(RichText::new(title).color(hues().dim).size(12.0));
             ui.horizontal_wrapped(|ui| {
                 // The one that belongs to the name comes first.
                 for n in (0..24).map(|i| own.wrapping_add(i)) {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                     if n == now || resp.hovered() {
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), if n == now { SELECTED } else { CARD_HI });
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), if n == now { hues().selected } else { hues().card_hi });
                     }
-                    crew::figure(n).paint(ui.painter(), rect.shrink(5.0), Pose::Sit, BG);
+                    crew::figure(n).paint(ui.painter(), rect.shrink(5.0), Pose::Sit, hues().bg);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         picked = Some(n);
                     }
@@ -1085,7 +1085,7 @@ impl DeckApp {
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(self.t("이 프로젝트의 알림", "Notifications of this project")).color(DIM).size(12.0));
+                ui.label(RichText::new(self.t("이 프로젝트의 알림", "Notifications of this project")).color(hues().dim).size(12.0));
                 for choice in Tell::ALL {
                     ui.selectable_value(&mut tell, choice, choice.name(self.settings.language));
                 }
@@ -1121,7 +1121,7 @@ impl DeckApp {
         let high = if answer.is_empty() && changed.is_empty() { 34.0 } else { 54.0 };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::click());
         if resp.hovered() || open {
-            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
         }
         let state = self.state_text(s);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}, {state}", s.project_name, s.title)));
@@ -1138,10 +1138,10 @@ impl DeckApp {
             let at = align.align_size_within_rect(galley.size(), rect).min;
             ui.painter().galley(at, galley, color);
         };
-        let ink = if quiet { DIM } else { TEXT };
+        let ink = if quiet { hues().dim } else { hues().text };
         put(part(left + 54.0, left + 184.0), &s.project_name, bold(13.5), ink, Align2::LEFT_CENTER);
-        put(part(right - 122.0, right - 60.0), &fmt_ago(s.modified, ko), FontId::proportional(12.0), FAINT, Align2::RIGHT_CENTER);
-        put(part(right - 244.0, right - 124.0), &state, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        put(part(right - 122.0, right - 60.0), &fmt_ago(s.modified, ko), FontId::proportional(12.0), hues().faint, Align2::RIGHT_CENTER);
+        put(part(right - 244.0, right - 124.0), &state, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, Align2::LEFT_CENTER);
         let title = if s.helpers.is_empty() {
             s.title.clone()
         } else {
@@ -1150,24 +1150,24 @@ impl DeckApp {
         // Only when it matters; the details always have it.
         let full = s.full.filter(|f| f.is_nearly_full() && !quiet).map(|f| f.text(ko)).unwrap_or_default();
         let wide = if full.is_empty() { 0.0 } else { 92.0 };
-        put(part(right - 256.0 - wide, right - 262.0), &full, FontId::proportional(12.0), WARN, Align2::RIGHT_CENTER);
-        put(part(left + 194.0, right - 256.0 - wide), &title, FontId::proportional(13.0), if quiet { FAINT } else { DIM }, Align2::LEFT_CENTER);
+        put(part(right - 256.0 - wide, right - 262.0), &full, FontId::proportional(12.0), hues().warn, Align2::RIGHT_CENTER);
+        put(part(left + 194.0, right - 256.0 - wide), &title, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, Align2::LEFT_CENTER);
         // What came of it: the start of the answer, and what has changed.
         let below = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.bottom() - 6.0), egui::pos2(to, rect.bottom() - 4.0));
         if !answer.is_empty() {
-            put(below(left + 54.0, right - if changed.is_empty() { 60.0 } else { 256.0 }), &answer, FontId::proportional(13.0), TEXT, Align2::LEFT_CENTER);
+            put(below(left + 54.0, right - if changed.is_empty() { 60.0 } else { 256.0 }), &answer, FontId::proportional(13.0), hues().text, Align2::LEFT_CENTER);
         }
-        put(below(right - 244.0, right - 60.0), &changed, FontId::proportional(13.0), DIM, Align2::LEFT_CENTER);
+        put(below(right - 244.0, right - 60.0), &changed, FontId::proportional(13.0), hues().dim, Align2::LEFT_CENTER);
         self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
         if s.unseen {
-            icons::paint(ui.painter(), Icon::New, egui::Rect::from_center_size(egui::pos2(left + 43.0, line.top() + 9.0), Vec2::splat(8.0)), ACCENT);
+            icons::paint(ui.painter(), Icon::New, egui::Rect::from_center_size(egui::pos2(left + 43.0, line.top() + 9.0), Vec2::splat(8.0)), hues().accent);
         }
 
         let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, line.center().y), Vec2::splat(24.0));
         if can_open(s) {
             let tip = self.open_tip(s);
             // A child of its own, so that the next row does not move up to it.
-            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, DIM, false, &tip);
+            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, hues().dim, false, &tip);
             if hit.clicked() {
                 self.look_at(std::slice::from_ref(s));
                 services::open_project(&s.project_path, &self.settings.opener);
@@ -1175,7 +1175,7 @@ impl DeckApp {
         }
         let tip = self.t("자세히 보기", "Show more");
         let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
-        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, FAINT, false, tip);
+        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, hues().faint, false, tip);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.open_chat(s);
         }
@@ -1207,7 +1207,7 @@ impl DeckApp {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
             if !s.title.is_empty() {
-                ui.add(egui::Label::new(RichText::new(&s.title).size(13.5).color(TEXT)).wrap());
+                ui.add(egui::Label::new(RichText::new(&s.title).size(13.5).color(hues().text)).wrap());
             }
             let mut parts = vec![s.origin.clone()];
             if !s.model.is_empty() {
@@ -1216,48 +1216,48 @@ impl DeckApp {
             if s.spent.tokens() > 0 {
                 parts.push(amounts(&s.spent, lang));
             }
-            let line = ui.label(RichText::new(parts.join(" · ")).size(12.5).color(DIM));
+            let line = ui.label(RichText::new(parts.join(" · ")).size(12.5).color(hues().dim));
             if s.helpers_spent.tokens() > 0 {
                 let part = amounts(&s.helpers_spent, lang);
                 line.on_hover_text(if ko { format!("도우미가 쓴 {part} 포함") } else { format!("Includes {part} of its helpers") });
             }
             ui.horizontal(|ui| {
                 let hint = tr(lang, "최근 30분 활동", "Activity in the last 30 minutes");
-                activity_pixels(ui, &s.pulse, ACCENT, hint);
+                activity_pixels(ui, &s.pulse, hues().accent, hint);
                 ui.add_space(4.0);
-                ui.label(RichText::new(hint).size(12.0).color(FAINT));
+                ui.label(RichText::new(hint).size(12.0).color(hues().faint));
             });
             if let Some(full) = s.full {
                 ui.horizontal(|ui| {
-                    pixel_bar(ui, full.percent.into(), if full.is_nearly_full() { WARN } else { ACCENT });
+                    pixel_bar(ui, full.percent.into(), if full.is_nearly_full() { hues().warn } else { hues().accent });
                     ui.add_space(4.0);
                     let hint = if full.sums_up { tr(lang, "다 차면 앞 내용이 요약돼요", "What was said before gets summed up when it is full") } else { "" };
-                    ui.label(RichText::new([full.text(ko).as_str(), hint].join(if hint.is_empty() { "" } else { ". " })).size(12.0).color(FAINT));
+                    ui.label(RichText::new([full.text(ko).as_str(), hint].join(if hint.is_empty() { "" } else { ". " })).size(12.0).color(hues().faint));
                 });
             }
             let changed = s.changed.list(&s.project_path);
             if !changed.is_empty() {
                 let title = format!("{} {}", tr(lang, "마지막 일에서 바꾼", "Last changed"), s.changed.text(ko));
-                ui.label(RichText::new(title).size(12.5).color(DIM));
+                ui.label(RichText::new(title).size(12.5).color(hues().dim));
                 const SHOWN: usize = 8;
                 for (path, lines) in changed.iter().take(SHOWN) {
                     let size = Vec2::new(ui.available_width(), 17.0);
                     ui.allocate_ui(size, |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(lines).size(12.0).color(DIM));
+                            ui.label(RichText::new(lines).size(12.0).color(hues().dim));
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.add(egui::Label::new(RichText::new(path).font(FontId::monospace(12.0)).color(FAINT)).truncate());
+                                ui.add(egui::Label::new(RichText::new(path).font(FontId::monospace(12.0)).color(hues().faint)).truncate());
                             });
                         });
                     });
                 }
                 if changed.len() > SHOWN {
                     let more = changed.len() - SHOWN;
-                    ui.label(RichText::new(if ko { format!("외 {more}개") } else { format!("and {more} more") }).size(12.0).color(FAINT));
+                    ui.label(RichText::new(if ko { format!("외 {more}개") } else { format!("and {more} more") }).size(12.0).color(hues().faint));
                 }
             }
             for sub in &s.helpers {
-                two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), DIM, &fmt_ago(sub.modified, ko), FAINT, 12.5);
+                two_tones(ui, &format!("{}: {}", tr(lang, "도우미", "Helper"), sub.activity), hues().dim, &fmt_ago(sub.modified, ko), hues().faint, 12.5);
             }
         });
     }
@@ -1283,10 +1283,10 @@ impl DeckApp {
         if let Some(message) = self.outbox.sent.get(&s.key) {
             let step = message.step;
             let mut back = false;
-            Frame::NONE.fill(CARD_HI).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
+            Frame::NONE.fill(hues().card_hi).corner_radius(8.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::ScrollArea::vertical().id_salt(("sent", &s.key)).max_height(110.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&message.text).size(13.0).color(TEXT)).wrap());
+                    ui.add(egui::Label::new(RichText::new(&message.text).size(13.0).color(hues().text)).wrap());
                 });
                 ui.horizontal(|ui| {
                     let text = match step {
@@ -1296,7 +1296,7 @@ impl DeckApp {
                         send::Step::Taken if busy => self.t("받았어요. 지금 일이 끝나면 시작해요", "It has this and begins when the current work is done"),
                         send::Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
                     };
-                    ui.label(RichText::new(text).size(12.0).color(ACCENT));
+                    ui.label(RichText::new(text).size(12.0).color(hues().accent));
                     if step == send::Step::Sent {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| back = quiet_button(ui, self.t("되돌리기", "Take it back")));
                     }
@@ -1311,11 +1311,11 @@ impl DeckApp {
         let mut draft = self.outbox.drafts.get(&s.key).cloned().unwrap_or_default();
         let faint = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
         if !here && draft.is_empty() {
-            faint(ui, &self.how_to_connect(s), FAINT);
+            faint(ui, &self.how_to_connect(s), hues().faint);
             return;
         }
         if let Some(why) = self.outbox.returned.get(&s.key) {
-            faint(ui, &self.why_text(why), WARN);
+            faint(ui, &self.why_text(why), hues().warn);
         }
         let id = ui.scope_id().with(("next", &s.key));
         let send_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
@@ -1333,7 +1333,7 @@ impl DeckApp {
                 (false, false) => format!("Tasks in the queue: {n}. The chat shows them"),
                 (false, true) => format!("Tasks in the queue: {n}. They have halted, and the chat lets them go on"),
             };
-            faint(ui, &text, if line.halt.is_some() && !line.waits() { WARN } else { FAINT });
+            faint(ui, &text, if line.halt.is_some() && !line.waits() { hues().warn } else { hues().faint });
         }
         let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).char_limit(send::LONGEST).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(13.5));
         let height = (ui.ctx().content_rect().height() * 0.4).max(90.0);
@@ -1351,17 +1351,17 @@ impl DeckApp {
         let mut send = by_key;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = RichText::new(if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }).font(bold(13.0)).color(if ready { BG } else { FAINT });
-                let button = egui::Button::new(label).fill(if ready { ACCENT } else { TRACK }).min_size(Vec2::new(76.0, 32.0));
+                let label = RichText::new(if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }).font(bold(13.0)).color(if ready { hues().bg } else { hues().faint });
+                let button = egui::Button::new(label).fill(if ready { hues().accent } else { hues().track }).min_size(Vec2::new(76.0, 32.0));
                 let button = ui.add_enabled(ready, button).on_hover_text(if cfg!(windows) { "Ctrl+Enter" } else { "⌘ Enter" });
                 send |= button.clicked();
                 let (text, color) = match trouble {
-                    _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), WARN),
-                    Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), WARN),
-                    _ if s.status == Status::YourTurn => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), DIM),
-                    _ if self.lines.waits(&s.key) => (self.t("한도가 풀리면 차례대로 시작해요", "They begin one after the other, once the limit is free"), DIM),
-                    _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), DIM),
-                    _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), DIM),
+                    _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), hues().warn),
+                    Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), hues().warn),
+                    _ if s.status == Status::YourTurn => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), hues().dim),
+                    _ if self.lines.waits(&s.key) => (self.t("한도가 풀리면 차례대로 시작해요", "They begin one after the other, once the limit is free"), hues().dim),
+                    _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), hues().dim),
+                    _ => (self.t("바로 시작해요. 허락이 필요한 일은 그때마다 물어요", "It begins at once, and still asks for each permission that it needs"), hues().dim),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate()));
             });
@@ -1379,7 +1379,7 @@ impl DeckApp {
         let week = amounts(&s.week(), self.settings.language);
         let text = if self.ko() { format!("최근 7일: {week} · 세션 {}개", s.sessions) } else { format!("Last 7 days: {week} · {} sessions", s.sessions) };
         let find = ui.horizontal(|ui| {
-            ui.label(RichText::new(text).size(12.5).color(DIM));
+            ui.label(RichText::new(text).size(12.5).color(hues().dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, self.t("지난 세션 찾기", "Find a past session"))).inner
         });
         if find.inner {
@@ -1411,13 +1411,13 @@ impl DeckApp {
         ui.add_space(8.0);
         match finding.found() {
             None => {
-                ui.label(RichText::new(tr(lang, "기록을 읽고 있어요", "Reading the transcripts")).size(13.0).color(DIM));
+                ui.label(RichText::new(tr(lang, "기록을 읽고 있어요", "Reading the transcripts")).size(13.0).color(hues().dim));
             }
             Some(found) if found.is_empty() && finding.reads() => {
-                ui.label(RichText::new(tr(lang, "나눈 말을 읽고 있어요", "Reading what was said")).size(13.0).color(DIM));
+                ui.label(RichText::new(tr(lang, "나눈 말을 읽고 있어요", "Reading what was said")).size(13.0).color(hues().dim));
             }
             Some(found) if found.is_empty() => {
-                ui.label(RichText::new(tr(lang, "맞는 세션이 없어요", "No session fits")).size(13.0).color(DIM));
+                ui.label(RichText::new(tr(lang, "맞는 세션이 없어요", "No session fits")).size(13.0).color(hues().dim));
             }
             Some(found) => {
                 const SHOWN: usize = 60;
@@ -1448,7 +1448,7 @@ impl DeckApp {
                     }
                 }
                 if finding.reads() && !wanted.is_empty() {
-                    ui.label(RichText::new(tr(lang, "나눈 말을 더 읽고 있어요", "Still reading what was said")).size(12.5).color(FAINT));
+                    ui.label(RichText::new(tr(lang, "나눈 말을 더 읽고 있어요", "Still reading what was said")).size(12.5).color(hues().faint));
                 }
                 if let Some((p, hit)) = go {
                     let s = snap.sessions.iter().find(|s| s.key == p.key).cloned().unwrap_or_else(|| p.session());
@@ -1460,7 +1460,7 @@ impl DeckApp {
                 if found.len() > SHOWN {
                     let more = found.len() - SHOWN;
                     let text = if ko { format!("{more}개가 더 있어요. 더 적으면 줄어들어요") } else { format!("{more} more. Type more to narrow it down") };
-                    ui.label(RichText::new(text).size(12.5).color(FAINT));
+                    ui.label(RichText::new(text).size(12.5).color(hues().faint));
                 }
             }
         }
@@ -1475,10 +1475,10 @@ impl DeckApp {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", p.project, p.title)));
         if ui.rect_contains_pointer(rect) {
-            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, CARD);
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
         }
         let figure = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), Vec2::new(40.0, 20.0));
-        crew::figure(self.figure_of(&p.project)).paint(ui.painter(), figure, if open.is_some() { Pose::Sit } else { Pose::Sleep }, BG);
+        crew::figure(self.figure_of(&p.project)).paint(ui.painter(), figure, if open.is_some() { Pose::Sit } else { Pose::Sleep }, hues().bg);
         // From the right: the buttons, the time, then the title with what is left.
         let inner = egui::Rect::from_min_max(egui::pos2(rect.left() + 54.0, rect.top()), rect.max);
         let row = &mut ui.new_child(egui::UiBuilder::new().id_salt(("past", &p.key)).max_rect(inner).layout(Layout::right_to_left(Align::Center)));
@@ -1501,17 +1501,17 @@ impl DeckApp {
                 *said = Some((p.key.clone(), self.t("복사했어요", "Copied").into()));
             }
         } else {
-            row.label(RichText::new(self.t("폴더가 없어졌어요", "The folder is gone")).size(12.5).color(FAINT)).on_hover_text(&p.folder);
+            row.label(RichText::new(self.t("폴더가 없어졌어요", "The folder is gone")).size(12.5).color(hues().faint)).on_hover_text(&p.folder);
         }
         let note = said.as_ref().filter(|(key, _)| *key == p.key).map(|(_, text)| text.clone());
-        row.label(RichText::new(note.clone().unwrap_or_else(|| fmt_ago(p.at, lang == Lang::Ko))).size(12.0).color(if note.is_some() { TEXT } else { FAINT }));
+        row.label(RichText::new(note.clone().unwrap_or_else(|| fmt_ago(p.at, lang == Lang::Ko))).size(12.0).color(if note.is_some() { hues().text } else { hues().faint }));
         row.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let size = Vec2::new(130.0, 20.0);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(size.x);
-                ui.add(egui::Label::new(RichText::new(&p.project).font(bold(13.5)).color(TEXT)).selectable(false).truncate());
+                ui.add(egui::Label::new(RichText::new(&p.project).font(bold(13.5)).color(hues().text)).selectable(false).truncate());
             });
-            ui.add(egui::Label::new(RichText::new(&p.title).size(13.0).color(DIM)).selectable(false).truncate());
+            ui.add(egui::Label::new(RichText::new(&p.title).size(13.0).color(hues().dim)).selectable(false).truncate());
         });
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
@@ -1522,8 +1522,8 @@ impl DeckApp {
             self.t("터미널, 데스크톱 앱, 편집기 안의 세션을 모두 봐요", "Sessions in terminals, desktop apps and editors all count"),
         );
         card(ui, |ui| {
-            ui.label(RichText::new(hint).size(14.0).color(TEXT));
-            ui.label(RichText::new(mon).size(13.0).color(DIM));
+            ui.label(RichText::new(hint).size(14.0).color(hues().text));
+            ui.label(RichText::new(mon).size(13.0).color(hues().dim));
         });
         ui.add_space(12.0);
         self.week_line(ui, snap);
@@ -1538,7 +1538,7 @@ const HIT_IN: f32 = 54.0;
 fn hit_row(ui: &mut egui::Ui, p: &Past, hit: &crate::search::Hit, wanted: &Wanted, lang: Lang) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect.with_min_x(rect.left() + HIT_IN - 8.0).expand2(Vec2::new(8.0, 0.0)), 7.0, CARD_HI);
+        ui.painter().rect_filled(rect.with_min_x(rect.left() + HIT_IN - 8.0).expand2(Vec2::new(8.0, 0.0)), 7.0, hues().card_hi);
     }
     let who = match p.agent {
         _ if hit.mine => tr(lang, "나", "You"),
@@ -1547,14 +1547,14 @@ fn hit_row(ui: &mut egui::Ui, p: &Past, hit: &crate::search::Hit, wanted: &Wante
     };
     let small = FontId::proportional(12.0);
     let from = rect.left_center() + Vec2::new(HIT_IN, 0.0);
-    ui.painter().text(from, egui::Align2::LEFT_CENTER, who, small.clone(), FAINT);
+    ui.painter().text(from, egui::Align2::LEFT_CENTER, who, small.clone(), hues().faint);
     let when = hit.when.map(|w| w.format(if w.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%Y-%m-%d" }).to_string()).unwrap_or_default();
-    let time = ui.painter().text(rect.right_center(), egui::Align2::RIGHT_CENTER, when, small, FAINT);
+    let time = ui.painter().text(rect.right_center(), egui::Align2::RIGHT_CENTER, when, small, hues().faint);
     let from = from + Vec2::new(50.0, 0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(hit.line.clone(), FontId::proportional(13.0), DIM);
+    let mut job = egui::text::LayoutJob::simple_singleline(hit.line.clone(), FontId::proportional(13.0), hues().dim);
     job.wrap = egui::text::TextWrapping::truncate_at_width((time.left() - from.x - 12.0).max(40.0));
     let words = ui.painter().layout_job(crate::search::light_up(job, wanted));
-    ui.painter().galley(from - Vec2::new(0.0, words.size().y / 2.0), words, DIM);
+    ui.painter().galley(from - Vec2::new(0.0, words.size().y / 2.0), words, hues().dim);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{who}: {}", hit.line)));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }

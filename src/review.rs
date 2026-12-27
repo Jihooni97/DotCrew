@@ -66,8 +66,8 @@ impl Review {
 fn counts(count: (u32, u32), size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut add = |text: String, color| job.append(&text, 0.0, TextFormat::simple(FontId::proportional(size), color));
-    add(format!("+{}", count.0), ADDED);
-    add(format!("  −{}", count.1), REMOVED);
+    add(format!("+{}", count.0), hues().added);
+    add(format!("  −{}", count.1), hues().err);
     job
 }
 
@@ -81,16 +81,16 @@ fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Ar
 fn file_row(ui: &mut Ui, f: &File, chosen: bool, lang: Lang) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     if chosen || resp.hovered() {
-        ui.painter().rect_filled(rect, 9.0, if chosen { CARD_HI } else { CARD });
+        ui.painter().rect_filled(rect, 9.0, if chosen { hues().card_hi } else { hues().card });
     }
     let (folder, name) = f.split();
     let inner = rect.shrink2(Vec2::new(12.0, 0.0));
-    let above = one_line(ui, name, FontId::monospace(12.5), TEXT, inner.width());
-    ui.painter().galley(Pos2::new(inner.left(), rect.top() + 8.0), above, TEXT);
+    let above = one_line(ui, name, FontId::monospace(12.5), hues().text, inner.width());
+    ui.painter().galley(Pos2::new(inner.left(), rect.top() + 8.0), above, hues().text);
     let number = ui.painter().layout_job(counts(f.count, 12.0));
     let row = rect.top() + 26.0;
     let left = inner.right() - number.size().x;
-    ui.painter().galley(Pos2::new(left, row), number, FAINT);
+    ui.painter().galley(Pos2::new(left, row), number, hues().faint);
     let kind = match (f.is_new(), f.is_gone()) {
         (true, _) => tr(lang, "새 파일", "New file"),
         (_, true) => tr(lang, "지운 파일", "Deleted"),
@@ -98,8 +98,8 @@ fn file_row(ui: &mut Ui, f: &File, chosen: bool, lang: Lang) -> bool {
     };
     let folder = if folder.is_empty() { tr(lang, "맨 위 폴더", "Top folder") } else { folder };
     let below = [folder, kind].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-    let below = one_line(ui, &below, FontId::proportional(12.0), FAINT, left - inner.left() - 8.0);
-    ui.painter().galley(Pos2::new(inner.left(), row), below, FAINT);
+    let below = one_line(ui, &below, FontId::proportional(12.0), hues().faint, left - inner.left() - 8.0);
+    ui.painter().galley(Pos2::new(inner.left(), row), below, hues().faint);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} +{} −{}", f.name, f.count.0, f.count.1)));
     resp.on_hover_text(&f.name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -127,10 +127,10 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new(time_of(e)).size(12.0).color(FAINT));
+                ui.label(RichText::new(time_of(e)).size(12.0).color(hues().faint));
                 if let Some(a) = asked {
                     let words = a.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    ui.add(Label::new(RichText::new(format!("“{words}”")).size(12.5).color(DIM)).truncate());
+                    ui.add(Label::new(RichText::new(format!("“{words}”")).size(12.5).color(hues().dim)).truncate());
                 }
             });
         });
@@ -143,10 +143,10 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             (_, Some((a, r))) => format!("Changed by a command. Only the number of lines (+{a} −{r}) was written down"),
             _ => tr(lang, "명령으로 바뀌었어요. 무엇이 바뀌었는지는 기록에 없어요", "Changed by a command. What is different was not written down").into(),
         };
-        ui.add(Label::new(RichText::new(text).size(12.5).color(FAINT)).wrap());
+        ui.add(Label::new(RichText::new(text).size(12.5).color(hues().faint)).wrap());
         return go;
     }
-    Frame::NONE.fill(CODE).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
+    Frame::NONE.fill(hues().code).corner_radius(7.0).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 5.0;
         let all: usize = e.parts.iter().map(|p| p.lines.len()).sum();
@@ -160,7 +160,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             match p.line {
                 Some(line) if line > 1 => {
                     let text = if lang == Lang::Ko { format!("{line}번째 줄부터") } else { format!("From line {line}") };
-                    ui.label(RichText::new(text).size(12.0).color(FAINT));
+                    ui.label(RichText::new(text).size(12.0).color(hues().faint));
                 }
                 None if i > 0 => {
                     ui.add_space(6.0);
@@ -171,9 +171,9 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
             job.wrap.max_width = ui.available_width();
             for (n, (sign, line)) in lines.iter().enumerate() {
                 let color = match sign {
-                    '+' => ADDED,
-                    '-' => REMOVED,
-                    _ => DIM,
+                    '+' => hues().added,
+                    '-' => hues().err,
+                    _ => hues().dim,
                 };
                 let end = if n + 1 < lines.len() { "\n" } else { "" };
                 job.append(&format!("{sign} {line}{end}"), 0.0, TextFormat { line_height: Some(17.0), ..TextFormat::simple(FontId::monospace(12.5), color) });
@@ -189,7 +189,7 @@ fn change(ui: &mut Ui, e: &Edit, asked: Option<&Asked>, full: &mut bool, lang: L
         let rest = e.count.map_or(0, |(a, r)| (a + r) as usize).saturating_sub(kept);
         if rest > 0 {
             let text = if lang == Lang::Ko { format!("바뀐 줄이 {rest}줄 더 있어요. 파일에서 볼 수 있어요") } else { format!("{rest} more lines have changed. They are in the file") };
-            ui.label(RichText::new(text).size(12.0).color(FAINT));
+            ui.label(RichText::new(text).size(12.0).color(hues().faint));
         }
     });
     go
@@ -218,7 +218,7 @@ impl DeckApp {
             .exact_size(wide)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
+            .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
@@ -229,7 +229,7 @@ impl DeckApp {
                         Lang::En if n == 1 => "1 changed file".into(),
                         Lang::En => format!("{n} changed files"),
                     };
-                    ui.label(RichText::new(text).font(bold(if lang == Lang::Ko { 20.0 } else { 17.0 })).color(TEXT));
+                    ui.label(RichText::new(text).font(bold(if lang == Lang::Ko { 20.0 } else { 17.0 })).color(hues().text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if quiet_button(ui, tr(lang, "대화로", "To the chat")) {
                             next = Some(Next::Back);
@@ -246,7 +246,7 @@ impl DeckApp {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 egui::Panel::bottom("what is missing").resizable(false).show_separator_line(false).frame(Frame::NONE.inner_margin(Margin { left: 8, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
                     let text = tr(lang, "명령으로 바꾼 파일은 빠질 수 있어요", "Files changed by commands may be missing");
-                    ui.add(Label::new(RichText::new(text).size(12.0).color(FAINT)).wrap());
+                    ui.add(Label::new(RichText::new(text).size(12.0).color(hues().faint)).wrap());
                 });
                 let mut area = egui::ScrollArea::vertical().id_salt("changed files").auto_shrink([false, false]);
                 if let Some(i) = show {
@@ -264,16 +264,16 @@ impl DeckApp {
                 });
                 ui.data_mut(|d| d.insert_temp(egui::Id::unique("changed files at"), out.state.unclamped_offset().y));
             });
-        egui::CentralPanel::default().frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
             let r = ui.max_rect().expand2(Vec2::new(18.0, 16.0));
-            ui.painter().vline(r.left(), r.y_range(), Stroke::new(1.0, BORDER));
+            ui.painter().vline(r.left(), r.y_range(), Stroke::new(1.0, hues().border));
             let Some(f) = found.files.get(at) else {
                 let (text, below) = match found.ready {
                     false => (tr(lang, "기록을 읽고 있어요", "Reading the transcript"), ""),
                     true => (tr(lang, "아직 고친 파일이 없어요", "No file was changed yet"), tr(lang, "에이전트가 파일을 고치면 여기에 모여요", "Files show up here once the agent changes them")),
                 };
-                ui.label(RichText::new(text).size(14.0).color(TEXT));
-                ui.add(Label::new(RichText::new(below).size(13.0).color(DIM)).wrap());
+                ui.label(RichText::new(text).size(14.0).color(hues().text));
+                ui.add(Label::new(RichText::new(below).size(13.0).color(hues().dim)).wrap());
                 return;
             };
             if review.there.as_ref().is_none_or(|(name, _)| *name != f.name) {
@@ -292,20 +292,20 @@ impl DeckApp {
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.add(Label::new(RichText::new(&f.name).font(FontId::monospace(14.0)).color(TEXT)).truncate());
+                        ui.add(Label::new(RichText::new(&f.name).font(FontId::monospace(14.0)).color(hues().text)).truncate());
                         let n = f.edits.len();
                         let times = match lang {
                             Lang::Ko => format!("{n}번 고침"),
                             Lang::En if n == 1 => "Changed once".into(),
                             Lang::En => format!("Changed {n} times"),
                         };
-                        ui.label(RichText::new(times).size(12.5).color(FAINT));
+                        ui.label(RichText::new(times).size(12.5).color(hues().faint));
                     });
                 });
             });
             ui.add_space(8.0);
             let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, BORDER));
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
             ui.add_space(1.0);
             let width = ui.available_width() - 10.0;
             if review.heights.0 != f.name {

@@ -66,9 +66,9 @@ pub fn squares(p: &Painter, all: impl Iterator<Item = (Rect, Color32)>) {
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32, on: bool, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + 10.0), Sense::click());
     if on {
-        ui.painter().rect_filled(rect, CornerRadius::same(7), SELECTED);
+        ui.painter().rect_filled(rect, CornerRadius::same(7), hues().selected);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(7), CARD_HI);
+        ui.painter().rect_filled(rect, CornerRadius::same(7), hues().card_hi);
     }
     paint(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(size)), color);
     resp.on_hover_text(tip)
