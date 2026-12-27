@@ -73,7 +73,12 @@ jobs:
           key: windows-debug-${{ needs.parts.outputs.key }}
           restore-keys: windows-debug-
       - run: cargo build --locked
+      - name: Type into the terminal and the browser beside a chat
+        timeout-minutes: 5
+        shell: pwsh
+        run: scripts/windows/side.ps1 target/debug/dotcrew.exe
       - name: Take pictures of every page with made-up sessions
+        if: success() || failure()
         shell: pwsh
         run: scripts/windows/pictures.ps1
       - name: Use the app like a person

@@ -38,7 +38,9 @@ mod prices;
 mod reading;
 mod review;
 mod room;
+mod screen;
 mod send;
+mod side;
 mod ui;
 mod monitor;
 mod search;
@@ -49,10 +51,13 @@ mod signed;
 mod still;
 mod table;
 mod talk;
+mod term;
 mod theme;
+mod todo;
 mod transcript;
 mod turn;
 mod updates;
+mod web;
 mod wsl;
 
 #[cfg(target_os = "macos")]

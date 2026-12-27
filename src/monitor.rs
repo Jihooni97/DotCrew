@@ -944,7 +944,8 @@ fn add_work(all: &mut HashMap<String, Worked>, project: &str, (done, secs): (u32
 
 fn activity(t: &Transcript, status: Status, ko: bool) -> String {
     match status {
-        Status::Working => t.calls.first().map_or_else(|| turn::thinking(ko), |c| c.kind.doing(ko)),
+        // The step it is at says more than that it thinks.
+        Status::Working => t.calls.first().map_or_else(|| t.plan.at_work().map_or_else(|| turn::thinking(ko), String::from), |c| c.kind.doing(ko)),
         Status::YourTurn => t.calls.first().map(|c| c.kind.asking(ko)).unwrap_or_default(),
         Status::Failed => (if ko { "에러로 멈췄어요" } else { "Stopped by an error" }).into(),
         Status::Done | Status::Resting => String::new(),
