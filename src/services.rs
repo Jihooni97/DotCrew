@@ -112,3 +112,17 @@ impl MetricsProbe {
         m
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_that_was_given_again_is_no_parent() {
+        assert!(may_be_parent(100, 100) && may_be_parent(100, 200) && !may_be_parent(200, 100));
+        // Windows does not tell about every process when it began.
+        assert!(may_be_parent(0, 100) && may_be_parent(200, 0));
+        let me = std::process::id();
+        assert!(!parents(me).is_empty() && !parents(me).contains(&me));
+    }
+}

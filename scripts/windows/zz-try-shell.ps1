@@ -1,5 +1,7 @@
 # Temporary: starts the shell many times and tells about every process that names it as its parent.
-$exe = (Get-ChildItem target/debug/deps/dotcrew-*.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+$exe = cargo test --locked --no-run --message-format=json 2>$null | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'dotcrew' -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
+if (-not $exe) { throw 'no test program' }
+Write-Host $exe
 $bad = 0
 foreach ($i in 1..22) {
     $t = Measure-Command { $script:o = & $exe a_real_shell_answers_and_ends --nocapture 2>&1 | Out-String }
