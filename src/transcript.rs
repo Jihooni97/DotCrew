@@ -137,6 +137,8 @@ pub struct Transcript {
     pub done: HashMap<i64, u32>,
     /// Tokens per local day and model.
     pub spent: HashMap<(i64, String), Tally>,
+    /// The steps that the agent has written down for its work.
+    pub plan: crate::todo::Plan,
     /// Codex also reports how much of the limits is used.
     pub limits: Option<Limits>,
     /// Codex reports running totals.
@@ -307,6 +309,7 @@ impl Transcript {
         self.turn_began = at;
         self.calls.clear();
         self.changed = Changes::default();
+        self.plan.next_turn();
         self.failed = false;
         self.stopped = false;
     }
@@ -320,6 +323,9 @@ impl Transcript {
     fn call(&mut self, id: &str, tool: &str, input: &Value, at: Option<DateTime<Utc>>) {
         let kind = Kind::of(tool);
         self.ball = Ball::Agent;
+        if kind == Kind::Plan {
+            self.plan.take(tool, input, id);
+        }
         let limit = input.get("timeout").and_then(Value::as_f64).map(|ms| ms / 1000.0);
         self.calls.push(Call { id: id.into(), kind, detail: Call::line(input), at: at.unwrap_or_else(Utc::now), limit });
     }
@@ -435,6 +441,10 @@ impl Transcript {
         let results: Vec<&str> = parts.iter().filter_map(|p| text(p, "tool_use_id")).collect();
         if !results.is_empty() {
             self.calls.retain(|c| !results.contains(&c.id.as_str()));
+            for part in parts.iter().filter(|p| text(p, "type") == Some("tool_result")) {
+                let answer = part["content"].as_str().or_else(|| part.pointer("/content/0/text").and_then(Value::as_str));
+                self.plan.answered(text(part, "tool_use_id").unwrap_or_default(), answer.unwrap_or_default());
+            }
         }
         let words = content.as_str().or_else(|| parts.iter().find_map(|p| text(p, "text"))).unwrap_or_default();
         if words.starts_with("[Request interrupted") {
@@ -606,6 +616,23 @@ mod tests {
         assert_eq!((t.ball, t.stopped), (Ball::Person, true));
         let t = claude(&[ask, end, person(json!("<command-name>/cost</command-name>"))]);
         assert_eq!(t.ball, Ball::Person, "a command of the person starts no work");
+    }
+
+    #[test]
+    fn the_step_at_work_is_known() {
+        let call = |id: &str, tool: &str, input: Value| says(id, "tool_use", json!([{"type": "tool_use", "id": id, "name": tool, "input": input}]));
+        let result = |id: &str, words: &str| person(json!([{"type": "tool_result", "tool_use_id": id, "content": words}]));
+        let all = [
+            person(json!("go")),
+            call("a", "TaskCreate", json!({"subject": "Fix the login"})),
+            result("a", "Task #1 created successfully: Fix the login"),
+            call("b", "TaskUpdate", json!({"taskId": "1", "status": "in_progress"})),
+            result("b", "Updated task #1 status"),
+            person(json!("and now something else")),
+        ];
+        assert_eq!(claude(&all[..3]).plan.at_work(), None);
+        assert_eq!(claude(&all[..5]).plan.at_work(), Some("Fix the login"));
+        assert_eq!(claude(&all).plan.at_work(), None);
     }
 
     #[test]

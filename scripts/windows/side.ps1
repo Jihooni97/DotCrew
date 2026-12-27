@@ -1,0 +1,128 @@
+# The terminal and the browser beside a chat, with real keys and a real page.
+param([string]$Program)
+$ErrorActionPreference = 'Stop'
+$app = Resolve-Path $Program
+New-Item -ItemType Directory -Force pictures | Out-Null
+$out = Resolve-Path pictures
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Side {
+    delegate bool Each(IntPtr w, IntPtr x);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr x);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, [Out] int[] r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, [In, Out] int[] p);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr extra);
+    public static IntPtr Main(int wanted) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((w, x) => {
+            uint pid; GetWindowThreadProcessId(w, out pid);
+            var s = new StringBuilder(200); GetWindowText(w, s, 200);
+            if (pid == wanted && s.ToString().EndsWith("DotCrew") && IsWindowVisible(w)) found = w;
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // Left, top, width and height of what is inside of the window.
+    public static int[] Inside(IntPtr w) {
+        var r = new int[4]; GetClientRect(w, r);
+        var p = new int[2]; ClientToScreen(w, p);
+        return new[] { p[0], p[1], r[2], r[3] };
+    }
+    public static void Press(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(300);
+    }
+}
+'@
+function Screen($name) {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $img.Save("$out/$name.png")
+}
+function Until($what, $check, $times = 60) {
+    foreach ($i in 1..$times) { if (& $check) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }
+    Screen 'failed-side'
+    throw "not ok: $what"
+}
+function Type($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
+
+$project = "$env:USERPROFILE\Side App"
+$stored = "$env:USERPROFILE\.claude\projects\" + ($project -replace '[^A-Za-z0-9]', '-')
+New-Item -ItemType Directory -Force $project, $stored, "$env:APPDATA/DotCrew" | Out-Null
+$now = (Get-Date).ToUniversalTime().AddSeconds(-20).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+$common = @{ timestamp = $now; cwd = $project; sessionId = 'side'; entrypoint = 'cli' }
+$ask = $common + @{ type = 'user'; uuid = 's1'; message = @{ role = 'user'; content = 'Make a page' } }
+$said = $common + @{ type = 'assistant'; uuid = 's2'; message = @{
+        id = 'm9'; role = 'assistant'; model = 'claude-opus-5-6'; stop_reason = 'end_turn'
+        content = @(@{ type = 'text'; text = 'It is there.' }); usage = @{ input_tokens = 10; output_tokens = 10 } } }
+$lines = ($ask, $said | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress }) -join "`n"
+[IO.File]::WriteAllText("$stored\side.jsonl", "$lines`n")
+[IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true}')
+
+# A page that tells its server what was typed into it.
+$server = Start-ThreadJob {
+    $l = [System.Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8123/'); $l.Start()
+    while ($true) {
+        $c = $l.GetContext(); $path = $c.Request.Url.PathAndQuery
+        [IO.File]::AppendAllText("$using:project\asked.txt", "$path`n")
+        $html = '<!doctype html><meta charset=utf-8><title>Trial page</title><body style="margin:0"><textarea style="width:100%;height:400px" oninput="fetch(`/typed?${encodeURIComponent(this.value)}`)"></textarea><script>fetch("/runs")</script>'
+        $b = [Text.Encoding]::UTF8.GetBytes($html); $c.Response.ContentType = 'text/html'
+        $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
+    }
+}
+function Asked($what) { (Test-Path "$project\asked.txt") -and (Get-Content "$project\asked.txt" -Raw).Contains($what) }
+
+$env:DOTCREW_CHAT = "$stored\side.jsonl"
+$env:DOTCREW_SIDE = 'http://localhost:8123/'
+$app1 = Start-Process $app -PassThru
+try {
+    Until 'the window opens' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
+    $window = [Side]::Main($app1.Id)
+    Until 'the page is loaded and its script runs' { Asked '/runs' } 120
+    [Side]::SetForegroundWindow($window) | Out-Null
+    $in = [Side]::Inside($window)
+    Write-Host "inside of the window: $in"
+    # The right half of what is next to the bar with the pages.
+    $left = $in[0] + $in[2] - [int][Math]::Max(300, [Math]::Round(($in[2] - 84) / 2))
+    Start-Sleep 2
+    Screen 'screen-side-page'
+    [Side]::Press($left + 150, $in[1] + 250)
+    Type 'abc'
+    Until 'the page gets the keys' { Asked '/typed?abc' }
+    # To the terminal: the keys have to come back from the page.
+    [Side]::Press($left + 38, $in[1] + 27)
+    Start-Sleep 8
+    Type 'Set-Content typed.txt "한글 $PWD"{ENTER}'
+    Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
+    Type 'ping -n 300 127.0.0.1{ENTER}'
+    Start-Sleep 3
+    Screen 'screen-side-terminal'
+    $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app1.Id) AND Name = 'powershell.exe'"
+    if (-not $shell) { throw 'the shell is not a child of DotCrew' }
+    $ping = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($shell.ProcessId) AND Name = 'PING.EXE'"
+    if (-not $ping) { throw 'ping does not run in the terminal' }
+    # "End" asks once more, because something runs.
+    [Side]::Press($in[0] + $in[2] - 52, $in[1] + 27)
+    Start-Sleep 1
+    Screen 'screen-side-end'
+    if (-not (Get-Process -Id $ping.ProcessId -ErrorAction SilentlyContinue)) { throw 'one click has ended what runs' }
+    [Side]::Press($in[0] + $in[2] - 52, $in[1] + 27)
+    Until 'the second click ends the shell and what runs in it' { -not (Get-Process -Id $shell.ProcessId, $ping.ProcessId -ErrorAction SilentlyContinue) }
+    if ($app1.HasExited) { throw 'DotCrew has ended as well' }
+}
+finally {
+    if (-not $app1.HasExited) { $app1 | Stop-Process -Force }
+    $server | Stop-Job
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE
+    # The next checks begin without this session.
+    Remove-Item -Recurse -Force $stored, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue
+}

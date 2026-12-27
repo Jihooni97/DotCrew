@@ -275,6 +275,30 @@ quiet, not that it hangs, because nobody can know that from outside.
 - `DOTCREW_CHAT=<session>` shows a chat in the pictures of a debug build, with `+` everything is open, and `new` is the
   choice of a folder. `DOTCREW_NO_TERMINAL=1` keeps a debug build on the Mac from opening one.
 
+- The steps of the agent (`src/todo.rs`) come from its own calls: `TodoWrite`, `TaskCreate` and `TaskUpdate` of Claude Code,
+  `update_plan` of the Claude app and of Codex. They stand below "Thinking it over" while it works, and only if they belong
+  to what the person has asked for last. In the list, the step it is at takes the place of "Thinking it over".
+
+## Beside the chat (`src/side.rs`, `src/term.rs`, `src/screen.rs`, `src/web.rs`)
+
+- Each project folder has one place for its terminals and its browser, whichever of its sessions is open. The chat keeps at
+  least 360 points; without room for three columns the list goes away, and "Back to the list" takes its place.
+- The terminal runs the person's own shell: `$SHELL -l` on a Mac, PowerShell on Windows, the shell of the Linux for a folder
+  inside of WSL. `alacritty_terminal` does the emulation. Nothing is typed there that the person has not typed.
+- Folding it away or closing the window ends nothing. "End" asks once more if something runs, and so do quitting and
+  updating, because all of it ends with the app. On a Mac a job in the background of a shell does not count.
+- What a program prints cannot reach the clipboard or read it. A paste loses its control characters, so that it can neither
+  end itself nor press keys.
+- Letters of a program that could not be read on our ground get lighter or darker, up to a contrast of 4.5.
+- Shift+Enter sends Escape and Enter, which begins a new line in Claude Code and Codex.
+- The browser is the one of the system: WebKit on a Mac, WebView2 on Windows. It opens `http` and `https` only, and downloads
+  nothing. What wants a window of its own opens in the person's browser. A Mac shows pages without encryption only from
+  this computer and its own network.
+- An address on this computer is first asked whether anybody answers, and again every 2 s until somebody does.
+- A click on a link of the chat or the terminal opens here if it leads to this computer, and in the person's browser otherwise.
+- At most three pages stay loaded. The page lies above everything that DotCrew draws, so it goes away under a question.
+- `DOTCREW_SIDE=shell`, `web` or an address shows it in the pictures of a debug build, `DOTCREW_LEAVE=1` the question.
+
 ## The next task (`src/send.rs`)
 
 - Off at first. Turning it on puts a mod of three files into `~/.claude/skills/dotcrew`. A folder of that name
@@ -349,7 +373,7 @@ quiet, not that it hangs, because nobody can know that from outside.
 ## New versions (`src/updates.rs`)
 
 - Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the
-  only thing it does over the network itself. The request holds nothing about the person or their work, but
+  only thing it does over the network itself, apart from the pages that the person opens beside a chat. The request holds nothing about the person or their work, but
   GitHub sees the address of the computer, as with any web page. The settings can turn it off.
 - A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
 - Each new version is announced once, not in the quiet hours. The line in the window can be closed; the

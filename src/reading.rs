@@ -183,7 +183,9 @@ fn letter_at(galley: &egui::Galley, at: Vec2) -> Option<usize> {
 /// One line of words. A click on a link opens the web page.
 pub fn line_of_words(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color32) {
     if let Some(link) = line(ui, spans, size, color) {
-        crate::services::open_page(link);
+        if !crate::side::takes_page(link) {
+            crate::services::open_page(link);
+        }
     }
 }
 

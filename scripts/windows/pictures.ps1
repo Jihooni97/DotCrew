@@ -37,6 +37,13 @@ foreach ($lang in 'Ko', 'En') {
     $env:DOTCREW_LINE = 'waits'
     Start-Process $app -ArgumentList '--screenshot', "$out/waiting-$lang.png" -Wait -NoNewWindow
     Remove-Item Env:DOTCREW_LINE
+    # With a terminal beside it, and with the browser.
+    $env:DOTCREW_SIDE_ALL = '1'
+    foreach ($side in 'shell', 'web') {
+        $env:DOTCREW_SIDE = $side
+        Start-Process $app -ArgumentList '--screenshot', "$out/side-$side-$lang.png" -Wait -NoNewWindow
+    }
+    Remove-Item Env:DOTCREW_SIDE, Env:DOTCREW_SIDE_ALL
     # The other colours.
     foreach ($theme in 'Ink', 'Night', 'Paper') {
         $env:DOTCREW_THEME = $theme
@@ -62,4 +69,4 @@ $env:DOTCREW_THEME = 'Paper'
 Remove-Item Env:DOTCREW_THEME
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 $made = (Get-ChildItem $out -Filter *.png).Count
-if ($made -ne 43) { throw "$made pictures instead of 43" }
+if ($made -ne 47) { throw "$made pictures instead of 47" }
