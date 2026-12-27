@@ -36,22 +36,36 @@ fn all_processes() -> sysinfo::System {
     sys
 }
 
+/// Windows keeps the number of a parent that has ended, and soon gives the same number to another process. That one is
+/// younger than its "child". 0 is an unknown time.
+fn may_be_parent(parent_began: u64, child_began: u64) -> bool {
+    parent_began == 0 || child_began == 0 || parent_began <= child_began
+}
+
 /// The processes that this one was started from, the closest first.
 pub fn parents(pid: u32) -> Vec<u32> {
     let sys = all_processes();
     let mut out = Vec::new();
-    let mut at = Some(sysinfo::Pid::from_u32(pid));
-    while let Some(parent) = at.and_then(|p| sys.process(p)).and_then(|p| p.parent()).filter(|p| !out.contains(&p.as_u32())) {
-        out.push(parent.as_u32());
-        at = Some(parent);
+    let mut at = sys.process(sysinfo::Pid::from_u32(pid));
+    while let Some(child) = at {
+        let Some(id) = child.parent().filter(|p| !out.contains(&p.as_u32())) else { break };
+        at = sys.process(id);
+        if at.is_some_and(|p| !may_be_parent(p.start_time(), child.start_time())) {
+            break;
+        }
+        out.push(id.as_u32());
     }
     out
 }
 
-/// Whether this process has started nothing that still runs.
+/// What this process has started and still runs: number, name and when it began.
 #[cfg(windows)]
-pub fn is_childless(pid: u32) -> bool {
-    !all_processes().processes().values().any(|p| p.parent().is_some_and(|p| p.as_u32() == pid))
+pub fn children(pid: u32) -> Vec<(u32, String, u64)> {
+    let sys = all_processes();
+    let id = sysinfo::Pid::from_u32(pid);
+    let began = sys.process(id).map_or(0, |p| p.start_time());
+    let below = sys.processes().values().filter(|p| p.parent() == Some(id) && may_be_parent(began, p.start_time()));
+    below.map(|p| (p.pid().as_u32(), p.name().to_string_lossy().into(), p.start_time())).collect()
 }
 
 #[derive(Clone, Debug, Default)]

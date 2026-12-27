@@ -268,7 +268,7 @@ impl Shell {
 
     #[cfg(windows)]
     pub fn is_busy(&self) -> bool {
-        !self.has_ended() && (self.is_inside || !crate::services::is_childless(self.pid))
+        !self.has_ended() && (self.is_inside || !crate::services::children(self.pid).is_empty())
     }
 
     pub fn say(&self, bytes: impl Into<Vec<u8>>) {
@@ -782,6 +782,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        #[cfg(windows)]
+        println!("shell {}, below it {:?}", shell.pid, crate::services::children(shell.pid));
         wait("still busy", 20, &|| !shell.is_busy());
         shell.type_in(long);
         wait("not busy", 20, &|| shell.is_busy());
