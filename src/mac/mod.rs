@@ -7,3 +7,4 @@ pub mod notify;
 mod panel;
 pub mod processes;
 pub mod services;
+pub mod web;

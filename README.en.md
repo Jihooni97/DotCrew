@@ -43,6 +43,10 @@
   answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A
   message begins at once. While the session works, your messages line up, and the next one goes out each time a
   task has ended well. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
+- **The steps of the agent**: when it writes down what it will do, the chat shows what is done, what it is at and
+  what is left.
+- **A terminal and a browser beside the chat**: your own shell in the folder of the project, and the page you are
+  making. A `localhost` address in the chat or the terminal opens there with a click.
 - **Four sets of colors**: Fireside, Ink, Night sky, and Paper, which is light. The settings change the window and the
   card at once.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
@@ -50,6 +54,8 @@
 - **Your day and your week by the fire**: what got done, the busiest project and how long the agents waited for
   you, as one picture. One notice in the evening tells about the day, on Sunday about the week, and you can save
   the picture without the project names.
+
+![A chat with the steps of the agent on the left, and a terminal with a development server on the right](docs/images/side-en.png)
 
 ![The week as a picture: the figures that worked by the fire, the numbers of the week, and what got done on each day](docs/images/week-en.png)
 
@@ -60,7 +66,8 @@ a task only if you turned that on in the settings, and only what you have clicke
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
-is all it does over the network itself, and a switch in the settings turns it off.
+is all it does over the network itself, and a switch in the settings turns it off. The browser beside a chat
+loads only what you open in it.
 
 ## Install
 

@@ -5,6 +5,7 @@
 //! thread of its own waits for what is new. Nothing is written, and nothing leaves the computer.
 
 use crate::ask::Change;
+use crate::todo::Plan;
 use crate::turn::Kind;
 use chrono::{DateTime, Local};
 use serde_json::Value;
@@ -82,6 +83,8 @@ const PARTS: u64 = 64;
 #[derive(Default, Debug)]
 pub struct Talk {
     pub pieces: Vec<Piece>,
+    /// The steps that the agent has written down for its work.
+    pub plan: Plan,
     /// Something was said before the first piece.
     pub more: bool,
     /// False until the end was read for the first time.
@@ -168,6 +171,12 @@ fn follow(path: &Path, codex: bool, from: Option<u64>, to: &Weak<Mutex<Talk>>, c
                 reader = Reader::new(len().saturating_sub(span), codex);
                 reader.read(path);
             }
+            // The steps were written down before all of this. Look further back for them, once.
+            if reader.plan.torn && reader.from > 0 {
+                let mut far = Reader { steps_only: true, ..Reader::new(len().saturating_sub(FAR), codex) };
+                far.read(path);
+                reader.plan = Plan { torn: false, ..far.plan };
+            }
             if new || first {
                 let mut talk = talk.lock().unwrap();
                 if first {
@@ -177,6 +186,7 @@ fn follow(path: &Path, codex: bool, from: Option<u64>, to: &Weak<Mutex<Talk>>, c
                 reader.pieces.drain(..left_out);
                 reader.cut |= left_out > 0;
                 talk.pieces.clone_from(&reader.pieces);
+                talk.plan.clone_from(&reader.plan);
                 talk.more = reader.from > 0 || reader.cut;
                 (talk.ready, talk.version) = (true, talk.version + 1);
                 talk.reads_more = false;
@@ -195,6 +205,9 @@ struct Reader {
     codex: bool,
     /// Only the words are wanted, and not what the agent did.
     quick: bool,
+    /// Only the steps are wanted.
+    steps_only: bool,
+    plan: Plan,
     from: u64,
     to: u64,
     /// The first line is only the rest of one.
@@ -247,7 +260,7 @@ fn between<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
 
 impl Reader {
     fn new(from: u64, codex: bool) -> Reader {
-        Reader { codex, quick: false, from, to: from, torn: from > 0, cut: false, pieces: vec![], open: vec![] }
+        Reader { codex, quick: false, steps_only: false, plan: Plan::default(), from, to: from, torn: from > 0, cut: false, pieces: vec![], open: vec![] }
     }
 
     fn words(&self) -> usize {
@@ -290,12 +303,15 @@ impl Reader {
             return false;
         }
         // Results of tools take most of the space, and nobody said them. Answers to questions are short.
-        if self.quick && line.len() > LONG_RESULT && holds(line, b"\"type\":\"tool_result\"") {
+        if (self.quick || self.steps_only) && line.len() > LONG_RESULT && holds(line, b"\"type\":\"tool_result\"") {
             return false;
         }
         let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
         let mut found = Vec::new();
         if self.codex { self.codex(&v, &mut found) } else { self.claude(&v, &mut found) }
+        if self.steps_only {
+            return false;
+        }
         let new = !found.is_empty();
         let when = if new { crate::transcript::time(&v).map(|t| t.with_timezone(&Local)) } else { None };
         for (i, mut what) in found.into_iter().enumerate() {
@@ -343,6 +359,9 @@ impl Reader {
                         "tool_use" => {
                             let (tool, input) = (text(part, "/name"), &part["input"]);
                             let kind = Kind::of(tool);
+                            if kind == Kind::Plan && !self.quick {
+                                self.plan.take(tool, input, text(part, "/id"));
+                            }
                             if matches!(kind, Kind::Question | Kind::Review) {
                                 self.open.push((text(part, "/id").into(), text(input, "/plan").into()));
                                 continue;
@@ -360,7 +379,11 @@ impl Reader {
                     self.result(v, part, found);
                 }
                 if let Some(content) = v.pointer("/message/content") {
+                    let before = found.len();
                     self.person(content, v.get("origin"), found);
+                    if found[before..].iter().any(|w| matches!(w, What::Mine(..))) {
+                        self.plan.next_turn();
+                    }
                 }
             }
             _ => {}
@@ -371,6 +394,7 @@ impl Reader {
     fn result(&mut self, v: &Value, part: &Value, found: &mut Vec<What>) {
         let id = text(part, "/tool_use_id");
         let words = part["content"].as_str().unwrap_or_else(|| text(part, "/content/0/text"));
+        self.plan.answered(id, words);
         let denied = is(part, "is_error") && (words.starts_with("The user doesn't want") || words.starts_with("Permission to use"));
         if let Some(i) = self.open.iter().position(|(open, _)| open == id) {
             let (_, plan) = self.open.remove(i);
@@ -417,7 +441,10 @@ impl Reader {
         let p = &v["payload"];
         let say = |at: &str| Some(text(p, at).trim()).filter(|t| !t.is_empty()).map(short);
         match (text(v, "/type"), text(p, "/type")) {
-            ("event_msg", "user_message") => found.extend(say("/message").map(|t| What::Mine(t, 0))),
+            ("event_msg", "user_message") => {
+                self.plan.next_turn();
+                found.extend(say("/message").map(|t| What::Mine(t, 0)));
+            }
             ("event_msg", "agent_message") => found.extend(say("/message").map(What::Agents)),
             // Mostly the same once more, and then it is left out.
             ("event_msg", "task_complete") => found.extend(say("/last_agent_message").map(What::Agents)),
@@ -427,6 +454,9 @@ impl Reader {
             ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
                 let input = crate::transcript::Transcript::codex_input(p);
                 let tool = if text(p, "/name").is_empty() { "shell" } else { text(p, "/name") };
+                if tool == "update_plan" {
+                    self.plan.take(tool, &input, "");
+                }
                 let patch = if tool == "apply_patch" { change(tool, &serde_json::json!({ "command": text(p, "/input") })) } else { None };
                 found.push(What::Did(vec![Deed { kind: Kind::of(tool), about: about(&input), change: patch, at: 0 }]));
             }
@@ -511,13 +541,15 @@ pub fn sum_up(deeds: &[Deed], ko: bool) -> String {
     let mut files: Vec<&str> = deeds.iter().filter(|d| d.kind == Kind::Change).map(|d| d.about.as_str()).collect();
     files.sort_unstable();
     files.dedup();
-    let rest = deeds.len() - looked - commands - web - helpers - count(|k| *k == Kind::Change);
+    let steps = count(|k| *k == Kind::Plan);
+    let rest = deeds.len() - steps - looked - commands - web - helpers - count(|k| *k == Kind::Change);
     let words = [
         (looked, "#번 살펴봄", "look", "looks"),
         (files.len(), "파일 #개 고침", "file changed", "files changed"),
         (commands, "명령 #번", "command", "commands"),
         (web, "웹 #번", "web lookup", "web lookups"),
         (helpers, "도우미 #번", "helper call", "helper calls"),
+        (steps, "할 일 정리 #번", "to-do update", "to-do updates"),
         (rest, "다른 도구 #번", "other tool", "other tools"),
     ];
     let part = |(n, k, one, many): &(usize, &str, &str, &str)| {
@@ -562,9 +594,16 @@ fn demo(lang: crate::settings::Lang, key: &str) -> Talk {
             )),
         ];
     }
+    let mut plan = Plan::default();
+    if key.starts_with("demo-mobile") || key.starts_with("demo-payment-server-7") {
+        let step = |ko, en, status: &str| serde_json::json!({ "content": t(ko, en), "status": status });
+        let items = [step("환불 코드와 테스트 살펴보기", "Look at the refund code and its tests", "completed"), step("0원 환불 막기", "Stop refunds of 0", "completed"), step("스테이징 DB에서 돌려 보기", "Run it on the staging database", "in_progress"), step("결과 정리하기", "Sum up the results", "pending")];
+        let intro = t("스테이징에서도 0원 환불이 막히는지 확인할게요.", "I will check that refunds of 0 are stopped on staging as well.");
+        plan.take("update_plan", &serde_json::json!({ "explanation": intro, "plan": items }), "");
+    }
     let today = Local::now().date_naive();
     let pieces = all.into_iter().enumerate().map(|(i, what)| Piece { id: i as u64, when: today.and_hms_opt(14, 2 + i as u32 * 2, 0).and_then(|t| t.and_local_timezone(Local).earliest()), what }).collect();
-    Talk { pieces, more: true, ready: true, version: 1, ..Default::default() }
+    Talk { pieces, plan, more: true, ready: true, version: 1, ..Default::default() }
 }
 
 #[cfg(test)]

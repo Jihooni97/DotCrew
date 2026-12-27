@@ -186,7 +186,7 @@ impl eframe::App for DeckApp {
         self.background_tick(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if crate::menubar::is_hidden() {
             if let Some(chat) = &mut self.chat {
@@ -266,6 +266,15 @@ impl eframe::App for DeckApp {
             });
         });
 
+        if let Some(leave) = self.ask_to_leave(&ctx) {
+            match leave {
+                crate::side::Leave::Quit => self.quit(&ctx),
+                crate::side::Leave::Update => self.start_update(&ctx),
+            }
+        }
+        let seen = self.beside.take();
+        self.side.settle(frame, &ctx, seen, self.settings.language);
+
         // The room moves a few times a second, but only while somebody may look at it.
         let moves = self.tab == Tab::Sessions && self.chat.is_none() && (self.settings.show_room || self.guide.is_some()) && (self.shot_path.is_some() || ctx.input(|i| i.focused)) && menubar::may_move();
         ctx.request_repaint_after(Duration::from_secs_f64(if moves { 1.0 / room::PACE } else { 1.0 }));
@@ -274,6 +283,13 @@ impl eframe::App for DeckApp {
 }
 
 impl DeckApp {
+    /// The person knows what it stops.
+    fn start_update(&mut self, ctx: &egui::Context) {
+        if let Some((update, offer)) = self.update().and_then(|u| u.offer.clone().map(|o| (u, o))) {
+            crate::install::start(update, offer, self.install.clone(), ctx.clone());
+        }
+    }
+
     /// The chosen pixel character on its tile.
     fn logo(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let tex = self.art(ui.ctx(), ArtKey::Tile(self.settings.pixel));
@@ -506,7 +522,11 @@ impl DeckApp {
         });
         ui.add_space(10.0);
         if install {
-            crate::install::start(update.clone(), offer, self.install.clone(), ui.ctx().clone());
+            if self.side.is_busy() {
+                self.side.leaving = Some(crate::side::Leave::Update);
+            } else {
+                crate::install::start(update.clone(), offer, self.install.clone(), ui.ctx().clone());
+            }
         }
         if close {
             self.close_update(update);

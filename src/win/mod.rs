@@ -6,6 +6,7 @@ pub mod menubar;
 pub mod notify;
 mod panel;
 pub mod services;
+pub mod web;
 
 use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
