@@ -24,6 +24,10 @@ administrator it sees Claude Code, but not whether a Codex session is still open
 DotCrew as well when it needs a permission or has a question, and a click counts like an answer in the terminal.
 For this a hook goes into .claude\settings.json. Turning it off or uninstalling takes it out again.
 
+The button at the top right of a chat opens PowerShell in the folder of the project, or the shell of the Linux for a
+session inside of WSL, and a browser for the page you are making. The browser needs the WebView2 Runtime of
+Microsoft, which Windows 11 has and most computers with Windows 10 as well.
+
 To remove it after using the setup program: Windows settings, Apps, Installed apps, DotCrew, Uninstall.
 If you unpacked the zip: turn off "Start at login", "Show Claude's limits" and "Allow and answer here" in the settings, quit, and delete DotCrew.exe and the folder %APPDATA%\DotCrew.
 
@@ -60,6 +64,10 @@ WSL의 첫 세션은 나타나기까지 40초쯤 걸릴 수 있어요. Claude �
 한도 때문에 멈춘 줄은 "한도가 풀리면 저절로 이어서 보내기"를 켜 두면 한도가 풀렸을 때 이어져요.
 이를 위해 .claude\skills\dotcrew에 작은 mod를 넣고, 끄거나 제거하면 다시 빼요.
 열려 있던 세션에는 그 세션이 열린 곳에서 /reload-plugins를 한 번 입력하거나, 다시 열어 주세요.
+
+대화 오른쪽 위의 버튼을 누르면 그 프로젝트 폴더에서 PowerShell이(WSL 안의 세션은 그 Linux의 셸이) 열리고, 만들고 있는
+페이지를 보는 브라우저도 쓸 수 있어요. 브라우저에는 Microsoft의 WebView2 런타임이 필요해요. Windows 11에는 들어 있고,
+Windows 10에도 대부분 있어요.
 
 설치 파일로 설치한 것을 지우려면: Windows 설정, 앱, 설치된 앱, DotCrew, 제거.
 zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작", "Claude 한도 보기", "여기서 허락하고 답하기",

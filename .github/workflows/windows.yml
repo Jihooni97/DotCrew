@@ -80,6 +80,11 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: scripts/windows/try.ps1 target/debug/dotcrew.exe
+      - name: Type into the terminal and the browser beside a chat
+        if: success() || failure()
+        timeout-minutes: 5
+        shell: pwsh
+        run: scripts/windows/side.ps1 target/debug/dotcrew.exe
       - uses: actions/upload-artifact@v7
         if: always()
         with:
