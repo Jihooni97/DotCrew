@@ -786,7 +786,7 @@ mod tests {
         {
             let from = Instant::now();
             let mut last = None;
-            while from.elapsed() < Duration::from_secs(25) {
+            while from.elapsed() < Duration::from_millis(300) {
                 let now = (crate::services::children(shell.pid), crate::services::named_by(shell.pid));
                 if last.as_ref() != Some(&now) {
                     println!("shell {} at {} ms: {now:?}", shell.pid, from.elapsed().as_millis());
