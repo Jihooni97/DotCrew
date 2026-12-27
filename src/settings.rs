@@ -127,6 +127,8 @@ pub struct Settings {
     pub pixel: Pixel,
     /// The colours of the window and of the card.
     pub theme: crate::theme::Theme,
+    /// How wide the list beside a chat was pulled. 0 as long as the window decides.
+    pub list_width: f32,
     pub lights: Lights,
     /// Show the menu bar item; closing the window then keeps the app running.
     pub show_in_menu_bar: bool,
@@ -181,6 +183,7 @@ impl Default for Settings {
             look_for_updates: true,
             pixel: Default::default(),
             theme: Default::default(),
+            list_width: 0.0,
             lights: Default::default(),
             show_in_menu_bar: true,
             clipboard_enabled: false,
