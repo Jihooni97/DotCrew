@@ -17,6 +17,7 @@ public static class Side {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, [Out] int[] r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, [In, Out] int[] p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint how);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr extra);
     public static IntPtr Main(int wanted) {
@@ -69,24 +70,30 @@ $lines = ($ask, $said | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress 
 [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true}')
 
 # A page that tells its server what was typed into it.
-$server = Start-ThreadJob {
-    $l = [System.Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8123/'); $l.Start()
-    while ($true) {
+$listener = [System.Net.HttpListener]::new()
+$listener.Prefixes.Add('http://localhost:8123/')
+$listener.Start()
+Start-ThreadJob {
+    $l = $using:listener
+    while ($l.IsListening) {
         $c = $l.GetContext(); $path = $c.Request.Url.PathAndQuery
         [IO.File]::AppendAllText("$using:project\asked.txt", "$path`n")
         $html = '<!doctype html><meta charset=utf-8><title>Trial page</title><body style="margin:0"><textarea style="width:100%;height:400px" oninput="fetch(`/typed?${encodeURIComponent(this.value)}`)"></textarea><script>fetch("/runs")</script>'
         $b = [Text.Encoding]::UTF8.GetBytes($html); $c.Response.ContentType = 'text/html'
         $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
     }
-}
+} | Out-Null
 function Asked($what) { (Test-Path "$project\asked.txt") -and (Get-Content "$project\asked.txt" -Raw).Contains($what) }
 
-$env:DOTCREW_CHAT = "$stored\side.jsonl"
+# The app puts the path together with these strokes.
+$env:DOTCREW_CHAT = "$env:USERPROFILE\.claude/projects\$(Split-Path $stored -Leaf)\side.jsonl"
 $env:DOTCREW_SIDE = 'http://localhost:8123/'
 $app1 = Start-Process $app -PassThru
 try {
     Until 'the window opens' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
     $window = [Side]::Main($app1.Id)
+    # All of it has to be on the small screen of the test machine.
+    [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
     Until 'the page is loaded and its script runs' { Asked '/runs' } 120
     [Side]::SetForegroundWindow($window) | Out-Null
     $in = [Side]::Inside($window)
@@ -121,7 +128,7 @@ try {
 }
 finally {
     if (-not $app1.HasExited) { $app1 | Stop-Process -Force }
-    $server | Stop-Job
+    $listener.Stop()
     Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE
     # The next checks begin without this session.
     Remove-Item -Recurse -Force $stored, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue
