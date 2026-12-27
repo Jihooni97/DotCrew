@@ -34,6 +34,10 @@ jobs:
 
   look:
     needs: parts
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -46,7 +50,6 @@ jobs:
           key: windows-debug-${{ needs.parts.outputs.key }}
           restore-keys: windows-debug-
       - run: cargo build --locked
-      - run: cargo test --locked --no-run
       - shell: pwsh
         timeout-minutes: 6
         run: scripts/windows/zz-try-shell.ps1

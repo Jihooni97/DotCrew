@@ -58,6 +58,13 @@ pub fn parents(pid: u32) -> Vec<u32> {
     out
 }
 
+#[cfg(windows)]
+pub fn named_by(pid: u32) -> Vec<(u32, String, u64)> {
+    let sys = all_processes();
+    let id = sysinfo::Pid::from_u32(pid);
+    sys.processes().values().filter(|p| p.parent() == Some(id)).map(|p| (p.pid().as_u32(), p.name().to_string_lossy().into(), p.start_time())).collect()
+}
+
 /// What this process has started and still runs: number, name and when it began.
 #[cfg(windows)]
 pub fn children(pid: u32) -> Vec<(u32, String, u64)> {

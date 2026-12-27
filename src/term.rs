@@ -783,7 +783,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         #[cfg(windows)]
-        println!("shell {}, below it {:?}", shell.pid, crate::services::children(shell.pid));
+        {
+            let from = Instant::now();
+            let mut last = None;
+            while from.elapsed() < Duration::from_secs(25) {
+                let now = (crate::services::children(shell.pid), crate::services::named_by(shell.pid));
+                if last.as_ref() != Some(&now) {
+                    println!("shell {} at {} ms: {now:?}", shell.pid, from.elapsed().as_millis());
+                    last = Some(now);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        #[cfg(windows)]
+        wait(&format!("still busy: {:?}", crate::services::children(shell.pid)), 20, &|| !shell.is_busy());
+        #[cfg(unix)]
         wait("still busy", 20, &|| !shell.is_busy());
         shell.type_in(long);
         wait("not busy", 20, &|| shell.is_busy());
