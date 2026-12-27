@@ -66,6 +66,9 @@ pub enum Kind {
 impl Kind {
     pub fn of(tool: &str) -> Kind {
         if let Some(rest) = tool.strip_prefix("mcp__") {
+            if rest.ends_with("__update_plan") {
+                return Kind::Plan;
+            }
             return Kind::Connector(rest.split("__").next().unwrap_or(rest).replace('_', " "));
         }
         match tool {

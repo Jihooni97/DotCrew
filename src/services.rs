@@ -29,6 +29,31 @@ pub fn copied_text() -> Option<String> {
     (!is_copy_private()).then_some(text)
 }
 
+fn all_processes() -> sysinfo::System {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    sys
+}
+
+/// The processes that this one was started from, the closest first.
+pub fn parents(pid: u32) -> Vec<u32> {
+    let sys = all_processes();
+    let mut out = Vec::new();
+    let mut at = Some(sysinfo::Pid::from_u32(pid));
+    while let Some(parent) = at.and_then(|p| sys.process(p)).and_then(|p| p.parent()).filter(|p| !out.contains(&p.as_u32())) {
+        out.push(parent.as_u32());
+        at = Some(parent);
+    }
+    out
+}
+
+/// Whether this process has started nothing that still runs.
+#[cfg(windows)]
+pub fn is_childless(pid: u32) -> bool {
+    !all_processes().processes().values().any(|p| p.parent().is_some_and(|p| p.as_u32() == pid))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Metrics {
     pub cpu: f32,

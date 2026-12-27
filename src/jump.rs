@@ -30,9 +30,14 @@ impl Host {
         Host { pid, name: shown.into(), is_terminal: TERMINALS.contains(&name.to_lowercase().as_str()) }
     }
 
+    /// It runs in a terminal beside a chat.
+    pub fn is_ours(&self) -> bool {
+        self.name.eq_ignore_ascii_case("dotcrew")
+    }
+
     /// The words on the button.
     pub fn label(&self, ko: bool) -> String {
-        match (self.is_terminal, ko) {
+        match (self.is_terminal || self.is_ours(), ko) {
             (true, true) => "터미널로 가기".into(),
             (true, false) => "Go to the terminal".into(),
             (false, true) => format!("{} 열기", self.name),

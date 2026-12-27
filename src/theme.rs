@@ -189,6 +189,10 @@ fn worn() -> Theme {
     Theme::ALL[usize::from(WORN.load(Ordering::Relaxed)) % Theme::ALL.len()]
 }
 
+pub fn is_dark() -> bool {
+    worn().is_dark()
+}
+
 pub fn hues() -> &'static Hues {
     worn().hues()
 }
@@ -310,22 +314,22 @@ fn dress(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
+/// How well one colour can be read on the other, from 1 to 21, as the web's rules for it count.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// How well one colour can be read on the other, from 1 to 21, as the web's rules for it count.
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let light = |c: Color32| {
-            let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
-        };
-        let (a, b) = (light(a), light(b));
-        a.max(b) / a.min(b)
-    }
 
     #[test]
     fn every_theme_can_be_read() {

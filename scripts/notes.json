@@ -1,23 +1,23 @@
 {
-  "version": "0.1.31",
+  "version": "0.1.32",
   "mac": {
     "ko": [
-      "작은 글자가 커지고, 설정의 제목과 켜진 칸이 더 잘 보여요",
-      "대화 목록의 너비를 끌어서 바꾸고, 사용량은 AI마다 한 상자에 모아 봐요"
+      "대화 오른쪽에 터미널과 브라우저를 열어, 그 프로젝트에서 바로 명령을 돌리고 만든 페이지를 봐요",
+      "에이전트가 적어 둔 할 일 목록이 대화에 나와서 지금 어느 단계인지 보여요"
     ],
     "en": [
-      "Small words are larger, and headings and ticked boxes in the settings stand out",
-      "Pull the chat list to the width you like, and see the usage of each AI in its own box"
+      "Open a terminal and a browser beside a chat: run commands in that project and see the page you are making",
+      "The steps an agent has written down show in the chat, with the one it is at"
     ]
   },
   "windows": {
     "ko": [
-      "작은 글자가 커지고, 설정의 제목과 켜진 칸이 더 잘 보여요",
-      "대화 목록의 너비를 끌어서 바꾸고, 사용량은 AI마다 한 상자에 모아 봐요"
+      "대화 오른쪽에 터미널과 브라우저를 열어, 그 프로젝트에서 바로 명령을 돌리고 만든 페이지를 봐요",
+      "에이전트가 적어 둔 할 일 목록이 대화에 나와서 지금 어느 단계인지 보여요"
     ],
     "en": [
-      "Small words are larger, and headings and ticked boxes in the settings stand out",
-      "Pull the chat list to the width you like, and see the usage of each AI in its own box"
+      "Open a terminal and a browser beside a chat: run commands in that project and see the page you are making",
+      "The steps an agent has written down show in the chat, with the one it is at"
     ]
   }
 }

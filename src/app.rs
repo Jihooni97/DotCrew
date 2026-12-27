@@ -103,6 +103,9 @@ pub struct DeckApp {
     pub write_to: Option<String>,
     /// Where the first steps are, while they are shown.
     pub guide: Option<crate::guide::Scene>,
+    /// Terminals and pages beside the chats, and the project whose are on the screen in this frame.
+    pub side: crate::side::Side,
+    pub beside: Option<String>,
     pub keep_awake: KeepAwake,
     pub last_clip: String,
     pub last_clip_poll: Instant,
@@ -273,6 +276,8 @@ impl DeckApp {
             lines,
             codex_trusted: false,
             write_to: None,
+            side: Default::default(),
+            beside: None,
             keep_awake: KeepAwake::new(),
             last_clip: String::new(),
             last_clip_poll: Instant::now(),
@@ -376,6 +381,13 @@ impl DeckApp {
     pub fn go_to(&mut self, s: &monitor::Session) {
         self.look_at(std::slice::from_ref(s));
         match &s.host {
+            Some(host) if host.is_ours() && self.side.show_process(host.pid) => {
+                self.tab = Tab::Sessions;
+                if self.chat.is_none() {
+                    self.open_chat(s);
+                }
+                menubar::show_app();
+            }
             Some(host) => crate::jump::go(host.pid, s.project_path.clone()),
             None => services::open_project(&s.project_path, &self.settings.opener),
         }
@@ -726,17 +738,31 @@ impl DeckApp {
                     // The line on the card changes.
                     ctx.request_repaint();
                 }
-                menubar::Action::Quit => self.quit(ctx),
+                menubar::Action::Quit => self.wants_to_quit(ctx),
             }
         }
         // With the menu bar item in place, closing the window only hides it, and so does Command-Q.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.menu_bar.is_shown() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             menubar::hide_app();
+        } else if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.side.is_busy() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.wants_to_quit(ctx);
         }
     }
 
-    fn quit(&mut self, ctx: &egui::Context) {
+    /// Quits, or asks first if something still runs in a terminal.
+    fn wants_to_quit(&mut self, ctx: &egui::Context) {
+        if self.side.is_busy() && self.shot_path.is_none() {
+            self.side.leaving = Some(crate::side::Leave::Quit);
+            menubar::show_app();
+            ctx.request_repaint();
+        } else {
+            self.quit(ctx);
+        }
+    }
+
+    pub fn quit(&mut self, ctx: &egui::Context) {
         if self.note_dirty_at.take().is_some() || self.store.waited.secs > 0.0 {
             self.store.save();
         }
