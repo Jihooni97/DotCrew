@@ -1,19 +1,19 @@
 {
-  "version": "0.1.33",
+  "version": "0.1.34",
   "mac": {
     "ko": [
-      "다른 앱에서 복사한 글과 주소를 대화, 터미널, 브라우저의 주소 칸에 붙여넣을 수 있어요"
+      "대화의 마이크 버튼을 누르고 말하면 글로 적혀요. 처음 한 번 macOS가 마이크와 음성 인식을 허락할지 물어봐요"
     ],
     "en": [
-      "What you have copied in another app can be pasted into a chat, the terminal and the address field of the browser"
+      "Click the microphone in a chat and speak, and your words are written down. macOS asks once for the microphone and speech recognition"
     ]
   },
   "windows": {
     "ko": [
-      "다른 앱에서 복사한 글과 주소를 대화, 터미널, 브라우저의 주소 칸에 붙여넣을 수 있어요"
+      "대화의 마이크 버튼을 누르면 Windows 음성 입력이 열리고, 말한 것이 글로 적혀요"
     ],
     "en": [
-      "What you have copied in another app can be pasted into a chat, the terminal and the address field of the browser"
+      "The microphone in a chat opens the voice typing of Windows, which writes down what you say"
     ]
   }
 }

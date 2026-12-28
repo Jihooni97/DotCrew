@@ -85,6 +85,9 @@ $lines = ($ask, $said | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress 
 [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true, "send_tasks": true}')
 New-Item -ItemType Directory -Force "$env:APPDATA\DotCrew\words" | Out-Null
 [IO.File]::WriteAllText("$env:APPDATA\DotCrew\words\side.here", $project)
+New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/fake" | Out-Null
+Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP/fake/claude.exe" -Force
+$agent = Start-Process "$env:RUNNER_TEMP/fake/claude.exe" -ArgumentList '-n', '600', '127.0.0.1' -WorkingDirectory $project -PassThru -WindowStyle Hidden
 Start-ThreadJob { while ($true) { (Get-Item "$env:APPDATA\DotCrew\words\side.here").LastWriteTime = Get-Date; Start-Sleep 1 } } | Out-Null
 
 # A page that tells its server what was typed into it.
@@ -125,6 +128,12 @@ try {
     [Side]::Press($in[0] + $in[2] - 130, $in[1] + $in[3] - 62)
     Start-Sleep 6
     Screen "winh-1"
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $walk = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $e = $walk.GetFirstChild([System.Windows.Automation.AutomationElement]::RootElement)
+    while ($e) { $c = $e.Current; Write-Host "runs: top '$($c.Name)' $($c.ClassName) $((Get-Process -Id $c.ProcessId).ProcessName) $($c.BoundingRectangle)"
+        if ((Get-Process -Id $c.ProcessId).ProcessName -eq 'TextInputHost') { $e.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { Write-Host "runs:   '$($_.Current.Name)' $($_.Current.ClassName)" } }
+        $e = $walk.GetNextSibling($e) }
     # Its microphone, below its own text.
     [Side]::Press(512, 638)
     Start-Sleep 4
