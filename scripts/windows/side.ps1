@@ -172,6 +172,7 @@ try {
     $app1 | Stop-Process -Force
     Remove-Item Env:DOTCREW_SIDE
     Start-Process $app '--connect-send' -Wait -NoNewWindow
+    [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true, "send_tasks": true}')
     New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/fake", "$env:APPDATA\DotCrew\words" | Out-Null
     Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP/fake/claude.exe" -Force
     $agent = Start-Process "$env:RUNNER_TEMP/fake/claude.exe" -ArgumentList '-n', '600', '127.0.0.1' -WorkingDirectory $project -PassThru -WindowStyle Hidden
