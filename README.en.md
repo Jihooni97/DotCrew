@@ -43,6 +43,8 @@
   answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A
   message begins at once. While the session works, your messages line up, and the next one goes out each time a
   task has ended well. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
+- **Speak instead of typing**: click the microphone next to the field of a chat, and what you say is written down.
+  Nothing is sent until you send it.
 - **The steps of the agent**: when it writes down what it will do, the chat shows what is done, what it is at and
   what is left.
 - **A terminal and a browser beside the chat**: your own shell in the folder of the project, and the page you are
@@ -63,6 +65,10 @@ DotCrew reads the transcripts that the agents write on your computer. It sends n
 your work anywhere, and never touches your login data. To see whether you are logged in, it asks the
 agents' own commands (`claude auth status`, `codex login status`). It answers an agent or gives it
 a task only if you turned that on in the settings, and only what you have clicked or put into the queue yourself.
+
+The microphone is on only after you have clicked it in a chat. If your Mac knows the language, the sound becomes
+text on the Mac itself, otherwise on Apple's servers. On Windows the button opens the voice typing of Windows, and
+Microsoft turns the sound into text. DotCrew does not keep the sound.
 
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That

@@ -33,6 +33,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSMicrophoneUsageDescription</key><string>So that you can speak your words in a chat instead of typing them. DotCrew listens only after you click the microphone.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>So that what you say in a chat becomes text.</string>
 <key>NSAppleEventsUsageDescription</key><string>So that a click brings the terminal to the front in which an agent waits for you.</string>
 </dict></plist>
 PLIST
