@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.32"
+version = "0.1.33"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -11,7 +11,8 @@ name = "dotcrew"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+# Without "clipboard", copying and pasting in the window would silently stay inside of the app.
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "persistence"] }
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 epaint = { version = "0.38", features = ["color_fonts"] }
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +34,7 @@ wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+egui-winit = { version = "0.38", default-features = false }
 ed25519-compact = { version = "2", features = ["random"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
