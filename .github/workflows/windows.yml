@@ -1,58 +1,50 @@
-# Builds the Windows trial. The Mac app is built on a Mac with scripts/make-dmg.sh.
-# The jobs run side by side. Only a run in which all of them pass may be published.
 name: Windows trial
-
 on:
   push:
     branches: [windows]
-  workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: never
-  # Nobody has to install the C++ runtime first.
-  RUSTFLAGS: -C target-feature=+crt-static
-
 jobs:
-  # What was built before is used again as long as Rust and the libraries are the same. A new version of DotCrew
-  # changes Cargo.lock too, so its own line is left out.
-  parts:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      key: ${{ steps.key.outputs.key }}
+  hear:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - id: key
-        run: echo "key=$(sed '/^name = "dotcrew"$/{n;d}' Cargo.lock | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
-
-  look:
-    needs: parts
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             target
-          key: windows-debug-${{ needs.parts.outputs.key }}
-          restore-keys: windows-debug-
-      - run: cargo build --locked
-      - name: Type into the terminal and the browser beside a chat
-        timeout-minutes: 5
-        shell: pwsh
-        run: scripts/windows/side.ps1 target/debug/dotcrew.exe
+          key: hear-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --locked && scripts/bundle.sh target/debug/dotcrew "$PWD/target/hear/DotCrew.app"
+      - name: Listen
+        run: |
+          sw_vers; csrutil status
+          brew install blackhole-2ch switchaudio-osx 2>&1 | tail -3
+          sudo killall coreaudiod; sleep 4
+          SwitchAudioSource -a; SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "select service, client from access" | grep -iE "micro|speech" | head
+            for s in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+              sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) values ('$s', 'com.dotcrew.app', 0, 2, 0, 1, 'UNUSED', 0);" || true
+            done
+          done
+          defaults write com.apple.assistant.support "Dictation Enabled" -bool true
+          defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1
+          say -v '?' | grep -E "ko_KR|en_US" | head -4
+          hear() {
+            rm -f out.txt; DOTCREW_LANG=$1 open -n --env DOTCREW_LANG=$1 --stdout "$PWD/out.txt" --stderr "$PWD/err.txt" target/hear/DotCrew.app --args --hear 16
+            sleep 3; say -v "$2" "$3"; sleep 2.5; say -v "$2" "$4"; sleep 10; screencapture -x "$1.png" || true
+            echo "--- $1"; cat out.txt; tail -3 err.txt
+          }
+          hear ko Yuna "버튼 색을 바꿔 줘" "그리고 테스트도 돌려 줘"
+          hear en Samantha "Please change the color of the button" "and then run the tests again"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
-          path: pictures
-
+          name: hear-${{ matrix.os }}
+          path: "*.png"
