@@ -3,7 +3,7 @@
 
 use crate::app::DeckApp;
 use crate::crew::{self, Pose};
-use crate::icons::{self, Icon};
+use crate::icons::{self, icon_button, Icon};
 use crate::line::Halt;
 use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
 use crate::past::Finding;
@@ -18,6 +18,7 @@ use crate::theme::*;
 use crate::todo::{self, Plan};
 use crate::turn::Status;
 use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
+use crate::voice::{After, Stage, Trouble, Voice};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -1318,6 +1319,7 @@ impl DeckApp {
         let here = self.outbox.is_here(key);
         let mut draft = self.outbox.drafts.get(key).cloned().unwrap_or_default();
         let id = ui.scope_id().with(("words", key));
+        self.hears(ui.ctx(), key, id, &mut draft);
         // Taken out before the field sees it. What an input method hands over with the same key still gets there first.
         let mut wanted = false;
         if ui.memory(|m| m.has_focus(id)) {
@@ -1335,6 +1337,7 @@ impl DeckApp {
         }
         let mut changed = false;
         let mut clicked = false;
+        let mut speaks = false;
         let in_line = self.stands_in_line(key, status);
         // A new session is not known well enough for a line of its own.
         let waits = !in_line && self.outbox.waits(key) || self.lines.is_full(key);
@@ -1342,7 +1345,7 @@ impl DeckApp {
             ui.set_width(ui.available_width());
             let most = (ui.ctx().content_rect().height() * 0.3).max(80.0);
             let whole = ui.available_width();
-            let field = ui.allocate_ui(Vec2::new(whole - 86.0, 32.0), |ui| {
+            let field = ui.allocate_ui(Vec2::new(whole - 86.0 - 36.0, 32.0), |ui| {
                 ui.set_min_height(32.0);
                 egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
                     let hint = if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
@@ -1365,9 +1368,17 @@ impl DeckApp {
             let row = field.response.rect;
             let at = Rect::from_min_size(Pos2::new(row.left() + whole - 78.0, row.bottom() - 32.0), Vec2::new(78.0, 32.0));
             let place = egui::UiBuilder::new().id_salt("send").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight));
+            let ear = Rect::from_min_size(Pos2::new(at.left() - 38.0, at.top()), Vec2::splat(32.0));
+            speaks = self.voice_button(&mut ui.new_child(egui::UiBuilder::new().id_salt("voice").max_rect(ear)), key);
             clicked = button(&mut ui.new_child(place), if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }, true, ready).clicked();
         });
+        if speaks {
+            self.speak(ui.ctx(), key, id, &draft);
+        }
         if changed {
+            // Whoever writes by hand has the word again.
+            self.voice = None;
+            self.voice_trouble = None;
             self.outbox.returned.remove(key);
             if draft.is_empty() {
                 self.outbox.drafts.remove(key);
@@ -1376,7 +1387,11 @@ impl DeckApp {
             }
         }
         let trouble = Outbox::trouble(&draft);
+        let voice = self.voice.as_ref().filter(|v| v.key == key).map(|v| v.stage);
+        let deaf = self.voice_trouble.as_ref().filter(|(k, _)| k == key).map(|(_, t)| *t);
         let (text, color) = match trouble {
+            _ if voice.is_some() => (self.voice_text(voice.unwrap_or(Stage::Ending)), hues().text),
+            _ if deaf.is_some() => (self.deaf_text(deaf.unwrap_or(Trouble::Other)), hues().warn),
             _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), hues().warn),
             Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), hues().warn),
             _ if self.lines.is_full(key) => (self.t("다음 할 일은 50개까지 넣을 수 있어요", "There is room for 50 tasks"), hues().warn),
@@ -1395,6 +1410,12 @@ impl DeckApp {
                     self.store.sayings.push(draft.trim().into());
                     self.store.save();
                 }
+                if let Some(page) = deaf.filter(|_| voice.is_none()).and_then(crate::os::hear::settings_page) {
+                    if quiet_button(ui, self.t("설정 열기", "Open the settings")) {
+                        services::open_page(page);
+                        self.voice_trouble = None;
+                    }
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate()));
             });
         });
@@ -1404,6 +1425,80 @@ impl DeckApp {
             return self.say(key, status);
         }
         false
+    }
+
+    /// What was said since the last picture comes into the field.
+    fn hears(&mut self, ctx: &egui::Context, key: &str, id: egui::Id, draft: &mut String) {
+        // For pictures: DOTCREW_VOICE=on, or a trouble.
+        #[cfg(debug_assertions)]
+        match std::env::var("DOTCREW_VOICE").as_deref().unwrap_or_default() {
+            "on" if self.voice.is_none() => self.voice = Some(Voice::demo(key)),
+            "off" => self.voice_trouble = Some((key.into(), Trouble::Microphone)),
+            _ => {}
+        }
+        let Some(voice) = self.voice.as_mut().filter(|v| v.key == key) else { return };
+        let words = match voice.listen(send::LONGEST) {
+            After::On(words) => words,
+            After::Over(words, trouble) => {
+                self.voice = None;
+                self.voice_trouble = trouble.map(|t| (key.into(), t));
+                words
+            }
+        };
+        // The microphone blinks.
+        ctx.request_repaint_after(Duration::from_millis(250));
+        let Some((text, cursor)) = words else { return };
+        *draft = text;
+        self.outbox.returned.remove(key);
+        self.outbox.drafts.insert(key.into(), draft.clone());
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(cursor))));
+        state.store(ctx, id);
+    }
+
+    /// The microphone next to the field. Says whether it was clicked.
+    fn voice_button(&self, ui: &mut Ui, key: &str) -> bool {
+        let on = self.voice.as_ref().filter(|v| v.key == key).map(|v| v.stage);
+        let blinks = on == Some(Stage::Listening) && ui.input(|i| i.time) % 1.0 < 0.5;
+        let tip = match on {
+            Some(_) => self.t("다 말했으면 누르세요", "Click when you have said everything"),
+            None => crate::os::hear::tip(self.settings.language),
+        };
+        let color = if on.is_some() { hues().accent } else { hues().dim };
+        let resp = icon_button(ui, if blinks { Icon::VoiceOn } else { Icon::Voice }, 22.0, color, on.is_some(), tip);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on.is_some(), self.t("말로 입력하기", "Speak instead of typing")));
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    /// Begins to listen, or stops.
+    fn speak(&mut self, ctx: &egui::Context, key: &str, id: egui::Id, draft: &str) {
+        self.voice_trouble = None;
+        ctx.memory_mut(|m| m.request_focus(id));
+        ctx.request_repaint();
+        if let Some(voice) = self.voice.as_mut().filter(|v| v.key == key) {
+            return voice.stop();
+        }
+        let cursor = egui::TextEdit::load_state(ctx, id).and_then(|s| s.cursor.char_range()).map_or(usize::MAX, |r| r.primary.index.0);
+        let wake = ctx.clone();
+        self.voice = Some(Voice::start(key, draft, cursor, self.settings.language, std::sync::Arc::new(move || wake.request_repaint())));
+    }
+
+    fn voice_text(&self, stage: Stage) -> &'static str {
+        match stage {
+            Stage::Starting => self.t("마이크를 준비하고 있어요", "Getting the microphone ready"),
+            Stage::Listening => self.t("듣고 있어요. 다 말했으면 마이크를 다시 눌러 주세요", "Listening. Click the microphone again when you are done"),
+            Stage::Ending => self.t("마지막 말을 적고 있어요", "Writing down your last words"),
+        }
+    }
+
+    fn deaf_text(&self, trouble: Trouble) -> &'static str {
+        match trouble {
+            Trouble::NoMicrophone => self.t("쓸 수 있는 마이크가 없어요", "There is no microphone to use"),
+            Trouble::Microphone => self.t("DotCrew가 마이크를 쓸 수 없어요. 설정에서 켜 주세요", "DotCrew may not use the microphone. Please turn it on in the settings"),
+            Trouble::Speech => self.t("DotCrew가 음성 인식을 쓸 수 없어요. 설정에서 켜 주세요", "DotCrew may not use speech recognition. Please turn it on in the settings"),
+            Trouble::Language => self.t("키보드 설정에서 받아쓰기를 켜 주세요", "Please turn on Dictation in the keyboard settings"),
+            Trouble::Other => self.t("듣지 못했어요. 마이크를 다시 눌러 주세요", "That did not work. Click the microphone again"),
+        }
     }
 
     /// The folders in which there was a session, the last one first.

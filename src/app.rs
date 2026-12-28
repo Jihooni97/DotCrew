@@ -123,6 +123,9 @@ pub struct DeckApp {
     pub keys: crate::hotkey::Keys,
     /// Drawn characters, kept as textures.
     pub art: HashMap<ArtKey, egui::TextureHandle>,
+    /// The person speaks into a chat, or could not.
+    pub voice: Option<crate::voice::Voice>,
+    pub voice_trouble: Option<(String, crate::voice::Trouble)>,
     pub quitting: bool,
     /// Started in the place of an older version, until the person closes the line about it.
     pub updated: bool,
@@ -291,6 +294,8 @@ impl DeckApp {
             menu_bar: MenuBar::new(&cc.egui_ctx),
             keys: Default::default(),
             art: HashMap::new(),
+            voice: None,
+            voice_trouble: None,
             quitting: false,
             updated,
             update_open: cfg!(debug_assertions) && std::env::var("DOTCREW_STEP").is_ok_and(|s| s == "open"),
@@ -586,6 +591,7 @@ impl DeckApp {
 
     /// Sends the draft, or puts it into the line. Says whether it was sent.
     pub fn say(&mut self, key: &str, status: Option<Status>) -> bool {
+        self.voice = None;
         if !self.stands_in_line(key, status) {
             self.outbox.send(key);
             return true;
@@ -627,6 +633,10 @@ impl DeckApp {
 
     /// Everything that must go on while the window is hidden or covered.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
+        if self.voice.is_some() {
+            self.voice.take_if(|v| v.is_forgotten());
+            ctx.request_repaint_after(Duration::from_millis(400));
+        }
         if self.settings.send_tasks && self.shot_path.is_none() {
             self.outbox.look();
             if self.outbox.is_busy() {
@@ -744,6 +754,7 @@ impl DeckApp {
         // With the menu bar item in place, closing the window only hides it, and so does Command-Q.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.menu_bar.is_shown() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.voice = None;
             menubar::hide_app();
         } else if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.side.is_busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
