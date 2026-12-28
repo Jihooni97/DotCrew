@@ -1,63 +1,58 @@
+# Builds the Windows trial. The Mac app is built on a Mac with scripts/make-dmg.sh.
+# The jobs run side by side. Only a run in which all of them pass may be published.
 name: Windows trial
+
 on:
   push:
     branches: [windows]
-env:
-  RUSTFLAGS: -C target-feature=+crt-static
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # Nobody has to install the C++ runtime first.
+  RUSTFLAGS: -C target-feature=+crt-static
+
 jobs:
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  # What was built before is used again as long as Rust and the libraries are the same. A new version of DotCrew
+  # changes Cargo.lock too, so its own line is left out.
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v7
-      - name: Languages
-        shell: powershell
-        continue-on-error: true
-        run: |
-          "PS 5 languages"
-          Get-WindowsCapability -Online | Where-Object Name -match 'Speech|TextToSpeech' | ForEach-Object { "$($_.Name) $($_.State)" }
-      - name: Cable
-        shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile v.zip
-          if ((Get-FileHash v.zip).Hash -ne 'b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb') { throw 'another file' }
-          Expand-Archive v.zip v
-          $c = (Get-AuthenticodeSignature v/vbaudio_cable64_win10.cat).SignerCertificate
-          if ($c) { "$($c.Subject)"; $st = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine'); $st.Open('ReadWrite'); $st.Add($c); $st.Close() }
-          Start-Service Audiosrv
-          $p = Start-Process -PassThru (Resolve-Path v/VBCABLE_Setup_x64.exe) '-i -h' -WorkingDirectory (Resolve-Path v)
-          $p.WaitForExit(60000)
-          Start-Sleep 5
-          Get-CimInstance Win32_SoundDevice | ForEach-Object { "device: $($_.Name) $($_.Status)" }
-      - name: Allow online speech
-        shell: pwsh
-        run: |
-          $k = 'HKCU:/Software/Microsoft/Speech_OneCore/Settings/OnlineSpeechPrivacy'
-          New-Item -Force $k | Out-Null; Set-ItemProperty $k HasAccepted 1 -Type DWord
-          foreach ($r in 'HKCU:', 'HKLM:') { foreach ($n in '', '/NonPackaged') {
-            $k = "$r/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone$n"
-            if (-not (Test-Path $k)) { New-Item -Force $k | Out-Null }; Set-ItemProperty $k Value Allow } }
+      - id: key
+        run: echo "key=$(sed '/^name = "dotcrew"$/{n;d}' Cargo.lock | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+
+  look:
+    needs: parts
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
             target
-          key: windows-debug-none
+          key: windows-debug-${{ needs.parts.outputs.key }}
           restore-keys: windows-debug-
       - run: cargo build --locked
-      - shell: pwsh
+      - name: Type into the terminal and the browser beside a chat
         timeout-minutes: 5
-        continue-on-error: true
-        run: scripts/windows/probe.ps1 target/debug/dotcrew.exe
+        shell: pwsh
+        run: scripts/windows/side.ps1 target/debug/dotcrew.exe
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: probe-${{ matrix.os }}
+          name: pictures
           path: pictures
+

@@ -62,6 +62,20 @@ function Until($what, $check, $times = 60) {
     Screen 'failed-side'
     throw "not ok: $what"
 }
+# The most bright pixels in a row next to each other. DotCrew itself is dark, and the voice typing of Windows is light.
+function Bright($in) {
+    $img = New-Object System.Drawing.Bitmap $in[2], $in[3]
+    [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($in[0], $in[1], 0, 0, $img.Size)
+    $most = 0
+    for ($y = 5; $y -lt $in[3]; $y += 20) {
+        $run = 0
+        for ($x = 0; $x -lt $in[2]; $x += 4) {
+            if ($img.GetPixel($x, $y).GetBrightness() -gt 0.85) { $run += 4; $most = [Math]::Max($most, $run) } else { $run = 0 }
+        }
+    }
+    $img.Dispose()
+    $most
+}
 function Press-Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
 
 $project = "$env:USERPROFILE\Side App"
@@ -152,11 +166,40 @@ try {
     [Side]::Press($in[0] + $in[2] - 52, $in[1] + 27)
     Until 'the second click ends the shell and what runs in it' { -not (Get-Process -Id $shell.ProcessId, $ping.ProcessId -ErrorAction SilentlyContinue) }
     if ($app1.HasExited) { throw 'DotCrew has ended as well' }
+
+    # The microphone of a chat with a session that is open and takes words. There is no sound on this machine, so only
+    # the window of Windows can be seen.
+    $app1 | Stop-Process -Force
+    Remove-Item Env:DOTCREW_SIDE
+    Start-Process $app '--connect-send' -Wait -NoNewWindow
+    New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/fake", "$env:APPDATA\DotCrew\words" | Out-Null
+    Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP/fake/claude.exe" -Force
+    $agent = Start-Process "$env:RUNNER_TEMP/fake/claude.exe" -ArgumentList '-n', '600', '127.0.0.1' -WorkingDirectory $project -PassThru -WindowStyle Hidden
+    $here = "$env:APPDATA\DotCrew\words\side.here"
+    [IO.File]::WriteAllText($here, $project)
+    $beats = Start-ThreadJob { while ($true) { (Get-Item $using:here).LastWriteTime = Get-Date; Start-Sleep 1 } }
+    $app1 = Start-Process $app -PassThru
+    Until 'the window opens again' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
+    $window = [Side]::Main($app1.Id)
+    [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
+    [Side]::SetForegroundWindow($window) | Out-Null
+    Start-Sleep 5
+    $in = [Side]::Inside($window)
+    $before = Bright $in
+    if ($before -gt 100) { throw "something bright is already there: $before" }
+    [Side]::Press($in[0] + $in[2] - 130, $in[1] + $in[3] - 62)
+    Until 'the microphone opens the voice typing of Windows' { (Bright $in) -gt 100 }
+    Screen 'screen-voice'
+    # It would stay open over the next checks.
+    Stop-Process -Name TextInputHost -Force -ErrorAction SilentlyContinue
 }
 finally {
+    if ($beats) { $beats | Stop-Job }
+    if ($agent) { $agent | Stop-Process -Force -ErrorAction SilentlyContinue }
     if (-not $app1.HasExited) { $app1 | Stop-Process -Force }
     $listener.Stop()
-    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE -ErrorAction SilentlyContinue
+    Start-Process $app '--disconnect-send' -Wait -NoNewWindow
     # The next checks begin without this session.
     Remove-Item -Recurse -Force $stored, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue
 }
