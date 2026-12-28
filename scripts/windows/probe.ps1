@@ -1,33 +1,137 @@
-$ErrorActionPreference = 'Continue'
-"PS $($PSVersionTable.PSVersion) $([Environment]::OSVersion.VersionString) $env:PROCESSOR_ARCHITECTURE"
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Media.SpeechRecognition.SpeechRecognizer, Windows.Media, ContentType = WindowsRuntime]
-$null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
-$op = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-$act = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and !$_.IsGenericMethod })[0]
-function Await($o, $t) { $k = $op.MakeGenericMethod($t).Invoke($null, @($o)); if ($k.Wait(20000)) { $k.Result } else { 'timed out' } }
-function AwaitAct($o) { $k = $act.Invoke($null, @($o)); if ($k.Wait(20000)) { 'done' } else { 'timed out' } }
-function Why($e) { $x = $e.Exception; while ($x) { '  {0:X8} {1}: {2}' -f $x.HResult, $x.GetType().Name, $x.Message; $x = $x.InnerException } }
-$T = [Windows.Media.SpeechRecognition.SpeechRecognizer]
-"system language: $($T::SystemSpeechLanguage.LanguageTag)"
-"topics: $(($T::SupportedTopicLanguages | % LanguageTag) -join ' ')"
-"grammars: $(($T::SupportedGrammarLanguages | % LanguageTag) -join ' ')"
-function Try-It($tag) {
-  "--- $tag"
-  try { $r = $T::new([Windows.Globalization.Language]::new($tag)); "made: $($r.CurrentLanguage.LanguageTag)" } catch { 'could not be made'; Why $_; return }
-  try { $c = Await $r.CompileConstraintsAsync() ([Windows.Media.SpeechRecognition.SpeechRecognitionCompilationResult]); "compiled: $($c.Status)" } catch { 'compile failed'; Why $_ }
-  try { "start: $(AwaitAct $r.ContinuousRecognitionSession.StartAsync())"; Start-Sleep 1; "state: $($r.State)"; "stop: $(AwaitAct $r.ContinuousRecognitionSession.StopAsync())" } catch { 'start failed'; Why $_ }
-  $r.Dispose()
+# The terminal and the browser beside a chat, with real keys and a real page.
+param([string]$Program)
+$ErrorActionPreference = 'Stop'
+$app = Resolve-Path $Program
+New-Item -ItemType Directory -Force pictures | Out-Null
+$out = Resolve-Path pictures
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Keys2 {
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr x);
+    public static void WinH() { keybd_event(0x5B,0,0,IntPtr.Zero); keybd_event(0x48,0,0,IntPtr.Zero); keybd_event(0x48,0,2,IntPtr.Zero); keybd_event(0x5B,0,2,IntPtr.Zero); }
 }
-foreach ($k in 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy','HKLM:\SOFTWARE\Microsoft\Speech_OneCore\Recognizers\Tokens') { "$k"; Get-Item $k -EA SilentlyContinue | Out-String; Get-ChildItem $k -EA SilentlyContinue | % Name }
-'en-US','ko-KR' | % { Try-It $_ }
-'=== with online speech allowed'
-$null = New-Item -Force 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy'
-Set-ItemProperty 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy' HasAccepted 1 -Type DWord
-'en-US','ko-KR' | % { Try-It $_ }
-'=== sound devices'
-Get-CimInstance Win32_SoundDevice | % { "$($_.Name) $($_.Status)" }
-Get-PnpDevice -Class AudioEndpoint -EA SilentlyContinue | % { "$($_.FriendlyName) $($_.Status)" }
-Get-Service Audiosrv,AudioEndpointBuilder | % { "$($_.Name) $($_.Status)" }
-Add-Type -AssemblyName System.Speech
-"voices: $(([System.Speech.Synthesis.SpeechSynthesizer]::new().GetInstalledVoices() | % { $_.VoiceInfo.Name }) -join ', ')"
+'@
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Side {
+    delegate bool Each(IntPtr w, IntPtr x);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr x);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, [Out] int[] r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, [In, Out] int[] p);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint how);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr extra);
+    public static IntPtr Main(int wanted) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((w, x) => {
+            uint pid; GetWindowThreadProcessId(w, out pid);
+            var s = new StringBuilder(200); GetWindowText(w, s, 200);
+            if (pid == wanted && s.ToString().EndsWith("DotCrew") && IsWindowVisible(w)) found = w;
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // Left, top, width and height of what is inside of the window.
+    public static int[] Inside(IntPtr w) {
+        var r = new int[4]; GetClientRect(w, r);
+        var p = new int[2]; ClientToScreen(w, p);
+        return new[] { p[0], p[1], r[2], r[3] };
+    }
+    public static void Twice(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        foreach (var i in new[] { 1, 2 }) {
+            mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(40);
+            mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60);
+        }
+        System.Threading.Thread.Sleep(300);
+    }
+    public static void Press(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(300);
+    }
+}
+'@
+function Screen($name) {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $img.Save("$out/$name.png")
+}
+function Until($what, $check, $times = 60) {
+    foreach ($i in 1..$times) { if (& $check) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }
+    Screen 'failed-side'
+    throw "not ok: $what"
+}
+function Press-Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
+
+$project = "$env:USERPROFILE\Side App"
+$stored = "$env:USERPROFILE\.claude\projects\" + ($project -replace '[^A-Za-z0-9]', '-')
+New-Item -ItemType Directory -Force $project, $stored, "$env:APPDATA/DotCrew" | Out-Null
+$now = (Get-Date).ToUniversalTime().AddSeconds(-20).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+$common = @{ timestamp = $now; cwd = $project; sessionId = 'side'; entrypoint = 'cli' }
+$ask = $common + @{ type = 'user'; uuid = 's1'; message = @{ role = 'user'; content = 'Make a page' } }
+$said = $common + @{ type = 'assistant'; uuid = 's2'; message = @{
+        id = 'm9'; role = 'assistant'; model = 'claude-opus-5-6'; stop_reason = 'end_turn'
+        content = @(@{ type = 'text'; text = 'It is there.' }); usage = @{ input_tokens = 10; output_tokens = 10 } } }
+$lines = ($ask, $said | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress }) -join "`n"
+[IO.File]::WriteAllText("$stored\side.jsonl", "$lines`n")
+[IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true}')
+
+# A page that tells its server what was typed into it.
+$listener = [System.Net.HttpListener]::new()
+$listener.Prefixes.Add('http://localhost:8123/')
+$listener.Start()
+Start-ThreadJob {
+    $l = $using:listener
+    while ($l.IsListening) {
+        $c = $l.GetContext(); $path = $c.Request.Url.PathAndQuery
+        [IO.File]::AppendAllText("$using:project\asked.txt", "$path`n")
+        $html = '<!doctype html><meta charset=utf-8><title>Trial page</title><body style="margin:0"><textarea style="width:100%;height:400px" oninput="fetch(`/typed?${encodeURIComponent(this.value)}`)"></textarea><script>fetch("/runs")</script>'
+        $b = [Text.Encoding]::UTF8.GetBytes($html); $c.Response.ContentType = 'text/html'
+        $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
+    }
+} | Out-Null
+function Asked($what) { (Test-Path "$project\asked.txt") -and (Get-Content "$project\asked.txt" -Raw).Contains($what) }
+
+# The app puts the path together with these strokes.
+$env:DOTCREW_CHAT = "$env:USERPROFILE\.claude/projects\$(Split-Path $stored -Leaf)\side.jsonl"
+$env:DOTCREW_SIDE = 'http://localhost:8123/'
+$app1 = Start-Process $app -PassThru
+try {
+    Until 'the window opens' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
+    $window = [Side]::Main($app1.Id)
+    # All of it has to be on the small screen of the test machine.
+    [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
+    Until 'the page is loaded and its script runs' { Asked '/runs' } 120
+    [Side]::SetForegroundWindow($window) | Out-Null
+    $in = [Side]::Inside($window)
+    Write-Host "inside of the window: $in"
+    # The right half of what is next to the bar with the pages.
+    $left = $in[0] + $in[2] - [int][Math]::Max(300, [Math]::Round(($in[2] - 84) / 2))
+    [Side]::Press($left + 240, $in[1] + 70)
+    Press-Keys '^a{BACKSPACE}'
+    Start-Sleep 1
+    [Keys2]::WinH()
+    Start-Sleep 6
+    Screen "winh-1"
+    Get-Process | Where-Object { $_.ProcessName -match 'TextInput|Voice|Speech' } | ForEach-Object { Write-Host "runs: $($_.ProcessName)" }
+    powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; `$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; `$s.Speak('Please change the color of the button and run the tests again.')"
+    Start-Sleep 5
+    Screen "winh-2"
+    [Keys2]::WinH()
+    Start-Sleep 3
+    Screen "winh-3"
+    # The same in a program of Windows, to compare.
+    Start-Process notepad; Start-Sleep 5
+    [Keys2]::WinH(); Start-Sleep 6
+    powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; `$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; `$s.Speak('Please change the color of the button and run the tests again.')"
+    Start-Sleep 5
+    Screen "winh-4"
+} finally { Stop-Process $app1 -Force -ErrorAction SilentlyContinue; $listener.Stop() }

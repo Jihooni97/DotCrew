@@ -14,14 +14,39 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
-      - run: ./scripts/windows/probe.ps1
-        shell: powershell
-        continue-on-error: true
-      - name: With a cable for sound
+      - name: Languages
         shell: powershell
         continue-on-error: true
         run: |
+          "PS 5 languages"
+          Get-WindowsCapability -Online | Where-Object Name -match 'Speech|TextToSpeech' | ForEach-Object { "$($_.Name) $($_.State)" }
+      - name: Cable
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile v.zip
+          if ((Get-FileHash v.zip).Hash -ne 'b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb') { throw 'another file' }
+          Expand-Archive v.zip v
+          $c = (Get-AuthenticodeSignature v/vbaudio_cable64_win10.cat).SignerCertificate
+          if ($c) { "$($c.Subject)"; $st = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine'); $st.Open('ReadWrite'); $st.Add($c); $st.Close() }
           Start-Service Audiosrv
-          choco install vb-cable -y --no-progress 2>&1 | Select-Object -Last 15
+          $p = Start-Process -PassThru (Resolve-Path v/VBCABLE_Setup_x64.exe) '-i -h' -WorkingDirectory (Resolve-Path v)
+          $p.WaitForExit(60000)
           Start-Sleep 5
-          ./scripts/windows/probe.ps1
+          Get-CimInstance Win32_SoundDevice | ForEach-Object { "device: $($_.Name) $($_.Status)" }
+      - name: Allow online speech
+        shell: pwsh
+        run: |
+          $k = 'HKCU:/Software/Microsoft/Speech_OneCore/Settings/OnlineSpeechPrivacy'
+          New-Item -Force $k | Out-Null; Set-ItemProperty $k HasAccepted 1 -Type DWord
+          Invoke-WebRequest https://github.com/Jihooni97/DotCrew/releases/download/v0.1.33-windows-trial/DotCrew-0.1.33-windows-trial.zip -OutFile d.zip
+          Expand-Archive d.zip d; Get-ChildItem d -Recurse -Filter *.exe | ForEach-Object FullName
+      - shell: pwsh
+        timeout-minutes: 5
+        continue-on-error: true
+        run: scripts/windows/probe.ps1 (Get-ChildItem d -Recurse -Filter DotCrew.exe | Select-Object -First 1).FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe-${{ matrix.os }}
+          path: pictures
