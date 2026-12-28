@@ -114,11 +114,14 @@ try {
     Press-Keys 'abc'
     Until 'the page gets the keys' { Asked '/typed?abc' }
     Set-Clipboard 'copied-elsewhere'
-    Press-Keys '^a^v'
+    Press-Keys '^a'
+    Press-Keys '^v'
     Until 'the page takes what was copied elsewhere' { Asked '/typed?copied-elsewhere' }
     Set-Clipboard 'http://localhost:8123/pasted'
     [Side]::Press($left + 240, $in[1] + 70)
-    Press-Keys '^v{ENTER}'
+    Press-Keys '^v'
+    Start-Sleep 1
+    Press-Keys '{ENTER}'
     Until 'the address field takes it as well' { Asked '/pasted' }
     # To the terminal: the keys have to come back from the page.
     [Side]::Press($left + 38, $in[1] + 27)
