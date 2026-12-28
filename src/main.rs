@@ -57,6 +57,7 @@ mod todo;
 mod transcript;
 mod turn;
 mod updates;
+mod voice;
 mod web;
 mod wsl;
 
@@ -153,6 +154,11 @@ fn main() -> eframe::Result {
             // For the setup program, before it removes the app.
             #[cfg(windows)]
             os::install::leave();
+            return Ok(());
+        } else if cfg!(all(debug_assertions, target_os = "macos")) && args[i] == "--hear" {
+            // What a chat would hear for some seconds, without a window. Needs the bundle, see scripts/bundle.sh.
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            os::hear::report(args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(10));
             return Ok(());
         } else if args[i] == "--newest" {
             match updates::report() {
