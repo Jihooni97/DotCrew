@@ -36,6 +36,14 @@ public static class Side {
         var p = new int[2]; ClientToScreen(w, p);
         return new[] { p[0], p[1], r[2], r[3] };
     }
+    public static void Twice(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        foreach (var i in new[] { 1, 2 }) {
+            mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(40);
+            mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60);
+        }
+        System.Threading.Thread.Sleep(300);
+    }
     public static void Press(int x, int y) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
         mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero);
@@ -105,11 +113,27 @@ try {
     [Side]::Press($left + 150, $in[1] + 250)
     Press-Keys 'abc'
     Until 'the page gets the keys' { Asked '/typed?abc' }
+    Set-Clipboard 'copied-elsewhere'
+    Press-Keys '^a^v'
+    Until 'the page takes what was copied elsewhere' { Asked '/typed?copied-elsewhere' }
+    Set-Clipboard 'http://localhost:8123/pasted'
+    [Side]::Press($left + 240, $in[1] + 70)
+    Press-Keys '^v{ENTER}'
+    Until 'the address field takes it as well' { Asked '/pasted' }
     # To the terminal: the keys have to come back from the page.
     [Side]::Press($left + 38, $in[1] + 27)
     Start-Sleep 8
     Press-Keys 'Set-Content -Encoding UTF8 typed.txt "한글 $PWD"{ENTER}'
     Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
+    Set-Clipboard 'Set-Content pasted.txt yes'
+    Press-Keys '^v'
+    Start-Sleep 1
+    Press-Keys '{ENTER}'
+    Until 'and so does the terminal' { Test-Path "$project\pasted.txt" }
+    # The first word on the screen, which is the one of the prompt.
+    [Side]::Twice($left + 17, $in[1] + 73)
+    Press-Keys '^c'
+    Until 'a marked word gets out of the terminal' { (Get-Clipboard) -eq 'PS' }
     Press-Keys 'ping -n 300 127.0.0.1{ENTER}'
     Start-Sleep 3
     Screen 'screen-side-terminal'
