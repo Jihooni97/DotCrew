@@ -2,62 +2,49 @@ name: Windows trial
 on:
   push:
     branches: [windows]
-env:
-  RUSTFLAGS: -C target-feature=+crt-static
 permissions:
   contents: read
 jobs:
-  probe:
+  hear:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: Languages
-        shell: powershell
-        continue-on-error: true
-        run: |
-          "PS 5 languages"
-          Get-WindowsCapability -Online | Where-Object Name -match 'Speech|TextToSpeech' | ForEach-Object { "$($_.Name) $($_.State)" }
-      - name: Cable
-        shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile v.zip
-          if ((Get-FileHash v.zip).Hash -ne 'b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb') { throw 'another file' }
-          Expand-Archive v.zip v
-          $c = (Get-AuthenticodeSignature v/vbaudio_cable64_win10.cat).SignerCertificate
-          if ($c) { "$($c.Subject)"; $st = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine'); $st.Open('ReadWrite'); $st.Add($c); $st.Close() }
-          Start-Service Audiosrv
-          $p = Start-Process -PassThru (Resolve-Path v/VBCABLE_Setup_x64.exe) '-i -h' -WorkingDirectory (Resolve-Path v)
-          $p.WaitForExit(60000)
-          Start-Sleep 5
-          Get-CimInstance Win32_SoundDevice | ForEach-Object { "device: $($_.Name) $($_.Status)" }
-      - name: Allow online speech
-        shell: pwsh
-        run: |
-          $k = 'HKCU:/Software/Microsoft/Speech_OneCore/Settings/OnlineSpeechPrivacy'
-          New-Item -Force $k | Out-Null; Set-ItemProperty $k HasAccepted 1 -Type DWord
-          foreach ($r in 'HKCU:', 'HKLM:') { foreach ($n in '', '/NonPackaged') {
-            $k = "$r/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone$n"
-            if (-not (Test-Path $k)) { New-Item -Force $k | Out-Null }; Set-ItemProperty $k Value Allow } }
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             target
-          key: windows-debug-none
-          restore-keys: windows-debug-
-      - run: cargo build --locked
-      - shell: pwsh
-        timeout-minutes: 5
-        continue-on-error: true
-        run: scripts/windows/probe.ps1 target/debug/dotcrew.exe
+          key: hear-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --locked && scripts/bundle.sh target/debug/dotcrew "$PWD/target/hear/DotCrew.app"
+      - name: Listen
+        run: |
+          sw_vers; csrutil status
+          brew install blackhole-2ch switchaudio-osx 2>&1 | tail -3
+          sudo killall coreaudiod; sleep 4
+          SwitchAudioSource -a; SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "select service, client from access" | grep -iE "micro|speech" | head
+            for s in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+              sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) values ('$s', 'com.dotcrew.app', 0, 2, 0, 1, 'UNUSED', 0);" || true
+            done
+          done
+          defaults write com.apple.assistant.support "Dictation Enabled" -bool true
+          defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1
+          say -v '?' | grep -E "ko_KR|en_US" | head -4
+          hear() {
+            rm -f out.txt; DOTCREW_LANG=$1 open -n --env DOTCREW_LANG=$1 --stdout "$PWD/out.txt" --stderr "$PWD/err.txt" target/hear/DotCrew.app --args --hear 16
+            sleep 3; say -v "$2" "$3"; sleep 2.5; say -v "$2" "$4"; sleep 10; screencapture -x "$1.png" || true
+            echo "--- $1"; cat out.txt; tail -3 err.txt
+          }
+          hear ko Yuna "버튼 색을 바꿔 줘" "그리고 테스트도 돌려 줘"
+          hear en Samantha "Please change the color of the button" "and then run the tests again"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: probe-${{ matrix.os }}
-          path: pictures
+          name: hear-${{ matrix.os }}
+          path: "*.png"
