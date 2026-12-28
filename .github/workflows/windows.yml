@@ -2,6 +2,8 @@ name: Windows trial
 on:
   push:
     branches: [windows]
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
 permissions:
   contents: read
 jobs:
@@ -11,7 +13,7 @@ jobs:
       matrix:
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Languages
@@ -40,12 +42,21 @@ jobs:
         run: |
           $k = 'HKCU:/Software/Microsoft/Speech_OneCore/Settings/OnlineSpeechPrivacy'
           New-Item -Force $k | Out-Null; Set-ItemProperty $k HasAccepted 1 -Type DWord
-          Invoke-WebRequest https://github.com/Jihooni97/DotCrew/releases/download/v0.1.33-windows-trial/DotCrew-0.1.33-windows-trial.zip -OutFile d.zip
-          Expand-Archive d.zip d; Get-ChildItem d -Recurse -Filter *.exe | ForEach-Object FullName
+          foreach ($r in 'HKCU:', 'HKLM:') { foreach ($n in '', '/NonPackaged') {
+            $k = "$r/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone$n"
+            if (-not (Test-Path $k)) { New-Item -Force $k | Out-Null }; Set-ItemProperty $k Value Allow } }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-debug-none
+          restore-keys: windows-debug-
+      - run: cargo build --locked
       - shell: pwsh
         timeout-minutes: 5
         continue-on-error: true
-        run: scripts/windows/probe.ps1 (Get-ChildItem d -Recurse -Filter DotCrew.exe | Select-Object -First 1).FullName
+        run: scripts/windows/probe.ps1 target/debug/dotcrew.exe
       - uses: actions/upload-artifact@v7
         with:
           name: probe-${{ matrix.os }}

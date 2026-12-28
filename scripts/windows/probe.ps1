@@ -82,7 +82,10 @@ $said = $common + @{ type = 'assistant'; uuid = 's2'; message = @{
         content = @(@{ type = 'text'; text = 'It is there.' }); usage = @{ input_tokens = 10; output_tokens = 10 } } }
 $lines = ($ask, $said | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress }) -join "`n"
 [IO.File]::WriteAllText("$stored\side.jsonl", "$lines`n")
-[IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true}')
+[IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true, "send_tasks": true}')
+New-Item -ItemType Directory -Force "$env:APPDATA\DotCrew\words" | Out-Null
+[IO.File]::WriteAllText("$env:APPDATA\DotCrew\words\side.here", $project)
+Start-ThreadJob { while ($true) { (Get-Item "$env:APPDATA\DotCrew\words\side.here").LastWriteTime = Get-Date; Start-Sleep 1 } } | Out-Null
 
 # A page that tells its server what was typed into it.
 $listener = [System.Net.HttpListener]::new()
@@ -102,7 +105,6 @@ function Asked($what) { (Test-Path "$project\asked.txt") -and (Get-Content "$pro
 
 # The app puts the path together with these strokes.
 $env:DOTCREW_CHAT = "$env:USERPROFILE\.claude/projects\$(Split-Path $stored -Leaf)\side.jsonl"
-$env:DOTCREW_SIDE = 'http://localhost:8123/'
 $app1 = Start-Process $app -PassThru
 try {
     Until 'the window opens' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
@@ -116,13 +118,11 @@ try {
     [Side]::SetForegroundWindow($window) | Out-Null
     $in = [Side]::Inside($window)
     Screen "winh-0"
-    # The session in the list opens its chat, or "find past sessions" has a field.
-    [Side]::Press($in[0] + 932, $in[1] + 345)
-    Start-Sleep 2
+    [Side]::Press($in[0] + $in[2] - 230, $in[1] + $in[3] - 62)
     Press-Keys 'abc '
     Start-Sleep 1
     Screen "winh-0b"
-    [Keys2]::WinH()
+    [Side]::Press($in[0] + $in[2] - 130, $in[1] + $in[3] - 62)
     Start-Sleep 6
     Screen "winh-1"
     # Its microphone, below its own text.
