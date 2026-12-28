@@ -1,6 +1,6 @@
 [package]
 name = "dotcrew"
-version = "0.1.34"
+version = "0.1.33"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Jihooni97/DotCrew"
@@ -41,7 +41,7 @@ ed25519-compact = { version = "2", features = ["random"] }
 libc = "0.2"
 winit = "0.30"
 tray-icon = { version = "0.27", default-features = false }
-objc2 = { version = "0.6", features = ["exception"] }
+objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSAppearance",
   "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSEvent", "NSFont",
@@ -50,10 +50,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 block2 = "0.6"
 objc2-user-notifications = "0.3"
-# The microphone, and the speech recognition of the Mac.
-objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioTime", "AVAudioTypes"] }
-objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription", "SFSpeechRecognitionMetadata"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSLocale", "NSOperation", "NSObjCRuntime", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSTimer", "NSBundle", "NSData", "NSError", "NSRunLoop", "NSString", "NSObjCRuntime", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]
 # Direct3D works on every PC, also in a virtual machine or over remote desktop, where OpenGL often does not.
