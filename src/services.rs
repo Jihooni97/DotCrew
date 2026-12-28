@@ -117,6 +117,16 @@ impl MetricsProbe {
 mod tests {
     use super::*;
 
+    /// Only reads, because the clipboard belongs to the person. Without its feature, the window has a clipboard of its own,
+    /// which is empty at first, and nothing from other programs could be pasted.
+    #[test]
+    fn the_window_has_the_clipboard_of_the_system() {
+        // SAFETY: without a display there is nothing that has to live on.
+        let of_window = unsafe { egui_winit::clipboard::Clipboard::new(None) }.get();
+        let of_system = arboard::Clipboard::new().unwrap().get_text().ok();
+        assert!(of_window == of_system, "not the same");
+    }
+
     #[test]
     fn a_number_that_was_given_again_is_no_parent() {
         assert!(may_be_parent(100, 100) && may_be_parent(100, 200) && !may_be_parent(200, 100));

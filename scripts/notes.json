@@ -1,23 +1,19 @@
 {
-  "version": "0.1.32",
+  "version": "0.1.33",
   "mac": {
     "ko": [
-      "대화 오른쪽에 터미널과 브라우저를 열어, 그 프로젝트에서 바로 명령을 돌리고 만든 페이지를 봐요",
-      "에이전트가 적어 둔 할 일 목록이 대화에 나와서 지금 어느 단계인지 보여요"
+      "다른 앱에서 복사한 글과 주소를 대화, 터미널, 브라우저의 주소 칸에 붙여넣을 수 있어요"
     ],
     "en": [
-      "Open a terminal and a browser beside a chat: run commands in that project and see the page you are making",
-      "The steps an agent has written down show in the chat, with the one it is at"
+      "What you have copied in another app can be pasted into a chat, the terminal and the address field of the browser"
     ]
   },
   "windows": {
     "ko": [
-      "대화 오른쪽에 터미널과 브라우저를 열어, 그 프로젝트에서 바로 명령을 돌리고 만든 페이지를 봐요",
-      "에이전트가 적어 둔 할 일 목록이 대화에 나와서 지금 어느 단계인지 보여요"
+      "다른 앱에서 복사한 글과 주소를 대화, 터미널, 브라우저의 주소 칸에 붙여넣을 수 있어요"
     ],
     "en": [
-      "Open a terminal and a browser beside a chat: run commands in that project and see the page you are making",
-      "The steps an agent has written down show in the chat, with the one it is at"
+      "What you have copied in another app can be pasted into a chat, the terminal and the address field of the browser"
     ]
   }
 }

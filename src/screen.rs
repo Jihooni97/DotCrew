@@ -215,6 +215,16 @@ fn mouse(ui: &Ui, resp: &egui::Response, shell: &Shell, eye: &mut Eye, grid: &Gr
         }
         _ => {}
     }
+    // On a slow computer several clicks come between two pictures, and look like a single one above.
+    let clicks = ui.input(|i| match egui::PointerButton::Primary {
+        b if i.pointer.button_triple_clicked(b) => 3,
+        b if i.pointer.button_double_clicked(b) => 2,
+        _ => 0,
+    });
+    if clicks > eye.clicks.2 && !tells && resp.contains_pointer() {
+        eye.clicks = (now, (row, column), clicks);
+        shell.mark(row, column, right, clicks);
+    }
     if !resp.contains_pointer() {
         return None;
     }
@@ -505,5 +515,27 @@ mod tests {
         assert_eq!(shell.said(), "\x03");
         frame(&ctx, &shell, &mut eye, vec![Event::Text("a".into()), press(Key::Tab, Default::default()), press(Key::ArrowLeft, Default::default()), Event::Paste("x\ny".into())]);
         assert_eq!(shell.said(), "a\t\x1b[Dx\ry");
+    }
+
+    #[test]
+    fn a_word_is_marked_with_two_clicks() {
+        for slow in [false, true] {
+            let ctx = egui::Context::default();
+            let shell = Shell::sample("one two", Size { columns: 40, lines: 10, cell: (8, 16) }, ctx.clone());
+            let mut eye = Eye::default();
+            let at = Pos2::new(6.0, 6.0);
+            let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for _ in 0..2 {
+                frame(&ctx, &shell, &mut eye, vec![Event::PointerMoved(at)]);
+            }
+            let clicks = [true, false, true, false].map(button);
+            // On a slow computer all of it comes between two pictures.
+            for events in clicks.chunks(if slow { 4 } else { 1 }) {
+                frame(&ctx, &shell, &mut eye, events.to_vec());
+            }
+            assert_eq!(shell.marked().as_deref(), Some("one"), "slow: {slow}");
+            frame(&ctx, &shell, &mut eye, vec![Event::Copy]);
+            assert_eq!(shell.marked(), None);
+        }
     }
 }
