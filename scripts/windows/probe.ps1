@@ -109,15 +109,19 @@ try {
     $window = [Side]::Main($app1.Id)
     # All of it has to be on the small screen of the test machine.
     [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
-    Until 'the page is loaded and its script runs' { Asked '/runs' } 120
+    Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host "window: $($_.ProcessName) $($_.MainWindowTitle)" }
+    # The first questions of a new Windows cover the whole screen. They are closed without an answer.
+    Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker, WebExperienceHostApp, SystemSettings -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "closes: $($_.ProcessName)"; Stop-Process $_ -Force }
+    Start-Sleep 3
     [Side]::SetForegroundWindow($window) | Out-Null
     $in = [Side]::Inside($window)
-    Write-Host "inside of the window: $in"
-    # The right half of what is next to the bar with the pages.
-    $left = $in[0] + $in[2] - [int][Math]::Max(300, [Math]::Round(($in[2] - 84) / 2))
-    [Side]::Press($left + 240, $in[1] + 70)
-    Press-Keys '^a{BACKSPACE}'
+    Screen "winh-0"
+    # The session in the list opens its chat, or "find past sessions" has a field.
+    [Side]::Press($in[0] + 932, $in[1] + 345)
+    Start-Sleep 2
+    Press-Keys 'abc '
     Start-Sleep 1
+    Screen "winh-0b"
     [Keys2]::WinH()
     Start-Sleep 6
     Screen "winh-1"
