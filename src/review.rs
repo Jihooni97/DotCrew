@@ -3,6 +3,7 @@
 
 use crate::app::DeckApp;
 use crate::chat::{button, Chat, Goal};
+use crate::facts::Made;
 use crate::edits::{Asked, Edit, Edits, File};
 use crate::monitor::{Agent, Session};
 use crate::settings::{tr, Lang};
@@ -37,6 +38,12 @@ impl Review {
     pub fn count(&self) -> Option<usize> {
         let found = self.edits.found();
         found.ready.then_some(found.files.len())
+    }
+
+    /// Files that were not there before the session, and when it wrote in them last.
+    pub fn made(&self) -> Vec<Made> {
+        let when = |f: &crate::edits::File| f.edits.last().and_then(|e| e.0.when).map(|w| w.with_timezone(&chrono::Utc));
+        self.edits.found().files.iter().filter(|f| f.is_new()).map(|f| Made { path: f.path.clone(), when: when(f) }).collect()
     }
 }
 

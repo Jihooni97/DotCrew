@@ -153,6 +153,8 @@ pub struct DeckApp {
     // screenshot mode
     pub shot_path: Option<PathBuf>,
     pub frames: u32,
+    /// When the first of them was drawn.
+    pub first_frame: Option<Instant>,
     pub shot_requested: bool,
     pub shot_image: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     pub started: Instant,
@@ -327,6 +329,7 @@ impl DeckApp {
             ticked: false,
             shot_path,
             frames: 0,
+            first_frame: None,
             shot_requested: false,
             shot_image: Arc::new(Mutex::new(None)),
             started: Instant::now(),
@@ -913,7 +916,7 @@ impl DeckApp {
         }
     }
 
-    /// `--screenshot`: draw ~120 frames, grab the window, save PNG, exit.
+    /// `--screenshot`: draw until everything has come to rest, grab the window, save PNG, exit.
     pub fn screenshot_step(&mut self, ctx: &egui::Context) {
         let Some(path) = self.shot_path.clone() else { return };
         ctx.request_repaint();
@@ -921,6 +924,7 @@ impl DeckApp {
         let ready = self.shared.lock().unwrap().snapshot.scanned_at.is_some();
         if ready || self.started.elapsed() > Duration::from_secs(45) {
             self.frames += 1;
+            self.first_frame.get_or_insert_with(Instant::now);
         }
         let taken = self.shot_image.lock().unwrap().take();
         if let Some(img) = taken {
@@ -938,7 +942,9 @@ impl DeckApp {
             }
             std::process::exit(0);
         }
-        if self.frames >= 120 && !self.shot_requested {
+        // 120 frames are two seconds, but half a minute where the screen is slow. What moves goes by the clock.
+        let rests = self.frames >= 120 || self.frames >= 12 && self.first_frame.is_some_and(|at| at.elapsed() > Duration::from_millis(2500));
+        if rests && !self.shot_requested {
             self.shot_requested = true;
             let slot = self.shot_image.clone();
             let c2 = ctx.clone();

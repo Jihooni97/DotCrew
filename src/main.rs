@@ -18,6 +18,7 @@ mod cowork;
 mod crew;
 mod day;
 mod edits;
+mod facts;
 mod full;
 mod grown;
 mod guide;

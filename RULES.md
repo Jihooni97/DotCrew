@@ -332,6 +332,22 @@ quiet, not that it hangs, because nobody can know that from outside.
 - At most three pages stay loaded. The page lies above everything that DotCrew draws, so it goes away under a question.
 - `DOTCREW_SIDE=shell`, `web` or an address shows it in the pictures of a debug build, `DOTCREW_LEAVE=1` the question.
 
+## The info tab (`src/facts.rs`)
+
+- It shows three things about the chat on the screen: what runs in the background, the files it has made, and the files with rules
+  and notes that its agent reads. It only shows. A task belongs to the agent, so there is no button to stop one.
+- Claude Code notes in the transcript when something begins in the background (`backgroundTaskId`, `async_launched`, a monitor) and
+  when it ends (`<task-notification>`, `TaskStop`). The same end is noted up to three times; the first one counts. Such a note only
+  counts where Claude Code writes it, not in the text of somebody who talks about it.
+- What another process of the agent has begun before ended with it, although nothing notes that. It shows as stopped.
+- What failed stands above for half an hour. After that it goes to the others that have ended.
+- Files are those that the agent has sent (`SendUserFile`), and the new ones among the changes of the project. A click opens pictures,
+  documents, sound and video. Everything else could be a program, so a click only shows it in its folder.
+- Codex notes nothing about the background, so that part is missing there. Its files with rules are `AGENTS.md`.
+- The transcript is read while the tab is on the screen, and forgotten ten seconds after that. 430 MB took 2.6 seconds.
+- `DOTCREW_SIDE=info` shows it in the pictures of a debug build. `DOTCREW_TRY=<transcript> cargo test -- --ignored --nocapture
+  a_real_transcript` counts what is found in a real one.
+
 ## After a new start (`src/left.rs`)
 
 - `left.json` keeps which chat was open, what stood beside the chats of each project, and which chats ran in terminals of
