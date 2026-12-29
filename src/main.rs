@@ -20,6 +20,7 @@ mod edits;
 mod full;
 mod grown;
 mod guide;
+mod hand;
 mod hotkey;
 mod hush;
 mod icons;

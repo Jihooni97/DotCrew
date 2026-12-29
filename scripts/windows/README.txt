@@ -26,7 +26,8 @@ For this a hook goes into .claude\settings.json. Turning it off or uninstalling 
 
 The button at the top right of a chat opens PowerShell in the folder of the project, or the shell of the Linux for a
 session inside of WSL, and a browser for the page you are making. The browser needs the WebView2 Runtime of
-Microsoft, which Windows 11 has and most computers with Windows 10 as well.
+Microsoft, which Windows 11 has and most computers with Windows 10 as well. On sites that you allow above the page,
+Claude can read it, click and type there.
 
 To remove it after using the setup program: Windows settings, Apps, Installed apps, DotCrew, Uninstall.
 If you unpacked the zip: turn off "Start at login", "Show Claude's limits" and "Allow and answer here" in the settings, quit, and delete DotCrew.exe and the folder %APPDATA%\DotCrew.
@@ -67,7 +68,7 @@ WSL의 첫 세션은 나타나기까지 40초쯤 걸릴 수 있어요. Claude �
 
 대화 오른쪽 위의 버튼을 누르면 그 프로젝트 폴더에서 PowerShell이(WSL 안의 세션은 그 Linux의 셸이) 열리고, 만들고 있는
 페이지를 보는 브라우저도 쓸 수 있어요. 브라우저에는 Microsoft의 WebView2 런타임이 필요해요. Windows 11에는 들어 있고,
-Windows 10에도 대부분 있어요.
+Windows 10에도 대부분 있어요. 페이지 위에서 허락한 사이트에서는 Claude가 읽고, 누르고, 입력할 수 있어요.
 
 설치 파일로 설치한 것을 지우려면: Windows 설정, 앱, 설치된 앱, DotCrew, 제거.
 zip을 풀어서 썼다면: 설정에서 "로그인하면 바로 시작", "Claude 한도 보기", "여기서 허락하고 답하기",

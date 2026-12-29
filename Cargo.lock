@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "dotcrew"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -787,12 +787,14 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-speech",
  "objc2-user-notifications 0.3.2",
+ "objc2-web-kit",
  "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "sysinfo",
  "tray-icon",
+ "webview2-com",
  "wgpu",
  "windows 0.62.2",
  "winit",

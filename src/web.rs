@@ -1,6 +1,7 @@
 //! A browser beside a chat, for the page that a project shows on this computer. The system draws it: WebKit on a Mac,
 //! WebView2 on Windows. It lies on top of our window, so it goes away whenever something of ours has to be there.
 
+use crate::hand::Slot;
 use crate::settings::{tr, Lang};
 use egui::Rect;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -277,6 +278,36 @@ impl Page {
         self.lies = place;
     }
 
+    /// Whether the person sees it now.
+    pub fn is_seen(&self) -> bool {
+        self.view.is_some() && self.lies.is_some()
+    }
+
+    /// Something has come, and it does not get ready.
+    pub fn takes_long(&self, than: Duration) -> bool {
+        self.state == State::Shown && self.told.lock().unwrap().arrived && self.since.elapsed() > than
+    }
+
+    /// The site that is really there now, whatever was asked for last.
+    pub fn site(&self) -> Option<String> {
+        site_of(&self.view.as_ref()?.url().ok()?)
+    }
+
+    /// Runs something in the page. The answer is JSON.
+    pub fn run(&self, script: &str) -> Option<Slot<String>> {
+        let answer = Slot::default();
+        let to = answer.clone();
+        self.view.as_ref()?.evaluate_script_with_callback(script, move |text| *to.lock().unwrap() = Some(text)).ok()?;
+        Some(answer)
+    }
+
+    /// A JPEG of what it shows.
+    pub fn picture(&self) -> Option<Slot<Result<Vec<u8>, String>>> {
+        let answer = Slot::default();
+        crate::os::web::picture(self.view.as_ref()?, answer.clone());
+        Some(answer)
+    }
+
     /// The person has clicked on something of ours: the keys go there again.
     pub fn give_back_keys(&self) {
         if let Some(view) = self.view.as_ref().filter(|_| self.lies.is_some()) {
@@ -340,6 +371,22 @@ fn host_of(url: &str) -> Option<(String, Option<u16>)> {
         None => None,
     };
     Some((host.trim_end_matches('.').to_lowercase(), port))
+}
+
+/// What the person allows as one: "https://example.com", or "http://localhost:3000". As a page itself writes it.
+pub fn site_of(url: &str) -> Option<String> {
+    let scheme = url.split_once("://")?.0.to_lowercase();
+    let usual = match scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let (host, port) = host_of(url)?;
+    let host = if host.contains(':') { format!("[{host}]") } else { host };
+    Some(match port.filter(|p| *p != usual) {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
 }
 
 pub fn is_web(url: &str) -> bool {
@@ -424,6 +471,20 @@ mod tests {
         assert!(is_here("http://localhost:3000/a") && is_here("https://app.localhost") && is_here("http://127.0.0.1") && is_here("http://[::1]:80"));
         // Names that only look like it.
         assert!(!is_here("http://localhost@example.com") && !is_here("http://localhost.example.com") && !is_here("http://127.0.0.1.example.com") && !is_here("file://localhost/a"));
+    }
+
+    #[test]
+    fn a_site_is_named_as_the_page_names_it() {
+        for (url, site) in [
+            ("https://Example.com:443/a?b#c", "https://example.com"),
+            ("http://localhost:3000/a", "http://localhost:3000"),
+            ("https://me@example.com/", "https://example.com"),
+            ("http://[::1]:80/", "http://[::1]"),
+            ("https://example.com.evil.org/example.com", "https://example.com.evil.org"),
+        ] {
+            assert_eq!(site_of(url).as_deref(), Some(site), "{url}");
+        }
+        assert_eq!(site_of("about:blank").or(site_of("file:///etc/passwd")), None);
     }
 
     #[test]

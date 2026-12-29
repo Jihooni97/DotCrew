@@ -315,7 +315,18 @@ quiet, not that it hangs, because nobody can know that from outside.
 - A click on a link of the chat opens here, unless the person has turned that off in the settings; with Cmd or Ctrl held it opens in
   their own browser. A link of the terminal, or any link with the setting off, opens here only if it leads to this computer.
 - An agent shows a page here with the tool `open_page` of the mod, after Claude Code's own question for permission. The mod
-  writes `<session>.page` into `words`, and `<session>.opened` answers with the title. An agent cannot click, type or read there.
+  writes `<session>.page` into `words`, and `<session>.opened` answers with the title.
+- An agent reads and uses the page (`src/hand.rs`, `src/web/hand.js`) with `read_page`, `use_page` and `see_page`, by the same two files.
+  These wait behind Claude Code's search for tools, so that they cost no tokens in a session without a browser.
+- The person allows it above the page, for each session and each site (scheme, name and port), and can take it back there. A no
+  stays a no until the person changes it above the page, however often the agent tries. Nothing of
+  that is kept after DotCrew ends. The script checks the site again before each step, because a page can go somewhere else in
+  between. Of a site that is not allowed the agent hears neither the address nor the text.
+- It works only while the chat with the page is open, so that the person can see it. A pixel pointer shows where it clicks.
+- It never fills in passwords, card numbers or codes, and does not say what stands there. Text that nobody can see is left out,
+  and what comes from a page says that it is from the site and not from the person.
+- A link that wants a new tab opens in the same page when the agent clicks it.
+- `DOTCREW_ASKS=1` with `DOTCREW_SIDE` shows the question in the pictures of a debug build.
 - The phone in the row of the browser makes the page 390 points wide.
 - At most three pages stay loaded. The page lies above everything that DotCrew draws, so it goes away under a question.
 - `DOTCREW_SIDE=shell`, `web` or an address shows it in the pictures of a debug build, `DOTCREW_LEAVE=1` the question.
@@ -340,7 +351,7 @@ quiet, not that it hangs, because nobody can know that from outside.
   and only one text at a time for a session.
 - After Esc in the terminal it takes nothing until the person has said something there. A turn that was ended from DotCrew
   has no such effect.
-- `<session>.here` has a second line with what the mod can do (`stop now live commands`). A session that still has an older
+- `<session>.here` has a second line with what the mod can do (`stop now live commands next`). A session that still has an older
   one gets no buttons for that, and a hint to run `/reload-plugins`.
 - **Stop**: `<session>.stop` ends the turn that runs (`$.turn.abort`). The transcript says nothing about that, so the mod
   writes the time into `<session>.stopped`, and `Transcript::stopped_at` ends the turn in the list. Esc has to be pressed
@@ -350,6 +361,14 @@ quiet, not that it hangs, because nobody can know that from outside.
 - **Commands**: only those that the mod has listed in `<session>.commands`. Of the ones of Claude Code itself these are the
   few that only start work. `/usage`, `/model` and others open a window in the terminal, and the session then takes nothing
   until somebody closes it there. `/clear` would give the session another name.
+- **Where words come from**: Claude cannot see which app the person writes in, so a note goes beside words from DotCrew, which only
+  Claude reads (`$.session.append`). A hook on `prompt.submit` would not do, because a mod does not hear its own prompts. If a turn
+  runs, the note waits until that is over, else it would join one of its requests.
+- **What to say next**: after a turn, and only while somebody looks at the chat, the mod asks Claude for one line
+  (`$.model.fork`, which finds the conversation in the cache) and writes it into `<session>.next`. It stands dimly in the empty field,
+  and Tab takes it. Nothing is asked for later than 4 minutes after a turn, because the whole conversation would then have to be read
+  anew. Claude Code's own guess for the terminal is left out meanwhile. It is never sent by itself and never begins with `/`.
+  `DOTCREW_GUESS=1` with `DOTCREW_SEND=1` shows it in the pictures.
 - **Files** go along as paths in the text, because a session takes nothing but text. A pasted picture is kept in the folder
   `pasted` for 14 days. Claude Code may ask before it reads a file outside of the project.
 - Scripts (`claude -p`, the Agent SDK) take no words. In the Claude app and VS Code there is no terminal either, but

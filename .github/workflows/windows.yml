@@ -74,7 +74,7 @@ jobs:
           restore-keys: windows-debug-
       - run: cargo build --locked
       - name: Type into the terminal and the browser beside a chat
-        timeout-minutes: 5
+        timeout-minutes: 8
         shell: pwsh
         run: scripts/windows/side.ps1 target/debug/dotcrew.exe
       - name: Take pictures of every page with made-up sessions

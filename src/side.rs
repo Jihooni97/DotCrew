@@ -3,6 +3,7 @@
 
 use crate::app::DeckApp;
 use crate::chat::{button, grip};
+use crate::hand::{Hand, Reply};
 use crate::icons::{self, Icon};
 use crate::monitor::Session;
 use crate::panes::{self, Drop, Panes, Spot};
@@ -16,7 +17,7 @@ use crate::ui::{bold, quiet_button};
 use crate::web::{self, Page, State};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, Rect, RichText, Stroke, Ui, Vec2};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// The least the chat, the list and this need next to each other.
@@ -108,6 +109,13 @@ struct Room {
     /// The terminal whose cross was clicked although something runs there.
     ends: Option<u32>,
     trouble: Option<String>,
+    /// A session wants to read and use this site, and waits for the person.
+    asks: Option<(String, String)>,
+    /// Sessions, and the sites here that they may use or not. Forgotten when DotCrew ends.
+    allowed: HashSet<(String, String)>,
+    refused: HashSet<(String, String)>,
+    /// A session is at work in the page.
+    hand: bool,
     used: Instant,
 }
 
@@ -127,6 +135,10 @@ impl Room {
             pulled: None,
             ends: None,
             trouble: None,
+            asks: None,
+            allowed: HashSet::new(),
+            refused: HashSet::new(),
+            hand: false,
             used: Instant::now(),
         }
     }
@@ -221,10 +233,64 @@ impl Room {
         if self.fits { self.panes.seen().contains(&tab) } else { self.tab == tab }
     }
 
+    /// Lets a session do the next step in the page, if the person sees it and has allowed this site. Asks them otherwise.
+    fn lend(&mut self, session: &str, hand: &mut Hand, is_seen: bool, age: Duration, ctx: &egui::Context) -> Option<Reply> {
+        if !is_seen {
+            return (age > Duration::from_millis(1500)).then(|| Reply::just("unseen"));
+        }
+        if !self.has_page {
+            return Some(Reply::just("empty"));
+        }
+        match self.page.state() {
+            State::Empty => return Some(Reply::just("empty")),
+            State::Silent(_) => return Some(Reply::just("silent")),
+            State::Trouble(_) => return Some(Reply::just("trouble")),
+            State::Asking | State::Shown => {}
+        }
+        if !hand.has_begun() && !(self.shown && self.sees(Tab::Page)) {
+            (self.shown, self.folds) = (true, false);
+            self.turn_to(Tab::Page);
+        }
+        if !self.page.is_seen() {
+            return None;
+        }
+        let site = self.page.site()?;
+        let who = (session.to_string(), site);
+        if !self.allowed.contains(&who) {
+            if hand.has_begun() {
+                // A click has led somewhere else. While it still loads it may come back.
+                return (!hand.rests() || !self.page.is_loading()).then(|| Reply::just("left"));
+            }
+            // A no stays a no, however often it is asked, until the person changes it above the page.
+            if self.refused.contains(&who) {
+                return Some(Reply::just("refused"));
+            }
+            if self.asks.as_ref() != Some(&who) {
+                self.asks = Some(who);
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+            }
+            return None;
+        }
+        if !hand.has_begun() && !self.page.is_loaded() && !self.page.takes_long(Duration::from_secs(6)) {
+            return None;
+        }
+        let reply = hand.go_on(&self.page, &who.1)?;
+        Some(if reply.state == "elsewhere" { Reply::just("left") } else { reply })
+    }
+
+    /// Why it took so long.
+    fn late(&self, session: &str, is_seen: bool) -> Reply {
+        Reply::just(match &self.asks {
+            Some((who, _)) if who == session => "asks",
+            _ if !is_seen => "unseen",
+            _ => "busy",
+        })
+    }
+
     /// The cross of a tab. Something that still runs in a terminal is asked about first.
     fn close(&mut self, tab: Tab, sure: bool) {
         match tab {
-            Tab::Page => (self.page, self.has_page) = (Page::default(), false),
+            Tab::Page => (self.page, self.has_page, self.asks) = (Page::default(), false, None),
             Tab::Shell(number) => {
                 if !sure && self.desks.iter().any(|d| d.number == number && d.shell.is_busy()) {
                     self.turn_to(tab);
@@ -372,6 +438,8 @@ pub struct Side {
     seen: Option<String>,
     /// Pages that a session has asked for, and their projects.
     opening: Vec<(Wish, String)>,
+    /// What sessions do in a page, and their projects. One after the other.
+    hands: Vec<(Wish, String, Hand)>,
 }
 
 /// Sessions without a folder of their own have one place each.
@@ -455,6 +523,14 @@ impl Side {
     pub fn serve(&mut self, outbox: &mut Outbox, sessions: &[Session], ctx: &egui::Context) {
         let answer = |outbox: &Outbox, wish: &Wish, shown, title: &str| outbox.answer(wish, shown, title);
         for wish in std::mem::take(&mut outbox.wishes) {
+            if let Some(act) = wish.act.clone() {
+                match sessions.iter().find(|s| crate::send::id_of(&s.key) == Some(&wish.session)) {
+                    Some(s) => self.hands.push((wish, place_of(s).into(), Hand::new(act))),
+                    None if wish.is_late() => outbox.reply(&wish, &Reply::just(Shown::Unknown.word()), ""),
+                    None => outbox.wishes.push(wish),
+                }
+                continue;
+            }
             let Some(url) = web::address(&wish.url) else {
                 answer(outbox, &wish, Shown::Wrong, "");
                 continue;
@@ -474,6 +550,7 @@ impl Side {
                 None => outbox.wishes.push(wish),
             }
         }
+        self.work(outbox, ctx);
         if self.opening.is_empty() {
             return;
         }
@@ -493,9 +570,35 @@ impl Side {
         ctx.request_repaint_after(Duration::from_millis(300));
     }
 
+    /// What sessions do in the pages here goes on by one step.
+    fn work(&mut self, outbox: &Outbox, ctx: &egui::Context) {
+        let mut busy = HashSet::new();
+        for (wish, place, mut hand) in std::mem::take(&mut self.hands) {
+            let is_first = busy.insert(place.clone());
+            let is_seen = !crate::menubar::is_hidden() && self.seen.as_ref() == Some(&place);
+            let room = self.rooms.entry(place.clone()).or_insert_with(Room::new);
+            let reply = if is_first { room.lend(&wish.session, &mut hand, is_seen, wish.age(), ctx) } else { None };
+            let reply = reply.or_else(|| wish.is_late().then(|| room.late(&wish.session, is_seen)));
+            match reply {
+                Some(reply) => {
+                    // The address of a site that is not allowed is none of its business.
+                    let url = room.page.url().filter(|u| web::site_of(u).is_some_and(|site| room.allowed.contains(&(wish.session.clone(), site)))).unwrap_or_default();
+                    outbox.reply(&wish, &reply, &url.chars().take(500).collect::<String>());
+                }
+                None => self.hands.push((wish, place, hand)),
+            }
+        }
+        for (place, room) in &mut self.rooms {
+            room.hand = self.hands.iter().any(|(_, p, hand)| p == place && hand.has_begun());
+        }
+        if !self.hands.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+    }
+
     /// Whether a session waits for its page.
     pub fn is_opening(&self) -> bool {
-        !self.opening.is_empty()
+        !self.opening.is_empty() || !self.hands.is_empty()
     }
 
     /// For tries of the program: the folders, what is open there, and what stands on their tabs.
@@ -937,6 +1040,51 @@ impl DeckApp {
                     }
                 });
             });
+            let site = page.site();
+            // The question is about the page that is there. If the person has gone on, it is over.
+            if room.asks.as_ref().is_some_and(|(_, wanted)| site.as_ref().is_some_and(|s| s != wanted)) {
+                room.asks = None;
+            }
+            if let Some((who, site)) = room.asks.clone() {
+                ui.add_space(6.0);
+                Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().fire)).corner_radius(10.0).inner_margin(Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let name = site.split_once("://").map_or(site.as_str(), |s| s.1);
+                    let title = if lang == Lang::Ko { format!("Claude가 {name}에서 읽고, 누르고, 입력해도 될까요?") } else { format!("May Claude read, click and type on {name}?") };
+                    ui.add(Label::new(RichText::new(title).font(bold(14.0)).color(hues().text)).wrap());
+                    let rest = t("로그인한 화면도 볼 수 있어요. 이 대화에서만, DotCrew를 끌 때까지예요", "It also sees what is there because you have logged in. Only for this chat, and until DotCrew quits");
+                    ui.add(Label::new(RichText::new(rest).size(13.0).color(hues().dim)).wrap());
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if button(ui, t("허락", "Allow"), true, true).clicked() {
+                            room.allowed.insert((who.clone(), site.clone()));
+                            room.asks = None;
+                        }
+                        if button(ui, t("거절", "Refuse"), false, true).clicked() {
+                            room.refused.insert((who, site));
+                            room.asks = None;
+                        }
+                    });
+                });
+            }
+            let has = |all: &HashSet<(String, String)>| all.iter().any(|(_, s)| Some(s) == site.as_ref());
+            let is_lent = has(&room.allowed);
+            if is_lent || (has(&room.refused) && room.asks.is_none()) {
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if quiet_button(ui, if is_lent { t("그만 쓰게 하기", "Take it back") } else { t("쓰게 하기", "Allow it") }) {
+                            let (from, to) = if is_lent { (&mut room.allowed, &mut room.refused) } else { (&mut room.refused, &mut room.allowed) };
+                            to.extend(from.extract_if(|(_, s)| Some(&*s) == site.as_ref()));
+                        }
+                        let (text, color) = if !is_lent {
+                            (t("Claude는 이 사이트를 쓸 수 없어요", "Claude may not use this site"), hues().dim)
+                        } else if room.hand { (t("Claude가 이 페이지를 쓰고 있어요", "Claude is using this page"), hues().accent) } else { (t("Claude가 이 사이트를 쓸 수 있어요", "Claude may use this site"), hues().dim) };
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate()));
+                    });
+                });
+            }
             let title = page.title();
             let (line, color) = match () {
                 _ if page.wrong => (t("주소를 다시 확인해 주세요. 예: 3000, localhost:3000, example.com", "Please check the address, for example 3000, localhost:3000 or example.com"), hues().err),
@@ -1072,6 +1220,9 @@ impl DeckApp {
         }
         if web::is_web(&what) {
             room.page.go(&what, ctx);
+        }
+        if let Some(id) = crate::send::id_of(&s.key).filter(|_| std::env::var_os("DOTCREW_ASKS").is_some()) {
+            room.asks = Some((id.into(), web::site_of(&what).unwrap_or("https://example.com".into())));
         }
         self.side.rooms.insert(place_of(s).into(), room);
         if std::env::var_os("DOTCREW_LEAVE").is_some() {
