@@ -358,6 +358,7 @@ impl Reader {
                 all.extend(more.into_iter().map(|d| if full { Deed { change: None, ..d } } else { d }));
             }
             (Some(What::Agents(last)), What::Agents(again)) if self.codex && *last == again => {}
+            (Some(What::Mine(last, _)), What::Mine(again, _)) if self.codex && *last == again => {}
             (_, what) => self.pieces.push(Piece { id, when, what }),
         }
     }
@@ -477,6 +478,23 @@ impl Reader {
             ("event_msg", "user_message") => {
                 self.plan.next_turn();
                 found.extend(say("/message").map(|t| What::Mine(t, 0)));
+            }
+            // The words of both sides since Codex 0.180.
+            ("event_msg", "item_completed") => {
+                let item = &p["item"];
+                let words = crate::transcript::codex_words(item);
+                match text(item, "/type") {
+                    "UserMessage" => {
+                        self.plan.next_turn();
+                        let parts = item["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+                        let pictures = parts.iter().filter(|p| text(p, "/type").to_lowercase().contains("image")).count();
+                        if !words.trim().is_empty() || pictures > 0 {
+                            found.push(What::Mine(short(words.trim()), pictures));
+                        }
+                    }
+                    "AgentMessage" if !words.trim().is_empty() => found.push(What::Agents(short(words.trim()))),
+                    _ => {}
+                }
             }
             ("event_msg", "agent_message") => found.extend(say("/message").map(What::Agents)),
             // Mostly the same once more, and then it is left out.
@@ -762,6 +780,20 @@ mod tests {
         let What::Did(deeds) = &talk[1] else { panic!("{talk:?}") };
         assert_eq!((deeds[0].about.as_str(), deeds[1].change.as_ref().unwrap().lines.len()), ("ls -l", 2));
         assert_eq!((&talk[0], &talk[2..]), (&mine("fix it"), &[What::Agents("Fixed".into()), What::Note(Note::Stopped)][..]));
+    }
+
+    /// Since 0.180 the words of both sides stand in items, and the last answer once more at the end of the turn.
+    #[test]
+    fn codex_notes_what_was_said_as_items() {
+        let item = |item: Value| json!({"type": "event_msg", "payload": {"type": "item_completed", "item": item}});
+        let talk = read("codex-items", true, &[
+            item(json!({"type": "UserMessage", "client_id": "dotcrew-1", "content": [{"type": "text", "text": "fix it"}, {"type": "local_image", "path": "/a.png"}]})),
+            item(json!({"type": "Reasoning", "content": [{"type": "text", "text": "hm"}]})),
+            item(json!({"type": "AgentMessage", "phase": "commentary", "content": [{"type": "Text", "text": "I look"}]})),
+            item(json!({"type": "AgentMessage", "phase": "final_answer", "content": [{"type": "Text", "text": "Fixed"}]})),
+            json!({"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "Fixed"}}),
+        ]);
+        assert_eq!(talk, [What::Mine("fix it".into(), 1), What::Agents("I look".into()), What::Agents("Fixed".into())]);
     }
 
     /// Results of tools can take megabytes, and what was said stands between them.

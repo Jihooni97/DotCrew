@@ -270,9 +270,10 @@ quiet, not that it hangs, because nobody can know that from outside.
   sight, because Claude Code can ask whether it may trust the folder.
 - "Go on" does the same with `claude --resume`, and with `codex resume` in the list of past sessions.
 - A new chat that was left before its first words keeps a row at the top of the list, or nobody could reach its terminal.
-- These sessions end with DotCrew. The question before quitting and updating says so, and that "Go on" starts them again. With
+- These sessions end with DotCrew. The question before quitting and updating says so, and that the next start offers all of them. With
   "Run new chats inside DotCrew" off, a terminal window of its own opens, and the session outlives DotCrew.
-- Codex, Cowork and sessions inside of WSL can only be read.
+- Cowork and sessions inside of WSL can only be read. Codex takes words while it has the session open, see below.
+- Since 0.180 Codex notes the words of both sides as items (`item_completed` with `UserMessage` and `AgentMessage`).
 - Only addresses that begin with `http://` or `https://` open with a click, because an agent can write anything. The
   pointer shows the address first. That of a file is shown in the same way, but opens nothing.
 - A table (`src/table.rs`) has thin lines between its rows and takes the whole width. Where a column would get narrower
@@ -331,6 +332,20 @@ quiet, not that it hangs, because nobody can know that from outside.
 - At most three pages stay loaded. The page lies above everything that DotCrew draws, so it goes away under a question.
 - `DOTCREW_SIDE=shell`, `web` or an address shows it in the pictures of a debug build, `DOTCREW_LEAVE=1` the question.
 
+## After a new start (`src/left.rs`)
+
+- `left.json` keeps which chat was open, what stood beside the chats of each project, and which chats ran in terminals of
+  DotCrew. It is written when something has changed and stayed so for four seconds, and once more when DotCrew quits. When a computer
+  shuts down, the agents end a little before DotCrew does, and that must not count.
+- The next start puts everything in its place. A terminal starts anew and a page loads only once somebody sees them. What stood
+  in a terminal is gone.
+- Agents are never started without the person, because they can use tokens. One line names the chats that have stopped, and
+  one click goes on with all of them, each in a terminal of its own out of sight. "Close" forgets them. One that the person has
+  gone on with somewhere else is left out.
+- Which chat runs in which terminal is known by its process, and by the name in the command while it rests. A chat without a
+  first word has nothing to go on with.
+- Folders inside of WSL do not come back, because looking for them would wake the Linux.
+
 ## Saving a chat (`src/keep.rs`)
 
 - "Save chat" under "Details" writes the whole transcript as Markdown to the place that the person picks in the system's dialog.
@@ -374,12 +389,31 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Scripts (`claude -p`, the Agent SDK) take no words. In the Claude app and VS Code there is no terminal either, but
   `CLAUDE_CODE_ENTRYPOINT` names them. `CLAUDE_CODE_SESSION_ATTENDED` is only there for hooks, not for a mod.
 - Tried with Claude Code 2.1.358 in a terminal, and started as the Claude app does it, with a stand-in for the model. `scripts/windows/send.js` tries it on
-  GitHub's Windows computer. Codex has no such way in.
+  GitHub's Windows computer.
 - A session that was open before the switch was turned on gets the mod with `/reload-plugins`. This was tried in a terminal
   and with the Claude Code of the Claude app, started as the app does it. The hint names the place by the `entrypoint` of
   the transcript.
 - `DOTCREW_SEND=1` to `5` shows the states of the field in the pictures of a debug build, and
   `DOTCREW_FROM=claude-desktop` makes the samples come from the Claude app.
+
+### Words for Codex (`src/codex_say.rs`)
+
+- Codex 0.180 keeps a queue for each session, and the Codex that has the session open takes the next words from there when it is
+  free: at once after a turn, and within about seven seconds while it rests. DotCrew starts `codex app-server` for a moment, asks for
+  `thread/queue/add`, and ends it. Nothing is installed, so there is no switch. `CODEX_HOME` is the folder above `sessions`.
+- The words go through the input of that program, because a command line can be read by every other program.
+- Only while a Codex has the session open: it holds a lock on `thread-writer-locks/<id>.lock` for that long. The file alone
+  says nothing. Words that wait when the session closes are taken out of the queue after 15 seconds and go back to the person,
+  or they would begin some day, when somebody opens the session again.
+- They have begun when the transcript names our `clientUserMessageId`. Until then `thread/queue/delete` brings them back.
+- A Codex that does not know the question is too old, and the next one that is found is asked: first those that run, then the
+  person's own, then the one inside of the app of OpenAI. One that gives no answer is the last, or the words could go twice. A session
+  that is free for a minute and leaves its words in the queue is open in an older Codex, and they go back as well.
+- A Codex in a terminal leaves its sessions with a process in the background, which holds the lock and takes words after the terminal
+  was closed as well.
+- No stop, no words for the running turn, no suggestions and no `/` commands: this way in has none of them.
+- Tried with Codex 0.180.0-alpha.5.1 and a stand-in for the model on a Mac: in a terminal, and as the desktop app runs it.
+  Not tried: the desktop app itself, and Windows.
 
 ### The queue (`src/line.rs`)
 

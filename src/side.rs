@@ -16,8 +16,9 @@ use crate::theme::*;
 use crate::ui::{bold, quiet_button};
 use crate::web::{self, Page, State};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, Rect, RichText, Stroke, Ui, Vec2};
+use serde::{Deserialize, Serialize};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// The least the chat, the list and this need next to each other.
@@ -32,7 +33,7 @@ const PAGES: usize = 3;
 const ROW: f32 = 50.0;
 const LOW_ROW: f32 = 42.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 enum Tab {
     Shell(u32),
     Page,
@@ -45,6 +46,8 @@ struct Desk {
     eye: Eye,
     /// The agent that was started with it.
     agent: Option<&'static str>,
+    /// What was started with it.
+    command: Option<String>,
     since: Instant,
     /// When it was asked last whether something runs, and what came of it. On Windows that looks at all processes.
     looked: Cell<Option<(Instant, bool)>>,
@@ -52,7 +55,7 @@ struct Desk {
 
 impl Desk {
     fn new(number: u32, shell: Shell, command: Option<&str>) -> Desk {
-        Desk { number, shell, eye: Eye::default(), agent: command.map(agent_of), since: Instant::now(), looked: Cell::new(None) }
+        Desk { number, shell, eye: Eye::default(), agent: command.map(agent_of), command: command.map(String::from), since: Instant::now(), looked: Cell::new(None) }
     }
 
     /// Whether the agent that was started with it still runs.
@@ -97,6 +100,10 @@ struct Room {
     begin: Option<u32>,
     /// What runs in it first.
     command: Option<String>,
+    /// Terminals of an earlier run. Each starts anew once it is seen.
+    waiting: Vec<u32>,
+    /// The page of an earlier run. It loads once it is seen.
+    later: Option<String>,
     /// All of this goes out of sight as soon as the agent in it is ready, because the person has not opened it.
     folds: bool,
     page: Page,
@@ -127,6 +134,8 @@ impl Room {
             desks: Vec::new(),
             begin: None,
             command: None,
+            waiting: Vec::new(),
+            later: None,
             folds: false,
             page: Page::default(),
             has_page: false,
@@ -145,7 +154,7 @@ impl Room {
 
     /// All terminals, with the one that is about to start.
     fn numbers(&self) -> Vec<u32> {
-        self.desks.iter().map(|d| d.number).chain(self.begin).collect()
+        self.desks.iter().map(|d| d.number).chain(self.waiting.iter().copied()).chain(self.begin).collect()
     }
 
     fn is_empty(&self) -> bool {
@@ -187,12 +196,24 @@ impl Room {
         self.begin.unwrap_or_default()
     }
 
+    /// A terminal that runs already. It does not come to the front.
+    fn take_in(&mut self, shell: Shell, command: &str) -> u32 {
+        let (number, tab, was_empty) = (self.free_number(), self.tab, self.is_empty());
+        self.desks.push(Desk::new(number, shell, Some(command)));
+        self.put(Tab::Shell(number), None);
+        if !was_empty {
+            self.turn_to(tab);
+        }
+        number
+    }
+
     /// What stands on this tab.
     fn name(&self, tab: Tab, lang: Lang) -> String {
         let shell = tr(lang, "터미널", "Terminal");
         let agent = |n: u32| match self.desks.iter().find(|d| d.number == n) {
             Some(desk) => desk.agent.filter(|_| desk.has_agent()),
-            None => self.command.as_deref().map(agent_of),
+            None if self.begin == Some(n) => self.command.as_deref().map(agent_of),
+            None => None,
         };
         let Tab::Shell(number) = tab else { return tr(lang, "브라우저", "Browser").into() };
         let own = agent(number);
@@ -290,7 +311,7 @@ impl Room {
     /// The cross of a tab. Something that still runs in a terminal is asked about first.
     fn close(&mut self, tab: Tab, sure: bool) {
         match tab {
-            Tab::Page => (self.page, self.has_page, self.asks) = (Page::default(), false, None),
+            Tab::Page => (self.page, self.has_page, self.asks, self.later) = (Page::default(), false, None, None),
             Tab::Shell(number) => {
                 if !sure && self.desks.iter().any(|d| d.number == number && d.shell.is_busy()) {
                     self.turn_to(tab);
@@ -298,6 +319,7 @@ impl Room {
                     return;
                 }
                 self.desks.retain(|d| d.number != number);
+                self.waiting.retain(|n| *n != number);
                 if self.begin == Some(number) {
                     (self.begin, self.command, self.trouble) = (None, None, None);
                 }
@@ -351,6 +373,46 @@ impl Room {
         let next = [panes::drop_at(body, at), Drop::Among(usize::MAX)].into_iter().filter_map(|to| self.panes.moved(tab, pane, to)).find(|n| n.fits(whole.size()))?;
         let area = place(&next)?;
         Some((next, Mark::Area(area)))
+    }
+
+    /// As it is, for the next start. Agents are kept elsewhere, because they need the person to go on.
+    fn place(&self) -> Option<Place> {
+        let runs = |d: &&Desk| !d.has_agent();
+        let begins = self.begin.filter(|_| self.command.is_none());
+        let shells: Vec<u32> = self.desks.iter().filter(runs).map(|d| d.number).chain(self.waiting.iter().copied()).chain(begins).collect();
+        if shells.is_empty() && !self.has_page {
+            return None;
+        }
+        let mut panes = self.panes.clone();
+        for tab in panes.all() {
+            if matches!(tab, Tab::Shell(n) if !shells.contains(&n)) {
+                panes.remove(tab);
+            }
+        }
+        let tab = Some(self.tab).filter(|t| panes.all().contains(t)).or(panes.seen().first().copied())?;
+        let page = self.later.clone().or_else(|| self.page.url());
+        Some(Place { shown: self.shown && !self.folds, tab, shells, has_page: self.has_page, page, panes })
+    }
+
+    /// The same, after a new start.
+    fn again(place: &Place) -> Room {
+        let mut room = Room { shown: place.shown, tab: place.tab, has_page: place.has_page, later: place.page.clone().filter(|_| place.has_page), ..Room::new() };
+        for number in &place.shells {
+            if !room.waiting.contains(number) {
+                room.waiting.push(*number);
+            }
+        }
+        // Whatever the file says, each thing has one tab.
+        let own: Vec<Tab> = room.waiting.iter().map(|n| Tab::Shell(*n)).chain(room.has_page.then_some(Tab::Page)).collect();
+        let saved = place.panes.all();
+        let is_whole = saved.len() == own.len() && own.iter().all(|t| saved.contains(t)) && saved.contains(&room.tab);
+        if is_whole {
+            room.panes = place.panes.clone();
+        } else if let Some(first) = own.first() {
+            room.tab = if own.contains(&room.tab) { room.tab } else { *first };
+            room.panes = Panes::single(own, room.tab);
+        }
+        room
     }
 
     fn free_number(&self) -> u32 {
@@ -429,6 +491,18 @@ pub fn hint(url: &str) -> &'static str {
     })
 }
 
+/// What stands beside the chats of a project, for the next start.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Place {
+    shown: bool,
+    tab: Tab,
+    /// The numbers of the terminals.
+    shells: Vec<u32>,
+    has_page: bool,
+    page: Option<String>,
+    panes: Panes<Tab>,
+}
+
 #[derive(Default)]
 pub struct Side {
     rooms: HashMap<String, Room>,
@@ -491,6 +565,34 @@ impl Side {
     /// Starts an agent in a terminal of this folder. Gives back the number of the terminal.
     pub fn run(&mut self, place: &str, command: &str) -> u32 {
         self.rooms.entry(place.into()).or_insert_with(Room::new).run(command)
+    }
+
+    /// What is open now, for the next start.
+    pub fn places(&self) -> BTreeMap<String, Place> {
+        self.rooms.iter().filter_map(|(place, room)| Some((place.clone(), room.place()?))).collect()
+    }
+
+    /// What was open before. A folder that is gone takes its things along.
+    pub fn restore(&mut self, places: &BTreeMap<String, Place>) {
+        for (place, saved) in places.iter().filter(|(p, _)| !crate::wsl::is_inside(p) && std::path::Path::new(p).exists()) {
+            let room = Room::again(saved);
+            if !room.is_empty() {
+                self.rooms.insert(place.clone(), room);
+            }
+        }
+    }
+
+    /// The agents that run here: the folder, the process of the shell, and what was started in it.
+    pub fn agents(&self) -> Vec<(String, u32, Option<String>)> {
+        let of = |(place, room): (&String, &Room)| room.desks.iter().filter(|d| d.has_agent()).map(|d| (place.clone(), d.shell.pid, d.command.clone())).collect::<Vec<_>>();
+        self.rooms.iter().flat_map(of).collect()
+    }
+
+    /// The terminal in which this was started and still runs, or is about to.
+    fn has_begun(&self, place: &str, command: &str) -> Option<u32> {
+        let room = self.rooms.get(place)?;
+        let begins = room.begin.filter(|_| room.command.as_deref() == Some(command));
+        begins.or(room.desks.iter().find(|d| d.command.as_deref() == Some(command) && d.has_agent()).map(|d| d.number))
     }
 
     /// Whether the agent that was started in this terminal still runs, or is about to.
@@ -944,11 +1046,28 @@ impl DeckApp {
         }
     }
 
+    /// Starts an agent in a terminal of this folder at once and out of sight, as after a new chat. What the person has
+    /// open stays as it is. Gives back the number of the terminal.
+    pub fn start_beside(&mut self, place: &str, command: &str, ctx: &egui::Context) -> Option<u32> {
+        if let Some(number) = self.side.has_begun(place, command) {
+            return Some(number);
+        }
+        // It gets its real size as soon as somebody looks at it.
+        let size = crate::term::Size { columns: 100, lines: 30, cell: (8, 16) };
+        let shell = self.new_shell(place, Some(command), size, ctx).ok()?;
+        let room = self.side.rooms.entry(place.into()).or_insert_with(|| Room { shown: false, ..Room::new() });
+        Some(room.take_in(shell, command))
+    }
+
     fn shell_beside(&mut self, ui: &mut Ui, place: &str, room: &mut Room, number: u32, lang: Lang) {
         let whole = ui.available_rect_before_wrap();
         ui.painter().rect_filled(whole, 0.0, hues().code);
         let inner = whole.shrink2(Vec2::new(10.0, 8.0));
         let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        if room.waiting.contains(&number) && room.begin.is_none() {
+            room.waiting.retain(|n| *n != number);
+            (room.begin, room.command, room.trouble) = (Some(number), None, None);
+        }
         if room.begin == Some(number) && room.trouble.is_none() {
             match self.new_shell(place, room.command.as_deref(), screen::fits(ui, inner.size()), ui.ctx()) {
                 Ok(shell) => {
@@ -992,6 +1111,9 @@ impl DeckApp {
     fn page_beside(&mut self, ui: &mut Ui, room: &mut Room, free: Vec2, lang: Lang) {
         let t = |ko, en| tr(lang, ko, en);
         let ctx = ui.ctx().clone();
+        if let Some(url) = room.later.take() {
+            room.page.go(&url, &ctx);
+        }
         room.page.look(&ctx);
         let page = &mut room.page;
         Frame::NONE.inner_margin(Margin { left: 12, right: 10, top: 0, bottom: 8 }).show(ui, |ui| {
@@ -1168,7 +1290,7 @@ impl DeckApp {
             ui.add(Label::new(RichText::new(rest).size(14.0).color(hues().dim)).wrap());
             if agents > 0 {
                 ui.add_space(4.0);
-                ui.add(Label::new(RichText::new(self.t("나눈 말은 남아 있어서, 대화를 열고 이어서 하기를 누르면 다시 켜져요", "What was said stays. Open the chat again and choose Go on")).size(14.0).color(hues().dim)).wrap());
+                ui.add(Label::new(RichText::new(self.t("나눈 말은 남아 있어요. 다시 켜지면 한 번 눌러서 모두 이어서 할 수 있어요", "What was said stays. After the next start one click goes on with all of it")).size(14.0).color(hues().dim)).wrap());
                 if others {
                     ui.add_space(4.0);
                     ui.add(Label::new(RichText::new(self.t("터미널에서 실행 중인 다른 일도 멈춰요", "Something else in a terminal stops as well")).size(14.0).color(hues().dim)).wrap());
@@ -1325,6 +1447,45 @@ mod tests {
         // A new one after all of them were gone.
         room.open(Open::Page, None);
         assert!(room.shown && room.sees(Tab::Page));
+    }
+
+    /// After a new start everything stands where it was, without the agents.
+    #[test]
+    fn a_room_comes_back() {
+        let mut room = Room::new();
+        room.open(Open::Both, None);
+        start(&mut room);
+        room.open(Open::Shell, Some(Tab::Shell(1)));
+        start(&mut room);
+        room.later = Some("http://localhost:3000/".into());
+        room.take_in(Shell::sample("", crate::term::Size { columns: 20, lines: 5, cell: (8, 16) }, Default::default()), "claude");
+        assert_eq!((room.numbers(), room.tab), (vec![1, 2, 3], Tab::Shell(2)), "it does not come to the front");
+        let saved = serde_json::to_string(&room.place().unwrap()).unwrap();
+        let mut again = Room::again(&serde_json::from_str(&saved).unwrap());
+        assert_eq!((again.numbers(), again.tab, again.shown), (vec![1, 2], Tab::Shell(2), true));
+        assert!(again.panes.is_divided() && again.sees(Tab::Page) && again.desks.is_empty() && again.page.state() == &State::Empty);
+        assert_eq!(serde_json::to_string(&again.place().unwrap()).unwrap(), saved, "nothing gets lost if nobody looks at it");
+        again.close(Tab::Shell(2), false);
+        assert_eq!(again.numbers(), vec![1]);
+        again.close(Tab::Page, false);
+        assert_eq!(again.place().unwrap().page, None);
+        again.close(Tab::Shell(1), false);
+        assert!(again.is_empty() && again.place().is_none());
+        // Only an agent was there.
+        let mut side = Side::default();
+        side.run("/a", "claude");
+        assert!(side.places().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_makes_no_sense_still_gives_each_thing_one_tab() {
+        let one = |tabs: Vec<Tab>| Panes::single(tabs, Tab::Page);
+        for panes in [one(vec![]), one(vec![Tab::Page, Tab::Page]), one(vec![Tab::Shell(7), Tab::Page])] {
+            let mut room = Room::again(&Place { shown: true, tab: Tab::Shell(9), shells: vec![1, 1], has_page: true, page: None, panes });
+            room.tidy();
+            assert_eq!((room.panes.all(), room.tab), (vec![Tab::Shell(1), Tab::Page], Tab::Shell(1)));
+        }
+        assert!(Room::again(&Place { shown: true, tab: Tab::Page, shells: vec![], has_page: false, page: None, panes: one(vec![Tab::Page]) }).is_empty());
     }
 
     /// The terminal of a new chat shows itself until the chat is there, unless the person had something open.
