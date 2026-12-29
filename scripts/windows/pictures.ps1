@@ -18,6 +18,13 @@ foreach ($lang in 'Ko', 'En') {
         $env:DOTCREW_TAB = $page
         Shoot "$page-$lang"
     }
+    # The other kinds of settings.
+    $env:DOTCREW_TAB = 'settings'
+    foreach ($kind in 'list', 'chat', 'tell', 'app') {
+        $env:DOTCREW_KIND = $kind
+        Shoot "settings-$kind-$lang"
+    }
+    Remove-Item Env:DOTCREW_KIND
     $env:DOTCREW_TAB = 'sessions'
     foreach ($scene in @{ guide = '1'; 'guide-notes' = '2'; 'guide-answers' = '3'; 'guide-icon' = '4'; 'guide-chat' = '5' }.GetEnumerator()) {
         $env:DOTCREW_GUIDE = $scene.Value
@@ -46,7 +53,7 @@ foreach ($lang in 'Ko', 'En') {
     Remove-Item Env:DOTCREW_LINE
     # With a terminal beside it, and with the browser.
     $env:DOTCREW_SIDE_ALL = '1'
-    foreach ($side in 'shell', 'web', 'info') {
+    foreach ($side in 'shell', 'web', 'info', 'notes', 'note') {
         $env:DOTCREW_SIDE = $side
         Shoot "side-$side-$lang"
     }
@@ -80,4 +87,4 @@ Remove-Item Env:DOTCREW_THEME
 Remove-Item "$env:APPDATA/DotCrew/settings.json"
 # Those of the whole screen come from the other checks.
 $made = (Get-ChildItem $out -Filter *.png | Where-Object Name -NotLike 'screen-*').Count
-if ($made -ne 49) { throw "$made pictures instead of 49" }
+if ($made -ne 61) { throw "$made pictures instead of 61" }

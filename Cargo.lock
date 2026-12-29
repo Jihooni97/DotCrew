@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "dotcrew"
-version = "0.1.39"
+version = "0.1.40"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -1841,6 +1841,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

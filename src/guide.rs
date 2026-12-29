@@ -363,7 +363,8 @@ impl DeckApp {
         if crate::ui::check(ui, &mut on, RichText::new(answer_here_name(lang)).font(bold(14.0)).color(hues().text)).changed() {
             self.set_answer_here(on);
         }
-        ui.label(RichText::new(answer_here_warning(lang)).size(13.0).color(if on { hues().warn } else { hues().faint }));
+        let about = format!("{} {}", answer_here_warning(lang), tr(lang, "Codex는 설정에서 따로 켜요.", "Codex has a switch of its own in the settings."));
+        ui.label(RichText::new(about).size(13.0).color(if on { hues().warn } else { hues().faint }));
         if let Some(e) = self.ask_error_text() {
             ui.label(RichText::new(e).size(13.0).color(hues().err));
         }
@@ -457,8 +458,8 @@ pub fn answer_here_name(lang: Lang) -> &'static str {
 pub fn answer_here_warning(lang: Lang) -> &'static str {
     tr(
         lang,
-        "허락하면 그 명령이 바로 실행돼요. 한 번에 하나만 허락되고, 저절로 허락되는 일은 없어요. ~/.claude/settings.json에 훅 하나를 넣고, 끄면 빼요. Codex는 설정에서 따로 켜요.",
-        "What you allow runs at once. Each click allows one request, and nothing is allowed by itself. Adds one hook to ~/.claude/settings.json and removes it when you switch this off. Codex has a switch of its own.",
+        "허락하면 그 명령이 바로 실행돼요. 한 번에 하나만 허락되고, 저절로 허락되는 일은 없어요. ~/.claude/settings.json에 훅 하나를 넣고, 끄면 빼요.",
+        "What you allow runs at once. Each click allows one request, and nothing is allowed by itself. Adds one hook to ~/.claude/settings.json and removes it when you switch this off.",
     )
 }
 

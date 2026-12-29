@@ -20,7 +20,7 @@ use crate::talk::{sum_up, Deed, Note, Open, Piece, Talk, What};
 use crate::theme::*;
 use crate::todo::{self, Plan};
 use crate::turn::Status;
-use crate::ui::{column, bold, can_open, model_name, quiet_button, two_tones};
+use crate::ui::{back_button, column, bold, can_open, quiet_button, sign_button};
 use crate::voice::{After, Stage, Trouble, Voice};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -70,8 +70,6 @@ pub struct Chat {
     done: Option<u64>,
     /// The end of the talk when the person was last there.
     seen: u64,
-    /// The person wants to know more about the session itself.
-    about: bool,
     fresh: Option<Fresh>,
     ready_to_type: bool,
     /// A terminal was opened for a closed session, or could not be.
@@ -85,8 +83,6 @@ pub struct Chat {
     /// What the session has changed, and whether that is on the screen in place of the talk.
     pub review: Option<Review>,
     pub reviews: bool,
-    /// The file that this chat is saved in.
-    keeping: Option<Keeping>,
 }
 
 /// A place in what was said: the piece, how far down in it, and the words that were looked for.
@@ -156,7 +152,6 @@ impl Chat {
             marks: None,
             done: None,
             seen: 0,
-            about: false,
             fresh: None,
             ready_to_type: true,
             again: None,
@@ -165,7 +160,6 @@ impl Chat {
             empties: false,
             review: None,
             reviews: false,
-            keeping: None,
         }
     }
 
@@ -247,13 +241,8 @@ pub fn demo() -> Option<Chat> {
         chat.goal = Some(Goal { id: id.parse().unwrap_or(0), down: 0.5, wanted: Wanted::new(words), call: None });
     }
     chat.reviews = std::env::var_os("DOTCREW_EDITS").is_some();
-    #[cfg(debug_assertions)]
-    {
-        chat.keeping = std::env::var_os("DOTCREW_KEPT").map(|_| Keeping::demo());
-    }
     if key.ends_with('+') {
         chat.full.extend(0..100);
-        chat.about = true;
     }
     Some(chat)
 }
@@ -309,6 +298,16 @@ fn saying(ui: &mut Ui, text: &str, trims: bool, enabled: bool) -> egui::Response
 fn in_order(snap: &Snapshot) -> impl Iterator<Item = &Session> {
     let of = |f: fn(&Session) -> bool| snap.sessions.iter().filter(move |s| f(s));
     of(|s| s.status.needs_you()).chain(of(|s| s.status == Status::Working)).chain(of(|s| s.status == Status::Done)).chain(of(|s| s.status == Status::Resting))
+}
+
+/// Those with the same number stand below one title.
+fn group_of(s: &Session) -> u8 {
+    match s.status {
+        Status::YourTurn | Status::Failed => 0,
+        Status::Working => 1,
+        Status::Done => 2,
+        Status::Resting => 3,
+    }
 }
 
 /// The commands that fit what was written behind the "/". Those that begin with it come first.
@@ -512,12 +511,16 @@ fn to_end(ui: &mut Ui, area: Rect, asks: bool, news: bool, lang: Lang) -> bool {
 /// The least a list beside a chat needs, and the least that stays for what is next to it.
 const SIDE: f32 = 180.0;
 /// The widest that a talk and the field below it get. Longer lines are hard to read.
-const TALK: f32 = 800.0;
+const TALK: f32 = 740.0;
 /// Next to a talk there is room for the scroll bar.
 const TALK_SIDES: [f32; 2] = [0.0, 10.0];
 /// A row of the list this wide has room for the state next to the name.
 const ROOMY: f32 = 236.0;
 const BESIDE: f32 = 400.0;
+/// The inner margin of the box with the field, at both sides.
+const DOCK: f32 = 6.0;
+/// More marks than this in one line say nothing.
+const MARKS: usize = 10;
 
 /// How wide the list is in a window with this much room: as it was pulled, or its own width when it never was.
 pub fn side_width(pulled: f32, room: f32, own: f32) -> f32 {
@@ -567,46 +570,65 @@ fn pull_line(ui: &mut Ui, whole: Rect, wide: f32, pulled: &mut f32, tip: &str) -
 
 /// The steps of the agent: done, at work, and to come.
 fn steps(ui: &mut Ui, plan: &Plan) {
-    ui.add_space(8.0);
-    ui.horizontal_top(|ui| {
-        ui.add_space(INWARD);
-        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().border)).corner_radius(10.0).inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = Vec2::new(10.0, 8.0);
-            if !plan.intro.is_empty() {
-                ui.add(Label::new(RichText::new(&plan.intro).size(14.0).color(hues().text)).wrap());
-                ui.add_space(2.0);
+    ui.spacing_mut().item_spacing = Vec2::new(10.0, 7.0);
+    if !plan.intro.is_empty() {
+        ui.add(Label::new(RichText::new(&plan.intro).size(14.0).color(hues().dim)).wrap());
+    }
+    for step in &plan.steps {
+        ui.horizontal_top(|ui| {
+            let (place, resp) = ui.allocate_exact_size(Vec2::new(12.0, 19.0), Sense::hover());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, step.state == todo::State::Done, &step.text));
+            let color = match step.state {
+                todo::State::Done => hues().faint,
+                todo::State::Runs => hues().text,
+                todo::State::Waits => hues().dim,
+            };
+            step_mark(ui, place.center(), step.state);
+            let mut words = RichText::new(&step.text).size(14.0).color(color);
+            if step.state == todo::State::Done {
+                words = words.strikethrough();
+            } else if step.state == todo::State::Runs {
+                words = words.font(bold(14.0));
             }
-            for step in &plan.steps {
-                ui.horizontal_top(|ui| {
-                    let (place, resp) = ui.allocate_exact_size(Vec2::new(12.0, 19.0), Sense::hover());
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, step.state == todo::State::Done, &step.text));
-                    let mark = Rect::from_center_size(place.center(), Vec2::splat(10.0));
-                    let color = match step.state {
-                        todo::State::Done => {
-                            ui.painter().rect_filled(mark, 2.0, hues().control_border);
-                            hues().faint
-                        }
-                        todo::State::Runs => {
-                            ui.painter().rect_filled(mark, 2.0, hues().accent);
-                            hues().text
-                        }
-                        todo::State::Waits => {
-                            ui.painter().rect_stroke(mark, 2.0, Stroke::new(1.0, hues().control_border), egui::StrokeKind::Inside);
-                            hues().dim
-                        }
-                    };
-                    let mut words = RichText::new(&step.text).size(14.0).color(color);
-                    if step.state == todo::State::Done {
-                        words = words.strikethrough();
-                    } else if step.state == todo::State::Runs {
-                        words = words.font(bold(14.0));
-                    }
-                    ui.add(Label::new(words).wrap());
-                });
-            }
-        }));
-    });
+            ui.add(Label::new(words).wrap());
+        });
+    }
+}
+
+fn step_mark(ui: &Ui, at: Pos2, state: todo::State) {
+    let mark = Rect::from_center_size(at, Vec2::splat(10.0));
+    match state {
+        todo::State::Done => ui.painter().rect_filled(mark, 2.0, hues().control_border),
+        todo::State::Runs => ui.painter().rect_filled(mark, 2.0, hues().accent),
+        todo::State::Waits => ui.painter().rect_stroke(mark, 2.0, Stroke::new(1.0, hues().control_border), egui::StrokeKind::Inside),
+    };
+}
+
+/// It needs the person, and not only time.
+fn is_loud(line: &crate::line::Line) -> bool {
+    line.halt.as_ref().is_some_and(|h| !h.is_calm()) && !line.waits()
+}
+
+/// The steps of the agent, while it is at them.
+fn plan_of(chat: &Chat, s: &Session) -> Option<Plan> {
+    let open = chat.open.as_ref().filter(|_| s.status == Status::Working)?;
+    let plan = open.talk().plan.clone();
+    plan.is_shown().then_some(plan)
+}
+
+/// The step that stands for the whole plan while it is folded: the one at work, or the next. Counted from 1.
+fn step_now(plan: &Plan) -> Option<(usize, &str)> {
+    let find = |state| plan.steps.iter().position(|s| s.state == state);
+    let at = find(todo::State::Runs).or_else(|| find(todo::State::Waits))?;
+    Some((at + 1, &plan.steps[at].text))
+}
+
+/// The line between two parts of the box that the field is in, from one edge to the other.
+fn divider(ui: &mut Ui) {
+    ui.add_space(5.0);
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.left() - DOCK..=r.right() + DOCK, r.top(), Stroke::new(1.0, hues().border));
+    ui.add_space(5.0);
 }
 
 impl DeckApp {
@@ -762,16 +784,17 @@ impl DeckApp {
             match &mut chat.fresh {
                 Some(Fresh::Choosing(..)) => column(ui, TALK_SIDES, TALK, |ui| self.choose_folder(ui, snap, &mut chat)),
                 Some(Fresh::Starting(_)) => {
-                    if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
+                    if list.is_none() && back_button(ui, self.t("목록으로", "Back to the list")) {
                         close = true;
                     }
                     column(ui, TALK_SIDES, TALK, |ui| self.starting(ui, &mut chat));
                 }
                 None => match chat.last.clone() {
                     Some(s) => {
-                        if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
+                        if list.is_none() && back_button(ui, self.t("목록으로", "Back to the list")) {
                             close = true;
                         }
+                        ui.add_space(if list.is_none() { 6.0 } else { 0.0 });
                         self.stopped_line(ui, snap, Some(&s.key));
                         self.talk_with(ui, &mut chat, &s);
                     }
@@ -806,7 +829,7 @@ impl DeckApp {
             ui.label(RichText::new(self.t("대화", "Chats")).font(bold(20.0)).color(hues().text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let back = if self.finding.is_some() { self.t("검색으로", "Back to the search") } else { self.t("목록으로", "Back to the list") };
-                *close |= quiet_button(ui, back);
+                *close |= back_button(ui, back);
             });
         });
         ui.add_space(8.0);
@@ -822,7 +845,20 @@ impl DeckApp {
                 egui::ScrollArea::vertical().id_salt("chats").auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     self.begun_rows(ui, chat, next);
+                    let mut group = None;
                     for s in in_order(snap) {
+                        let is_of = |other: &Session| group_of(other) == group_of(s);
+                        if group.replace(group_of(s)) != Some(group_of(s)) {
+                            let all: Vec<_> = snap.sessions.iter().filter(|s| is_of(s)).collect();
+                            let (title, color) = match s.status {
+                                Status::YourTurn | Status::Failed => (self.t("내 차례", "Your turn"), hues().fire_text),
+                                Status::Working => (self.t("일하는 중", "At work"), hues().dim),
+                                Status::Resting => (self.t("쉬는 중", "Resting"), hues().dim),
+                                Status::Done if all.iter().all(|s| s.unseen) => (self.t("새로 끝났어요", "New results"), hues().dim),
+                                Status::Done => (self.t("끝났어요", "Finished"), hues().dim),
+                            };
+                            Frame::NONE.inner_margin(Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| crate::ui::group_title(ui, title, all.len(), color, None));
+                        }
                         if self.chat_row(ui, s, chat.fresh.is_none() && s.key == chat.key) && s.key != chat.key {
                             self.look_at(std::slice::from_ref(s));
                             *next = Some(Chat::of(s));
@@ -863,11 +899,10 @@ impl DeckApp {
             _ => Pose::Sit,
         };
         let ago = fmt_ago(s.modified, self.ko());
+        // The title of the group says the rest.
         let state = match s.status {
-            Status::YourTurn => (self.t("내 차례", "Your turn"), hues().fire_text),
             Status::Failed => (self.t("에러", "Error"), hues().err),
-            Status::Working => (self.t("일하는 중", "At work"), hues().accent),
-            Status::Done if s.unseen => (self.t("새로 끝남", "New"), hues().accent),
+            Status::Done if s.unseen => (ago.as_str(), hues().accent),
             _ => (ago.as_str(), hues().faint),
         };
         let below = match s.status {
@@ -880,7 +915,7 @@ impl DeckApp {
 
     #[allow(clippy::too_many_arguments)]
     fn list_row(&self, ui: &mut Ui, name: &str, (state, color): (&str, Color32), below: &str, pose: Pose, quiet: bool, selected: bool) -> bool {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 50.0), Sense::click());
         if selected || resp.hovered() {
             ui.painter().rect_filled(rect, 9.0, if selected { hues().card_hi } else { hues().card });
         }
@@ -895,12 +930,12 @@ impl DeckApp {
             wide
         };
         let line = |top: f32| Rect::from_min_max(Pos2::new(rect.left() + 54.0, rect.top() + top), Pos2::new(rect.right() - 10.0, rect.top() + top + 18.0));
-        let above = line(9.0);
+        let above = line(6.0);
         // In a narrow list the name needs all of its line, and the state begins the next one.
         let roomy = rect.width() >= ROOMY;
         let taken = if roomy { put(state, FontId::proportional(13.0), color, above, Align2::RIGHT_CENTER) } else { -8.0 };
         put(name, bold(14.0), if quiet { hues().dim } else { hues().text }, above.with_max_x(above.right() - taken - 8.0), Align2::LEFT_CENTER);
-        let second = line(30.0);
+        let second = line(26.0);
         let taken = if roomy { 0.0 } else { put(state, FontId::proportional(13.0), color, second, Align2::LEFT_CENTER) + 8.0 };
         put(below, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, second.with_min_x(second.left() + taken), Align2::LEFT_CENTER);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {below}, {state}")));
@@ -909,28 +944,22 @@ impl DeckApp {
 
     fn talk_with(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         self.chat_head(ui, chat, s);
-        if chat.about {
-            egui::ScrollArea::vertical().id_salt("about").max_height(ui.available_height() * 0.45).auto_shrink([false, true]).show(ui, |ui| column(ui, TALK_SIDES, TALK, |ui| {
-                self.session_facts(ui, s, INWARD as i8);
-                Frame::NONE.inner_margin(Margin { left: INWARD as i8, right: 12, top: 0, bottom: 12 }).show(ui, |ui| self.keep_chat(ui, chat, s));
-            }));
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
-        }
         egui::Panel::bottom("words").resizable(false).show_separator_line(false).frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
             column(ui, TALK_SIDES, TALK, |ui| self.composer(ui, chat, s));
         });
         self.messages(ui, chat, s);
     }
 
-    /// Saves the whole chat as a file, and says where it is.
-    fn keep_chat(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
-        let step = chat.keeping.as_ref().and_then(Keeping::step);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+    /// The place where the session is, and the whole chat as a file.
+    pub fn keep_chat(&mut self, ui: &mut Ui, s: &Session) {
+        let is_its = |key: &str| key == s.key || cfg!(debug_assertions) && key == "demo-" && s.key.starts_with(key);
+        let step = self.keeping.as_ref().filter(|(key, _)| is_its(key)).and_then(|(_, k)| k.step());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            self.place_button(ui, s);
             let rests = !matches!(step, Some(keep::Step::Asking | keep::Step::Writing));
             if button(ui, self.t("대화 저장", "Save chat"), false, rests).on_hover_text(self.t("처음부터 끝까지 Markdown 파일로 저장해요", "Saves all of it as a Markdown file")).clicked() {
-                chat.keeping = Some(Keeping::start(s, self.settings.language, ui.ctx()));
+                self.keeping = Some((s.key.clone(), Keeping::start(s, self.settings.language, ui.ctx())));
             }
             match &step {
                 Some(keep::Step::Writing) => {
@@ -951,8 +980,6 @@ impl DeckApp {
     }
 
     fn chat_head(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
-        // Next to a terminal there is too little room for the name and all of the buttons.
-        let narrow = ui.available_width() < 480.0;
         ui.horizontal(|ui| {
             ui.set_min_height(40.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::hover());
@@ -960,36 +987,26 @@ impl DeckApp {
             crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, hues().bg);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.side_button(ui, crate::side::place_of(s));
-                if !narrow {
-                    self.head_buttons(ui, chat, s);
-                }
+                self.info_button(ui, crate::side::place_of(s));
+                ui.add_space(4.0);
+                self.changes_button(ui, chat, s);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add(Label::new(RichText::new(&s.project_name).font(bold(16.0)).color(hues().text)).truncate());
-                    let mut rest = s.origin.clone();
-                    if !s.model.is_empty() {
-                        rest = format!("{rest} · {}", model_name(&s.model));
-                    }
-                    if s.title.is_empty() {
-                        ui.add(Label::new(RichText::new(rest).size(13.0).color(hues().faint)).truncate());
-                    } else {
-                        two_tones(ui, &s.title, hues().dim, &rest, hues().faint, 13.0);
-                    }
+                    // More about it is in the info tab.
+                    let below = if s.title.is_empty() { &s.origin } else { &s.title };
+                    ui.add(Label::new(RichText::new(below).size(13.0).color(hues().dim)).truncate());
                 });
             });
         });
-        if narrow {
-            ui.add_space(4.0);
-            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| self.head_buttons(ui, chat, s));
-        }
         ui.add_space(8.0);
         let r = ui.available_rect_before_wrap();
         ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
         ui.add_space(1.0);
     }
 
-    /// From right to left: where the session is, more about it, and what it has changed.
-    fn head_buttons(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+    /// Leads to the terminal or the app that the session is in, or to its project.
+    fn place_button(&mut self, ui: &mut Ui, s: &Session) {
         if can_open(s) || s.host.is_some() {
             let label = match &s.host {
                 Some(host) => host.label(self.ko()),
@@ -1000,10 +1017,10 @@ impl DeckApp {
                 self.go_to(s);
             }
         }
-        let more = if chat.about { self.t("접기", "Show less") } else { self.t("자세히", "Details") };
-        if quiet_button(ui, more) {
-            chat.about = !chat.about;
-        }
+    }
+
+    /// Shows what the session has changed, once it has.
+    fn changes_button(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         // Looking for changes would wake up a Linux, so there it waits for the click.
         let asleep = crate::wsl::is_inside(&s.key);
         if chat.review.is_none() && !asleep {
@@ -1184,7 +1201,7 @@ impl DeckApp {
                 if talk.live.is_none() {
                     crew::figure(look.figure).paint(ui.painter(), rect, Pose::Sit, hues().bg);
                 }
-                // The step it is at stands below.
+                // The step it is at stands above the field.
                 let words = if talk.live.is_some() { app.t("쓰는 중", "Writing").into() } else { app.state_text(s) };
                 let words = if plan.is_shown() && plan.at_work() == Some(&words) { crate::turn::thinking(app.ko()) } else { words };
                 ui.add(Label::new(RichText::new(words).size(14.0).color(hues().accent)).truncate());
@@ -1203,9 +1220,6 @@ impl DeckApp {
         }
         if working {
             doing(self, ui);
-            if plan.is_shown() {
-                steps(ui, plan);
-            }
         }
         if s.status == Status::YourTurn {
             ui.add_space(16.0);
@@ -1227,6 +1241,8 @@ impl DeckApp {
                     _ => self.t("답은 세션이 열려 있는 곳에서 해 주세요", "Please answer where the session is open"),
                 };
                 ui.label(RichText::new(text).size(13.0).color(hues().faint));
+                ui.add_space(6.0);
+                self.place_button(ui, s);
                 ui.add_space(12.0);
             });
         }
@@ -1277,10 +1293,18 @@ impl DeckApp {
     /// The field for the next words, or why there is none.
     fn composer(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         let key = chat.key.clone();
-        self.next_up(ui, &key, chat);
         let draft = self.outbox.drafts.get(&key).is_some_and(|d| !d.is_empty());
-        let note = |ui: &mut Ui, text: &str, below: &str, label: Option<&str>| {
+        // Without a field, what is next has a box of its own.
+        let plan = plan_of(chat, s);
+        let mut note = |app: &mut DeckApp, ui: &mut Ui, text: &str, below: &str, label: Option<&str>| {
             let mut clicked = false;
+            if plan.is_some() || app.lines.get(&key).is_some() {
+                app.dock_frame(&key).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    app.dock(ui, &key, plan.as_ref(), &mut chat.empties, &mut chat.ready_to_type);
+                });
+                ui.add_space(8.0);
+            }
             Frame::NONE.fill(hues().card).corner_radius(10.0).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1301,16 +1325,16 @@ impl DeckApp {
         };
         if s.agent == Agent::Codex {
             if crate::wsl::is_inside(&key) {
-                note(ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
+                note(self, ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
             } else if self.outbox.is_here(&key) || draft {
                 self.words_for(ui, chat, s);
             } else {
-                note(ui, self.t("지금 Codex에 열려 있지 않은 대화예요", "Codex does not have this chat open now"), self.t("Codex에서 이 대화를 열면 여기서도 말할 수 있어요", "Open it in Codex, and you can talk with it from here as well"), None);
+                note(self, ui, self.t("지금 Codex에 열려 있지 않은 대화예요", "Codex does not have this chat open now"), self.t("Codex에서 이 대화를 열면 여기서도 말할 수 있어요", "Open it in Codex, and you can talk with it from here as well"), None);
             }
             return;
         }
         if s.project_path == services::CLAUDE_APP || crate::wsl::is_inside(&key) {
-            note(ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
+            note(self, ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
             return;
         }
         if !s.open && !draft {
@@ -1321,20 +1345,20 @@ impl DeckApp {
             let place = crate::side::place_of(s).to_string();
             if chat.again.as_ref().and_then(|a| a.desk).is_some_and(|desk| self.side.has_agent(&place, desk)) {
                 let below = self.t("옆 터미널에서 물어보는 게 있으면 거기에 답해 주세요", "If the terminal beside this asks something, please answer it there");
-                note(ui, self.t("Claude Code를 켜는 중이에요", "Starting Claude Code"), below, None);
+                note(self, ui, self.t("Claude Code를 켜는 중이에요", "Starting Claude Code"), below, None);
                 return;
             }
             if let Some(Again { trouble, .. }) = chat.again.as_ref().filter(|a| a.desk.is_none() && a.at.elapsed() < STARTS_WITHIN) {
                 let text = if trouble.is_some() { self.t("터미널을 열지 못했어요", "Could not open a terminal") } else { self.t("터미널을 열었어요", "Opened a terminal") };
                 let below = trouble.as_deref().unwrap_or(self.t("Claude Code가 켜지면 여기서 이어서 말할 수 있어요", "Once Claude Code is ready, you can go on from here"));
-                note(ui, text, below, None);
+                note(self, ui, text, below, None);
                 return;
             }
             let below = match self.settings.chats_beside {
                 true => self.t("다시 켜면 여기서 이어서 말할 수 있어요", "Start it again to go on with it here"),
                 false => self.t("새 터미널에서 다시 열면 이어서 말할 수 있어요", "Open it again in a new terminal to go on with it"),
             };
-            if note(ui, self.t("닫힌 세션이에요", "This session is closed"), below, is_there.then_some(label)) {
+            if note(self, ui, self.t("닫힌 세션이에요", "This session is closed"), below, is_there.then_some(label)) {
                 let command = format!("claude --resume {id}");
                 let (desk, trouble) = match self.runs_beside(&place) {
                     true => (Some(self.side.run(&place, &command)), None),
@@ -1350,7 +1374,7 @@ impl DeckApp {
                 Some(e) => format!("{} {e}", self.t("Claude Code에 넣지 못했어요:", "Could not add this to Claude Code:")),
                 None => self.t("~/.claude/skills/dotcrew에 작은 mod를 넣어요. 설정에서 끄면 빼요", "Adds a small mod in ~/.claude/skills/dotcrew. Switch it off in the settings to remove it").into(),
             };
-            if note(ui, self.t("여기서 말을 보내려면 보내기를 켜 주세요", "Switch on sending to talk from here"), &below, Some(self.t("켜기", "Switch on"))) {
+            if note(self, ui, self.t("여기서 말을 보내려면 보내기를 켜 주세요", "Switch on sending to talk from here"), &below, Some(self.t("켜기", "Switch on"))) {
                 self.set_send_tasks(true);
             }
             return;
@@ -1358,7 +1382,7 @@ impl DeckApp {
         if !self.outbox.is_here(&key) && !draft {
             let copied = chat.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
             let label = if copied { self.t("복사했어요", "Copied") } else { self.t("명령 복사", "Copy command") };
-            if note(ui, self.t("이 세션은 아직 말을 받을 수 없어요", "This session cannot take words yet"), &self.how_to_connect(s), Some(label)) {
+            if note(self, ui, self.t("이 세션은 아직 말을 받을 수 없어요", "This session cannot take words yet"), &self.how_to_connect(s), Some(label)) {
                 services::copy_text(send::CONNECT);
                 chat.copied = Some(Instant::now());
             }
@@ -1371,15 +1395,84 @@ impl DeckApp {
     fn words_for(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         let key = chat.key.clone();
         let sent = self.sayings(ui, &key, s.status, &mut chat.trims);
-        if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) || sent {
+        let plan = plan_of(chat, s);
+        let empties = &mut chat.empties;
+        if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type, |app, ui, ready| app.dock(ui, &key, plan.as_ref(), empties, ready)) || sent {
             // The person wants to see where the words have gone.
             chat.jump = Some(chat.end);
             self.look_at(std::slice::from_ref(s));
         }
     }
 
-    /// What the session is to do next, above the field, and why it has halted.
-    fn next_up(&mut self, ui: &mut Ui, key: &str, chat: &mut Chat) {
+    /// The box with the field, and with what stands above it.
+    fn dock_frame(&self, key: &str) -> Frame {
+        let edge = if self.lines.get(key).is_some_and(is_loud) { hues().fire } else { hues().control_border };
+        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, edge)).corner_radius(10.0).inner_margin(Margin::symmetric(DOCK as i8, 5))
+    }
+
+    /// What the agent is at and what comes after that, a line for each. Says whether there was something to show.
+    fn dock(&mut self, ui: &mut Ui, key: &str, plan: Option<&Plan>, empties: &mut bool, ready_to_type: &mut bool) -> bool {
+        let has_line = self.lines.get(key).is_some();
+        if let Some(plan) = plan {
+            self.plan_line(ui, key, plan);
+            if has_line {
+                divider(ui);
+            }
+        }
+        if has_line {
+            self.next_up(ui, key, empties, ready_to_type);
+        } else {
+            *empties = false;
+        }
+        has_line || plan.is_some()
+    }
+
+    /// Whether this part above the field is unfolded. A click on the button changes it for all chats.
+    fn dock_button(&mut self, ui: &mut Ui, id: &str, more: &str) -> bool {
+        let is_open = self.settings.dock_open.iter().any(|p| p == id);
+        if quiet_button(ui, if is_open { self.t("접기", "Fold") } else { more }) {
+            match is_open {
+                true => self.settings.dock_open.retain(|p| p != id),
+                false => self.settings.dock_open.push(id.into()),
+            }
+            self.save_settings();
+        }
+        is_open
+    }
+
+    fn plan_line(&mut self, ui: &mut Ui, key: &str, plan: &Plan) {
+        let Some((at, text)) = step_now(plan) else { return };
+        let of = plan.steps.len();
+        let mut is_open = false;
+        Frame::NONE.inner_margin(Margin { left: 8, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
+            ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                is_open = self.dock_button(ui, "steps", self.t("모두 보기", "Show all"));
+                let count = if self.ko() { format!("{of}개 중 {at}번째") } else { format!("{at} of {of}") };
+                ui.label(RichText::new(count).size(13.0).color(hues().faint));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if of <= MARKS && ui.available_width() > 240.0 {
+                        let (place, _) = ui.allocate_exact_size(Vec2::new(of as f32 * 14.0 - 4.0, 20.0), Sense::hover());
+                        for (i, step) in plan.steps.iter().enumerate() {
+                            step_mark(ui, Pos2::new(place.left() + 5.0 + i as f32 * 14.0, place.center().y), step.state);
+                        }
+                    }
+                    ui.add(Label::new(RichText::new(text).font(bold(14.0)).color(hues().text)).truncate());
+                });
+            }));
+            if is_open {
+                ui.add_space(6.0);
+                // In a low window some of the talk has to stay in sight.
+                let high = ui.ctx().content_rect().height();
+                let most = (high * if high < 620.0 { 0.2 } else { 0.3 }).max(88.0);
+                egui::ScrollArea::vertical().id_salt(("steps", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| steps(ui, plan));
+                ui.add_space(3.0);
+            }
+        });
+    }
+
+    /// What the session is to do next, and why it has halted.
+    fn next_up(&mut self, ui: &mut Ui, key: &str, empties: &mut bool, ready_to_type: &mut bool) {
         enum Click {
             Swap(usize, usize),
             Edit(usize),
@@ -1389,55 +1482,53 @@ impl DeckApp {
             GoOn,
             ByItself(bool),
         }
-        let Some(line) = self.lines.get(key).cloned() else {
-            chat.empties = false;
-            return;
-        };
-        let empties = &mut chat.empties;
+        let Some(line) = self.lines.get(key).cloned() else { return };
         let (ko, n, mut click) = (self.ko(), line.items.len(), None);
-        let is_loud = line.halt.as_ref().is_some_and(|h| !h.is_calm()) && !line.waits();
-        let edge = if is_loud { Stroke::new(1.0, hues().fire) } else { Stroke::NONE };
-        let frame = Frame::NONE.fill(if is_loud { hues().bg } else { hues().card }).stroke(edge).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 8, bottom: 6 });
-        frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        let mut is_open = false;
+        ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let left = match n {
                 n if ko => format!("다음 할 일 {n}개"),
                 1 => "1 task is next".into(),
                 n => format!("{n} tasks are next"),
             };
-            if line.halt.is_some() {
-                Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 4 }).show(ui, |ui| {
+            Frame::NONE.inner_margin(Margin { left: 8, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
+                if line.halt.is_some() {
+                    let is_loud = is_loud(&line);
+                    ui.add_space(3.0);
                     if is_loud {
                         ui.label(RichText::new(self.t("줄을 멈췄어요", "The next tasks have halted")).font(bold(13.0)).color(hues().fire_text));
                     }
                     ui.add(Label::new(RichText::new(self.halt_text(&line)).size(if is_loud { 14.0 } else { 13.0 }).color(if is_loud { hues().text } else { hues().dim })).wrap());
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            // Nobody has to click while it only waits for a limit.
-                            let label = if line.waits() { self.t("지금 보내기", "Go on now") } else { self.t("이어서 보내기", "Go on") };
-                            if button(ui, label, !line.waits(), self.outbox.is_here(key)).clicked() {
-                                click = Some(Click::GoOn);
-                            }
-                            if quiet_button(ui, if *empties { self.t("모두 지워요", "Remove them all") } else { self.t("비우기", "Empty") }) {
-                                click = Some(Click::Empty);
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(&left).size(13.0).color(hues().faint)).truncate()));
-                        });
+                    ui.add_space(4.0);
+                }
+                let row = Vec2::new(ui.available_width(), if line.halt.is_some() { 32.0 } else { 26.0 });
+                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                    is_open = self.dock_button(ui, "queue", self.t("펼치기", "Unfold"));
+                    if line.halt.is_some() {
+                        // Nobody has to click while it only waits for a limit.
+                        let label = if line.waits() { self.t("지금 보내기", "Go on now") } else { self.t("이어서 보내기", "Go on") };
+                        if button(ui, label, !line.waits(), self.outbox.is_here(key)).clicked() {
+                            click = Some(Click::GoOn);
+                        }
+                        if is_open && quiet_button(ui, if *empties { self.t("모두 지워요", "Remove them all") } else { self.t("비우기", "Empty") }) {
+                            click = Some(Click::Empty);
+                        }
+                    } else if is_open && quiet_button(ui, self.t("잠깐 멈추기", "Pause")) {
+                        click = Some(Click::Pause);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.add(Label::new(RichText::new(&left).size(13.0).color(hues().faint)).truncate());
+                        if let Some(first) = line.items.first().filter(|_| !is_open && ui.available_width() > 60.0) {
+                            let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+                            ui.add(Label::new(RichText::new(first).size(14.0).color(hues().dim)).truncate());
+                        }
                     });
                 });
-            } else {
-                Frame::NONE.inner_margin(Margin { left: 8, right: 6, top: 0, bottom: 2 }).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if quiet_button(ui, self.t("잠깐 멈추기", "Pause")) {
-                                click = Some(Click::Pause);
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(&left).size(13.0).color(hues().faint)).truncate()));
-                        });
-                    });
-                });
+            });
+            if !is_open {
+                return;
             }
             let most = (ui.ctx().content_rect().height() * 0.22).max(88.0);
             egui::ScrollArea::vertical().id_salt(("next up", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
@@ -1448,7 +1539,7 @@ impl DeckApp {
                         ui.painter().rect_filled(rect, 8.0, hues().card_hi);
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().id_salt(("task", i)).max_rect(rect.shrink2(Vec2::new(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
-                    row.spacing_mut().item_spacing.x = 12.0;
+                    row.spacing_mut().item_spacing.x = 6.0;
                     if is_over {
                         let mut put = |ui: &mut Ui, text: &str, what: Click| {
                             if quiet_button(ui, text) {
@@ -1490,7 +1581,6 @@ impl DeckApp {
                 });
             }
         });
-        ui.add_space(8.0);
         match click {
             Some(Click::Swap(a, b)) => self.lines.swap(key, a, b),
             Some(Click::Remove(i)) => drop(self.lines.take(key, i)),
@@ -1499,7 +1589,7 @@ impl DeckApp {
                     let draft = self.outbox.drafts.entry(key.into()).or_default();
                     // What the person has begun to write stays there as well.
                     *draft = if draft.trim().is_empty() { text } else { format!("{text}\n\n{draft}") };
-                    chat.ready_to_type = true;
+                    *ready_to_type = true;
                 }
             }
             Some(Click::Pause) => self.lines.halt(key, Halt::Paused),
@@ -1537,7 +1627,8 @@ impl DeckApp {
                     *(if *trims { &mut gone } else { &mut used }) = Some(i);
                 }
             }
-            if quiet_button(ui, if *trims { self.t("다 했어요", "Done") } else { self.t("지우기", "Remove") }) {
+            // With a sign, or it would look like one more thing to say.
+            if if *trims { quiet_button(ui, self.t("다 했어요", "Done")) } else { sign_button(ui, Icon::Less, self.t("지우기", "Remove")) } {
                 *trims = !*trims;
             }
         });
@@ -1558,8 +1649,9 @@ impl DeckApp {
         self.say(key, Some(status))
     }
 
-    /// Where the person writes. Enter sends, Shift+Enter begins a new line. Says whether something was sent.
-    fn field(&mut self, ui: &mut Ui, key: &str, status: Option<Status>, ready_to_type: &mut bool) -> bool {
+    /// Where the person writes. Enter sends, Shift+Enter begins a new line. Says whether something was sent. `above` draws
+    /// what else stands in its box, if there is something.
+    fn field(&mut self, ui: &mut Ui, key: &str, status: Option<Status>, ready_to_type: &mut bool, above: impl FnOnce(&mut DeckApp, &mut Ui, &mut bool) -> bool) -> bool {
         let here = self.outbox.is_here(key);
         let mut draft = self.outbox.drafts.get(key).cloned().unwrap_or_default();
         let id = ui.scope_id().with(("words", key));
@@ -1608,8 +1700,16 @@ impl DeckApp {
         let in_line = self.stands_in_line(key, status);
         // A new session is not known well enough for a line of its own.
         let waits = !in_line && self.outbox.waits(key) || self.lines.is_full(key);
-        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().control_border)).corner_radius(10.0).inner_margin(Margin { left: 6, right: 6, top: 5, bottom: 5 }).show(ui, |ui| {
+        self.dock_frame(key).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let was = self.outbox.drafts.get(key).cloned();
+            if above(self, ui, ready_to_type) {
+                divider(ui);
+                // A task that is changed comes back into the field.
+                if let Some(text) = self.outbox.drafts.get(key).filter(|d| Some(*d) != was.as_ref()) {
+                    draft.clone_from(text);
+                }
+            }
             let most = (ui.ctx().content_rect().height() * 0.3).max(80.0);
             let whole = ui.available_width();
             self.files_above(ui, key);
@@ -1700,6 +1800,9 @@ impl DeckApp {
             _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), hues().faint),
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), hues().faint),
         };
+        // How it works matters to those who write. Its place stays, or the field would move.
+        let is_said = color != hues().faint || !draft.trim().is_empty() || has_files || guess.is_some() || is_old && works;
+        let text = if is_said { text } else { "" };
         ui.add_space(4.0);
         let can_keep = trouble.is_none() && can_be_kept(&draft, &self.store.sayings) && !self.outbox.pastes.is_in(key, &draft);
         ui.horizontal(|ui| {
@@ -2064,7 +2167,7 @@ impl DeckApp {
                 mine(ui, &message.text, Some((self.t("보냈어요", "Sent"), hues().accent)), hues().card_hi, "");
                 ui.add_space(14.0);
             }
-            self.field(ui, &key, None, &mut chat.ready_to_type);
+            self.field(ui, &key, None, &mut chat.ready_to_type, |_, _, _| false);
         });
     }
 
@@ -2179,6 +2282,19 @@ mod tests {
         assert_eq!(names("/comp"), ["compact", "recompile"]);
         assert_eq!(names("/").len(), 3);
         assert!(names("/commit now").is_empty() && names("commit").is_empty() && names("/x").is_empty());
+    }
+
+    #[test]
+    fn a_folded_plan_shows_the_step_at_work_or_the_next() {
+        let plan = |states: [&str; 3]| {
+            let steps: Vec<_> = states.iter().zip(["a", "b", "c"]).map(|(state, text)| serde_json::json!({"content": text, "status": state})).collect();
+            let mut plan = Plan::default();
+            plan.take("TodoWrite", &serde_json::json!({ "todos": steps }), "");
+            plan
+        };
+        assert_eq!(step_now(&plan(["completed", "pending", "in_progress"])), Some((3, "c")));
+        assert_eq!(step_now(&plan(["completed", "pending", "pending"])), Some((2, "b")));
+        assert_eq!(step_now(&plan(["completed"; 3])), None);
     }
 
     #[test]

@@ -1,19 +1,23 @@
 {
-  "version": "0.1.39",
+  "version": "0.1.40",
   "mac": {
     "ko": [
-      "대화 오른쪽의 정보 탭에서 뒤에서 돌아가는 일, 이 대화에서 만든 파일, 에이전트가 읽는 지침을 봐요"
+      "세션 목록, 대화, 사용량, 설정 화면을 보기 쉽게 다시 정리했어요",
+      "정보 탭에서 이 대화가 만든 글과 그림, 지침, Claude의 메모리를 바로 읽어요"
     ],
     "en": [
-      "The info tab beside a chat shows what runs in the background, the files that the chat has made and the rules the agent reads"
+      "The pages for sessions, chats, usage and settings are tidied up and easier to read",
+      "Read what a chat has made, the rules and Claude's memory notes right in the info tab"
     ]
   },
   "windows": {
     "ko": [
-      "대화 오른쪽의 정보 탭에서 뒤에서 돌아가는 일, 이 대화에서 만든 파일, 에이전트가 읽는 지침을 봐요"
+      "세션 목록, 대화, 사용량, 설정 화면을 보기 쉽게 다시 정리했어요",
+      "정보 탭에서 이 대화가 만든 글과 그림, 지침, Claude의 메모리를 바로 읽어요"
     ],
     "en": [
-      "The info tab beside a chat shows what runs in the background, the files that the chat has made and the rules the agent reads"
+      "The pages for sessions, chats, usage and settings are tidied up and easier to read",
+      "Read what a chat has made, the rules and Claude's memory notes right in the info tab"
     ]
   }
 }

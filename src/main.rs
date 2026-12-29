@@ -41,6 +41,7 @@ mod paste;
 mod pages;
 mod panes;
 mod past;
+mod peek;
 mod pick;
 mod pixels;
 mod prices;
@@ -258,15 +259,24 @@ fn main() -> eframe::Result {
         }
     }
 
+    // Tries on a screen where nobody works, without taking the keyboard: DOTCREW_AT="40,1480", from the top left of the main screen.
+    #[cfg(debug_assertions)]
+    let place: Option<[f32; 2]> = std::env::var("DOTCREW_AT").ok().and_then(|at| at.split_once(',').and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?])));
+    #[cfg(not(debug_assertions))]
+    let place: Option<[f32; 2]> = None;
+    if let Some(at) = place {
+        viewport = viewport.with_position(at).with_active(false).with_window_level(egui::WindowLevel::AlwaysOnTop);
+    }
+
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
-        persist_window: !shot_mode,
+        persist_window: !shot_mode && place.is_none(),
         ..Default::default()
     };
 
     #[cfg(target_os = "macos")]
-    if shot_mode {
+    if shot_mode || place.is_some() {
         use winit::platform::macos::EventLoopBuilderExtMacOS;
         options.event_loop_builder = Some(Box::new(|b| {
             b.with_activate_ignoring_other_apps(false);

@@ -133,6 +133,12 @@ pub struct Settings {
     pub list_width: f32,
     /// The same for the terminal and the browser on the other side of it.
     pub right_width: f32,
+    /// The parts of the info tab that the person has folded.
+    pub info_folded: Vec<String>,
+    /// The parts above the field of a chat that the person has unfolded: "steps", "queue".
+    pub dock_open: Vec<String>,
+    /// The agents whose tokens and models are unfolded on the usage page.
+    pub usage_open: Vec<String>,
     /// Links in a chat open beside it, and not only those to this computer.
     pub links_beside: bool,
     /// A new chat runs in a terminal beside it, and not in one of its own window.
@@ -194,6 +200,9 @@ impl Default for Settings {
             theme: Default::default(),
             list_width: 0.0,
             right_width: 0.0,
+            info_folded: vec![],
+            dock_open: vec![],
+            usage_open: vec![],
             links_beside: true,
             chats_beside: true,
             lights: Default::default(),
