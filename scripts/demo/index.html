@@ -13,13 +13,19 @@
   .item { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; }
   .item.on { background: #ffffff30; }
   .item b { color: #ff5a3c; font-size: 15px; }
-  .notes { position: absolute; left: 60px; top: 68px; width: 470px; height: 368px; border-radius: 12px; background: #fbf5ea; color: #3a2a25; box-shadow: 0 18px 50px #0009; overflow: hidden; }
-  .notes header { height: 36px; background: #efe5d5; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; font-weight: 600; color: #7d6a60; }
-  .notes header i { width: 11px; height: 11px; border-radius: 50%; background: #d3c3b0; }
-  .notes header span { flex: 1; text-align: center; padding-right: 50px; }
-  .notes h1 { font-size: 24px; margin: 22px 28px 12px; }
-  .notes p { margin: 0 28px 7px; font-size: 17px; }
-  .notes u { display: inline-block; width: 2px; height: 19px; background: #ff8e4a; vertical-align: -4px; margin-left: 1px; }
+  .term { position: absolute; left: 60px; top: 68px; width: 500px; height: 368px; border-radius: 12px; background: #17131f; color: #ffefd8; box-shadow: 0 18px 50px #0009; overflow: hidden; }
+  .term header { height: 36px; background: #2d2636; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; font-weight: 600; color: #cbb9ad; }
+  .term header i { width: 11px; height: 11px; border-radius: 50%; background: #5a4d60; }
+  .term header span { flex: 1; text-align: center; padding-right: 50px; }
+  .row { display: flex; gap: 10px; margin: 18px 20px 0; font-size: 16px; }
+  .who { flex: none; width: 66px; font-size: 14px; font-weight: 700; padding-top: 2px; color: #8fe0c0; }
+  .who.me { color: #ffd48a; }
+  .what { flex: 1; }
+  .what div { margin-bottom: 6px; }
+  .what .dim { color: #b3a299; }
+  .what code { font: 13.5px/1.5 Menlo, monospace; }
+  .what .asks { border: 1.5px solid #ff5a3c; border-radius: 8px; padding: 9px 12px; margin-top: 8px; }
+  .asks b { color: #ff8a70; }
   .banner { position: absolute; right: 16px; top: 42px; width: 352px; border-radius: 16px; background: #2d2230f2; color: #ffefd8; padding: 12px 14px; display: flex; gap: 12px; box-shadow: 0 10px 34px #0008; font-size: 13.5px; line-height: 1.4; }
   .banner canvas { width: 40px; height: 40px; flex: none; }
   .banner b { display: block; }
@@ -30,16 +36,16 @@
   .words span { display: inline-block; background: #0d0a14d9; color: #ffefd8; font-size: 23px; font-weight: 700; line-height: 1; padding: 13px 24px 14px; border-radius: 14px; }
 
   /* Windows: everything hangs on the taskbar, and the words are above. */
-  .win .notes { top: 88px; border-radius: 8px; }
-  .win .notes header { padding: 0 0 0 14px; font-weight: 500; }
-  .win .notes header span { text-align: left; padding: 0; }
-  .win .notes header svg { width: 132px; height: 36px; flex: none; }
+  .win .term { top: 88px; border-radius: 8px; }
+  .win .term header { padding: 0 0 0 14px; font-weight: 500; }
+  .win .term header span { text-align: left; padding: 0; }
+  .win .term header svg { width: 132px; height: 36px; flex: none; }
   .win .words { bottom: auto; top: 20px; }
   .taskbar { position: absolute; inset: auto 0 0; height: 44px; background: #17142bf2; border-top: 1px solid #ffffff1c; color: #ffefd8; }
   .taskbar > * { position: absolute; }
   .taskbar .start { left: 16px; top: 12px; }
   .taskbar .app { left: 50px; top: 6px; width: 34px; height: 32px; border-radius: 6px; background: #ffffff1f; }
-  .taskbar .app::before { content: ""; position: absolute; left: 10px; top: 7px; width: 14px; height: 17px; border-radius: 2px; background: linear-gradient(#ff8e4a 4px, #fbf5ea 4px); }
+  .taskbar .app::before { content: ""; position: absolute; left: 10px; top: 7px; width: 14px; height: 17px; border-radius: 2px; background: linear-gradient(#5a4d60 4px, #17131f 4px); }
   .taskbar .app::after { content: ""; position: absolute; left: 11px; bottom: 1px; width: 12px; height: 2px; border-radius: 1px; background: #ffd48a; }
   .taskbar .tray { left: 782px; top: 4px; width: 36px; height: 36px; border-radius: 6px; padding: 6px; }
   .taskbar .tray.on { background: #ffffff30; }
@@ -63,16 +69,12 @@ const WIN = ask.get('system') === 'win';
 const [from, count, rate] = ['from', 'count', 'rate'].map(k => Number(ask.get(k)));
 
 const WORDS = [
-  [0, t('에이전트가 일하는 동안, 나는 내 일을 해요', 'Your agents work, and so do you')],
+  [0, t('에이전트에게 일을 맡겨요', 'Give your agent something to do')],
   [2.4, t('내 차례가 되면 불러 줘요', 'When it is your turn, DotCrew calls')],
   ...WIN ? [[4.0, t('아이콘을 오른쪽 클릭하면 카드가 열려요', 'Right-click the icon to open the card')]] : [],
   [WIN ? 5.5 : 5.0, t('명령을 읽고, 카드에서 바로 허락해요', 'Read the command, and allow it right there')],
-  [7.0, t('에이전트는 다시 일하러 가요', 'And back to work')],
+  [7.0, t('허락하면 에이전트가 이어서 일해요', 'And your agent goes on')],
 ];
-const LINES = t(
-  ['목요일 회의에서 정한 것', '새 결제 화면은 1월 둘째 주에 공개', '문구는 디자인 팀이 먼저 보기', '환불 안내를 도움말에 넣기'],
-  ['Decided on Thursday', 'New checkout goes live in January', 'Design reads the texts first', 'Put refunds into the help pages']);
-
 // When something happens, in seconds.
 const ASKED = 2.4, AT_ICON = 4.4, OPENED = 4.7, AT_ALLOW = 6.4, ALLOWED = 6.8, CLOSED = 8.6;
 const ICON = WIN ? [800, 512] : [830, 18], ALLOW = [0, 0], HOME = [470, 330];
@@ -117,21 +119,30 @@ function trayIcon(canvas, waits) {
 
 const START = '<svg class="start" width="20" height="20"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z" fill="#a9c1ff"/></svg>';
 const SIGNS = '<svg class="signs" width="110" height="44" fill="none" stroke="#ffefd8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 24l5-5 5 5M76 20a11 11 0 0 1 16 0M79.5 23.5a6 6 0 0 1 9 0"/><circle cx="84" cy="27" r="1" fill="#ffefd8"/><path d="M100 20h2l4-3v10l-4-3h-2z" fill="#ffefd8"/></svg>';
-const WINDOW_BUTTONS = '<svg viewBox="0 0 132 36" fill="none" stroke="#7d6a60" stroke-width="1.2"><path d="M17 18h10M61 13h10v10H61zM105 13l10 10M115 13l-10 10"/></svg>';
+const WINDOW_BUTTONS = '<svg viewBox="0 0 132 36" fill="none" stroke="#cbb9ad" stroke-width="1.2"><path d="M17 18h10M61 13h10v10H61zM105 13l10 10M115 13l-10 10"/></svg>';
 const MOUSE = '<rect x="1" y="1" width="24" height="34" rx="12" fill="#fffbef" stroke="#1b1220" stroke-width="2"/><path d="M13 2a11 11 0 0 1 11 11v2H13z" fill="#ff8e4a"/><path d="M13 2v13M2 15h22" stroke="#1b1220" stroke-width="2"/>';
+
+// Who does what has to be clear at a glance: nothing here types by itself.
+function terminal(at) {
+  const line = (from, text, cls = '') => at >= from ? `<div class="${cls}">${text}</div>` : '';
+  const command = '<code>npm run migrate -- --env staging<br>--only payments,refunds</code>';
+  return `<div class="term"><header>${WIN ? '' : '<i></i><i></i><i></i>'}<span>${t('터미널 · payment-server', 'Terminal · payment-server')}</span>${WIN ? WINDOW_BUTTONS : ''}</header>
+    <div class="row"><span class="who me">${t('나', 'Me')}</span><div class="what">${t('결제 테이블을 새 구조로 옮겨줘', 'Move the payments table to the new layout')}</div></div>
+    <div class="row"><span class="who">${t('에이전트', 'Agent')}</span><div class="what">
+      ${line(.6, t('지금 구조를 살펴봤어요', 'Looked at the layout'), 'dim')}${line(1.5, t('옮기는 코드를 만들었어요', 'Wrote the migration'), 'dim')}
+      ${at >= ASKED && at < ALLOWED ? `<div class="asks">${command}<br><b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</b></div>` : ''}
+      ${line(ALLOWED, command)}${line(7.4, t('테이블을 옮기는 중이에요', 'Moving the table'), 'dim')}${line(8.7, t('다 옮겼어요. 테스트도 통과했어요', 'All moved, and the tests pass'))}
+    </div></div></div>`;
+}
 
 function moment(at) {
   frame = Math.floor(at / .24);
   const box = document.createElement('div'), waits = at >= ASKED && at < ALLOWED, open = at >= OPENED && at < CLOSED;
-  // Written before and after, but not while the pointer moves.
-  const typed = Math.floor(Math.min(at, 3.3) * 11 + Math.max(0, at - 9.3) * 11);
-  let left = typed;
-  const lines = LINES.slice(1).map(l => { const part = l.slice(0, Math.max(0, left)); const here = left >= 0 && left <= l.length; left -= l.length + 2; return part || here ? `<p>${part}${here ? '<u></u>' : ''}</p>` : ''; });
   const slide = ease((at - ASKED) / .35) - ease((at - 4.45) / .25), press = Math.abs(at - ALLOWED + .1) < .11;
   const [x, y] = pointer(at);
   box.className = WIN ? 'moment win' : 'moment';
   box.innerHTML = `<canvas class="sky"></canvas>
-    <div class="notes"><header>${WIN ? '' : '<i></i><i></i><i></i>'}<span>${t('메모', 'Notes')}</span>${WIN ? WINDOW_BUTTONS : ''}</header><h1>${LINES[0]}</h1>${lines.join('')}</div>
+    ${terminal(at)}
     ${WIN ? `<div class="taskbar">${START}<span class="app"></span>${SIGNS}<span class="tray${open ? ' on' : ''}"><canvas class="icon"></canvas></span><span class="time">${t('오후 2:30', '2:30 PM')}<br>${t('2027-01-07', '1/7/2027')}</span></div>` : `<div class="bar"><span class="item${open ? ' on' : ''}"><canvas class="icon"></canvas><b>${waits ? 1 : ''}</b></span><span>${t('오후 2:30', '2:30 PM')}</span></div>`}
     ${slide > .01 && !open ? `<div class="banner" style="transform:translateX(${(1 - slide) * 390}px)">${WIN ? '<small><canvas class="tile" width="96" height="96"></canvas>DotCrew</small>' : '<canvas class="tile" width="96" height="96"></canvas>'}<div><b>${t('payment-server · 결제 테이블 마이그레이션', 'payment-server · Migrate the payments…')}</b><b>${t('내 차례', 'Your turn')}</b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</div></div>` : ''}
     ${open && WIN ? `<div class="card" style="left:${CARD}px"><img src="${ask.get('cards')}/story-win-${lang}-${at < ALLOWED ? 2 : 3}.png"></div>` : ''}

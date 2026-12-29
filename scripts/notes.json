@@ -1,19 +1,23 @@
 {
-  "version": "0.1.34",
+  "version": "0.1.35",
   "mac": {
     "ko": [
-      "대화의 마이크 버튼을 누르고 말하면 글로 적혀요. 처음 한 번 macOS가 마이크와 음성 인식을 허락할지 물어봐요"
+      "새 대화가 DotCrew 안에서 바로 열려요. 쓰는 대로 답이 보이고, 멈추기와 바로 전하기, / 명령, 파일 넣기도 돼요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요",
+      "대화 옆에 터미널과 브라우저를 나눠 놓고, 탭을 끌어 자리를 바꿔요. 창 크기를 바꿔도 보기 좋아졌어요"
     ],
     "en": [
-      "Click the microphone in a chat and speak, and your words are written down. macOS asks once for the microphone and speech recognition"
+      "New chats open inside DotCrew. Answers appear as they are written, and you can stop the agent, tell it something at once, use / commands and add files. In sessions that are open already, run /reload-plugins once",
+      "Put terminals and the browser side by side and pull tabs to where you want them. Windows of any size look better"
     ]
   },
   "windows": {
     "ko": [
-      "대화의 마이크 버튼을 누르면 Windows 음성 입력이 열리고, 말한 것이 글로 적혀요"
+      "새 대화가 DotCrew 안에서 바로 열려요. 쓰는 대로 답이 보이고, 멈추기와 바로 전하기, / 명령, 파일 넣기도 돼요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요",
+      "대화 옆에 터미널과 브라우저를 나눠 놓고, 탭을 끌어 자리를 바꿔요. 창 크기를 바꿔도 보기 좋아졌어요"
     ],
     "en": [
-      "The microphone in a chat opens the voice typing of Windows, which writes down what you say"
+      "New chats open inside DotCrew. Answers appear as they are written, and you can stop the agent, tell it something at once, use / commands and add files. In sessions that are open already, run /reload-plugins once",
+      "Put terminals and the browser side by side and pull tabs to where you want them. Windows of any size look better"
     ]
   }
 }

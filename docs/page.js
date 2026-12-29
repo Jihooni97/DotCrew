@@ -173,8 +173,8 @@ function demo() {
   all('#systems button').forEach(b => b.setAttribute('aria-pressed', b.dataset.system === system));
   $('#demo').src = `images/demo-${win ? 'win-' : ''}${lang}${moving ? '' : '-still'}.webp`;
   $('#demo').alt = win
-    ? t('메모를 쓰는 동안 payment-server가 명령을 돌려도 되는지 묻는 알림이 오른쪽 아래에 떠요. 시계 옆의 달을 오른쪽 클릭해 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'While somebody writes notes, a notification at the bottom right says that payment-server asks whether it may run a command. They right-click the moon next to the clock, read the command on the card and click Allow. The agent goes back to work and the card closes.')
-    : t('메모를 쓰는 동안 payment-server가 명령을 돌려도 되는지 묻는 알림이 떠요. 메뉴 막대의 달을 눌러 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'While somebody writes notes, a notification says that payment-server asks whether it may run a command. They click the moon in the menu bar, read the command on the card and click Allow. The agent goes back to work and the card closes.');
+    ? t('터미널에서 일하던 payment-server가 명령을 돌려도 되는지 묻는 알림이 오른쪽 아래에 떠요. 시계 옆의 달을 오른쪽 클릭해 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'An agent works in a terminal, and a notification at the bottom right says that payment-server asks whether it may run a command. You right-click the moon next to the clock, read the command on the card and click Allow. The agent goes back to work and the card closes.')
+    : t('터미널에서 일하던 payment-server가 명령을 돌려도 되는지 묻는 알림이 떠요. 메뉴 막대의 달을 눌러 카드를 열고, 명령을 읽고 허락을 눌러요. 에이전트는 다시 일하고 카드가 닫혀요.', 'An agent works in a terminal, and a notification says that payment-server asks whether it may run a command. You click the moon in the menu bar, read the command on the card and click Allow. The agent goes back to work and the card closes.');
 }
 
 function speak() {

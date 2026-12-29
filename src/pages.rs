@@ -17,7 +17,7 @@ use crate::services::{self, Metrics};
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Settings, Tell, SOUNDS};
 use crate::theme::*;
 use crate::transcript::Tally;
-use crate::ui::{amounts, bold, card, check, cost_text, load_color, model_name, progress_bar, section_title};
+use crate::ui::{amounts, beside, bold, card, check, cost_text, load_color, model_name, progress_bar, section_title};
 use egui::{Align, Align2, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Vec2};
 use std::time::Instant;
 
@@ -86,26 +86,44 @@ fn amounts_row(ui: &mut egui::Ui, high: f32, what: &str, values: [&str; 2], (fon
 
 /// One settings row: title + hint on the left, control on the right.
 fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
-    row_beside(ui, 165.0, title, sub, add)
+    row_beside(ui, 165.0, title, sub, Sense::hover(), add).0
 }
 
-/// The same for a control that needs this much room, so that the words get the rest.
-fn row_beside(ui: &mut egui::Ui, room: f32, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
-    let mut c = false;
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_max_width(ui.available_width() - room);
-            ui.label(RichText::new(title).size(14.0));
-            if !sub.is_empty() {
-                ui.label(RichText::new(sub).color(hues().faint).size(13.0));
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            c = add(ui);
-        });
+/// Something to switch on or off. A click anywhere in the row does it, and the row lights up under the pointer.
+fn switch(ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str) -> bool {
+    let (ticked, row) = row_beside(ui, 40.0, title, sub, Sense::click(), |ui| {
+        // Without words next to it the box ends where the row ends.
+        ui.spacing_mut().icon_spacing = 0.0;
+        check(ui, value, "").changed()
     });
-    ui.add_space(4.0);
-    c
+    if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        *value = !*value;
+        return true;
+    }
+    ticked
+}
+
+/// A row with this much room for its control. The words get the rest, and both stand at the same height.
+fn row_beside(ui: &mut egui::Ui, room: f32, title: &str, sub: &str, sense: Sense, add: impl FnOnce(&mut egui::Ui) -> bool) -> (bool, egui::Response) {
+    const APART: f32 = 3.0;
+    let wide = ui.available_width();
+    let words = |text: &str, size: f32, color| ui.painter().layout(text.into(), FontId::proportional(size), color, (wide - room).max(0.0));
+    let title = words(title, 14.0, hues().text);
+    let sub = (!sub.is_empty()).then(|| words(sub, 13.0, hues().faint));
+    let high = title.size().y + sub.as_ref().map_or(0.0, |s| APART + s.size().y);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, high.max(28.0) + 6.0), sense);
+    if sense.senses_click() && resp.hovered() {
+        ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
+    }
+    let at = egui::Rect::from_center_size(rect.center(), Vec2::new(wide, high));
+    let left = &mut ui.new_child(egui::UiBuilder::new().max_rect(at).layout(Layout::top_down(Align::Min)));
+    left.spacing_mut().item_spacing.y = APART;
+    left.add(egui::Label::new(title).selectable(false));
+    if let Some(sub) = sub {
+        left.add(egui::Label::new(sub).selectable(false));
+    }
+    let changed = add(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center))));
+    (changed, resp)
 }
 
 /// How much of a notification a project gets.
@@ -135,6 +153,22 @@ fn projects(settings: &Settings, snap: &Snapshot) -> Vec<String> {
 /// More would make the page too long. The others can be chosen for in the list of sessions.
 const MOST_PROJECTS: usize = 8;
 
+/// Between the picture of the day and the numbers of the week.
+const NEXT_TO_DAY: f32 = 32.0;
+
+/// Whether the numbers have a place next to the picture, which does not get wider than it is saved.
+fn fits_beside_day(room: f32) -> bool {
+    room >= day::WIDE as f32 + NEXT_TO_DAY + 160.0
+}
+
+/// A large number, and what it counts.
+fn number(ui: &mut egui::Ui, (what, value): (&str, String)) {
+    card(ui, |ui| {
+        ui.label(RichText::new(what).color(hues().dim).size(13.0));
+        ui.label(RichText::new(value).font(bold(22.0)));
+    });
+}
+
 /// What a chat looks like in these colours: words of the person at the right, and an answer.
 fn small_chat(p: &egui::Painter, page: egui::Rect, hues: &Hues) {
     let line = |x: f32, y: f32, wide: f32, high: f32, color| {
@@ -163,7 +197,8 @@ impl DeckApp {
         let room = ui.available_width();
         let beside = if room >= BESIDE && agents.len() > 1 { 2 } else { 1 };
         // Wider ones would pull apart what belongs together.
-        let wide = ((room - GAP * (beside - 1) as f32) / beside as f32).min(WIDEST).floor();
+        let most = if room < BESIDE { room } else { WIDEST };
+        let wide = ((room - GAP * (beside - 1) as f32) / beside as f32).min(most).floor();
         ui.add_space(8.0);
         for (i, row) in agents.chunks(beside).enumerate() {
             ui.horizontal_top(|ui| {
@@ -388,7 +423,19 @@ impl DeckApp {
         let wide = ui.available_width().min(day::WIDE as f32);
         let picture = egui::Image::new((tex.id(), Vec2::new(wide, wide * (day.high() / day::WIDE) as f32))).corner_radius(10);
         ui.add_space(6.0);
-        ui.add(picture).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{}. {}", day.date_text(lang), day.headline(lang))));
+        let numbers = fits_beside_day(ui.available_width()).then(|| self.week_numbers(snap));
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = NEXT_TO_DAY;
+            ui.add(picture).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{}. {}", day.date_text(lang), day.headline(lang))));
+            if let Some(numbers) = numbers {
+                ui.vertical(|ui| {
+                    section_title(ui, tr(lang, "최근 7일", "Last 7 days"));
+                    for item in numbers {
+                        number(ui, item);
+                    }
+                });
+            }
+        });
         ui.add_space(4.0);
         let mut names = self.settings.day_names;
         ui.horizontal(|ui| {
@@ -415,6 +462,17 @@ impl DeckApp {
         ui.add_space(14.0);
     }
 
+    /// What the last 7 days came to.
+    fn week_numbers(&self, snap: &Snapshot) -> [(&'static str, String); 3] {
+        let lang = self.settings.language;
+        let week = snap.stats.week();
+        [
+            (tr(lang, "토큰", "Tokens"), fmt_tokens(week.tokens())),
+            (tr(lang, "API 가격으로 셈하면", "At API prices"), cost_text(&week, lang)),
+            (tr(lang, "세션", "Sessions"), snap.stats.sessions.to_string()),
+        ]
+    }
+
     pub fn stats_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         self.day_part(ui, snap);
         let lang = self.settings.language;
@@ -423,22 +481,15 @@ impl DeckApp {
             ui.add_space(8.0);
         }
         let s = &snap.stats;
-        let week = s.week();
-        ui.columns(3, |cols| {
-            let items = [
-                (tr(lang, "토큰", "Tokens"), fmt_tokens(week.tokens())),
-                (tr(lang, "API 가격으로 셈하면", "At API prices"), cost_text(&week, lang)),
-                (tr(lang, "세션", "Sessions"), s.sessions.to_string()),
-            ];
-            for (col, (k, v)) in cols.iter_mut().zip(items) {
-                card(col, |ui| {
-                    ui.label(RichText::new(k).color(hues().dim).size(13.0));
-                    ui.label(RichText::new(v).font(bold(22.0)));
-                });
-            }
-        });
-        ui.add_space(10.0);
-        ui.columns(2, |cols| {
+        if !fits_beside_day(ui.available_width()) {
+            beside(ui, 3, |cols| {
+                for (col, item) in cols.iter_mut().zip(self.week_numbers(snap)) {
+                    number(col, item);
+                }
+            });
+            ui.add_space(10.0);
+        }
+        beside(ui, 2, |cols| {
             card(&mut cols[0], |ui| {
                 section_title(ui, tr(lang, "일별 토큰", "Daily tokens"));
                 let max = s.days.iter().map(|d| d.1).max().unwrap_or(0).max(1);
@@ -543,7 +594,7 @@ impl DeckApp {
             }
             let gb = |b: u64| b as f64 / 1024f64.powi(3);
             let mp = m.mem_used as f64 / m.mem_total as f64;
-            ui.columns(3, |cols| {
+            beside(ui, 3, |cols| {
                 cols[0].label(RichText::new(format!("CPU · {} cores", m.cores)).color(hues().dim).size(13.0));
                 cols[0].label(RichText::new(format!("{:.0}%", m.cpu)).font(bold(20.0)));
                 progress_bar(&mut cols[0], m.cpu / 100.0, load_color(m.cpu as f64), 7.0);
@@ -560,9 +611,10 @@ impl DeckApp {
         let mut copy: Option<String> = None;
         let mut clear = false;
         let mut note_changed = false;
-        ui.columns(2, |cols| {
+        beside(ui, 2, |cols| {
             card(&mut cols[0], |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
                     section_title(ui, tr(lang, "클립보드 히스토리", "Clipboard history"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let on = self.settings.clipboard_enabled;
@@ -618,7 +670,11 @@ impl DeckApp {
                 }
             });
             card(&mut cols[1], |ui| {
-                section_title(ui, tr(lang, "빠른 메모", "Quick note"));
+                // As high as the title next to it.
+                ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    section_title(ui, tr(lang, "빠른 메모", "Quick note"));
+                });
                 let r = ui.add(
                     egui::TextEdit::multiline(&mut self.store.note)
                         .desired_rows(11)
@@ -725,11 +781,12 @@ impl DeckApp {
             section_title(ui, tr(lang, "픽셀", "Pixel"));
             ui.label(RichText::new(tr(lang, here("메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "작업 표시줄 아이콘과 로고가 고른 픽셀로 바뀝니다"), here("Changes the menu bar, the Dock icon and the logo", "Changes the taskbar icons and the logo"))).color(hues().faint).size(13.0));
             ui.add_space(6.0);
-            // Two even rows of six at any window width.
-            let width = ((ui.available_width() - 5.0 * 6.0) / 6.0).floor();
+            // Two even rows of six, or one of twelve where they fit.
+            let many = if ui.available_width() >= 960.0 { 12 } else { 6 };
+            let width = ((ui.available_width() - (many - 1) as f32 * 6.0) / many as f32).floor();
             egui::Grid::new("pixels").spacing([6.0, 6.0]).show(ui, |ui| {
                 for (i, (p, tex)) in tiles.into_iter().enumerate() {
-                    if i == 6 {
+                    if i > 0 && i % many == 0 {
                         ui.end_row();
                     }
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 84.0), egui::Sense::click());
@@ -842,8 +899,7 @@ impl DeckApp {
         let mut show_guide = false;
         let projects = projects(&self.settings, snap);
         let s = &mut self.settings;
-        let switch = |ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str| row_beside(ui, 56.0, title, sub, |ui| check(ui, value, "").changed());
-        ui.columns(2, |cols| {
+        beside(ui, 2, |cols| {
             card(&mut cols[0], |ui| {
                 section_title(ui, tr(lang, "세션 목록", "Session list"));
                 changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
@@ -952,6 +1008,18 @@ impl DeckApp {
                 if let Some(e) = &send_error {
                     ui.label(RichText::new(e).size(13.0).color(hues().err));
                 }
+                ui.add_space(8.0);
+                changed |= switch(ui, &mut s.chats_beside, tr(lang, "새 대화를 DotCrew 안에서 열기", "Run new chats inside DotCrew"), tr(
+                    lang,
+                    "대화 옆 터미널에서 켜져요. DotCrew를 종료하거나 업데이트하면 함께 꺼지고, 이어서 하기로 다시 열어요. 끄면 쓰던 터미널 창이 열려요",
+                    "They run in the terminal beside the chat. They stop when DotCrew quits or updates, and Go on opens them again. Switch it off to use a terminal window of its own",
+                ));
+                ui.add_space(8.0);
+                changed |= switch(ui, &mut s.links_beside, tr(lang, "대화의 링크를 옆에 열기", "Open links beside the chat"), tr(
+                    lang,
+                    here("대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. ⌘를 누른 채 누르면 쓰던 브라우저에서 열려요", "대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. Ctrl을 누른 채 누르면 쓰던 브라우저에서 열려요"),
+                    here("Links in a chat open in the browser beside it. Hold ⌘ to open one in your own browser", "Links in a chat open in the browser beside it. Hold Ctrl to open one in your own browser"),
+                ));
             });
             cols[0].add_space(10.0);
             card(&mut cols[0], |ui| {
@@ -1113,6 +1181,41 @@ impl DeckApp {
         }
         if changed {
             self.save_settings();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, Event, PointerButton, Pos2, Rect};
+
+    #[test]
+    fn a_click_anywhere_in_the_row_switches_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut on = false;
+        let mut step = |events: Vec<Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 200.0))), events, ..Default::default() };
+            let mut changed = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| changed = switch(ui, &mut on, "Seasons", "Snow outside of the window"));
+            });
+            out.textures_delta.clear();
+            (changed, on)
+        };
+        let press = |at: Pos2, pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        step(vec![]);
+        let mut wanted = false;
+        // The words, the empty middle, and the box itself: each of them switches it once.
+        for x in [30.0, 300.0, 480.0] {
+            let at = pos2(x, 28.0);
+            step(vec![Event::PointerMoved(at)]);
+            step(vec![]);
+            step(vec![press(at, true)]);
+            wanted = !wanted;
+            assert_eq!(step(vec![press(at, false)]), (true, wanted), "at {x}");
+            assert_eq!(step(vec![]), (false, wanted));
         }
     }
 }

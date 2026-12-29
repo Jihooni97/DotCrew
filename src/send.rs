@@ -5,6 +5,7 @@
 //! the session takes away and submits as the person's own words. If a turn runs, that waits until it is over.
 
 use crate::settings::data_dir;
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -24,8 +25,19 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(15);
 const BEGUN_FOR: Duration = Duration::from_secs(5);
 /// Nobody has looked for this long: the computer has slept, and so have the sessions.
 const SLEPT: Duration = Duration::from_secs(40);
+/// A session waits a little longer than this for what became of its page.
+const PAGE_WITHIN: Duration = Duration::from_secs(9);
+/// Nobody waits for a page any more that was asked for so long ago.
+const PAGE_OLD: u64 = 13_000;
+/// How often a session hears that somebody looks at its chat. It believes that for three times as long.
+const TELL_EVERY: Duration = Duration::from_secs(4);
+/// Words that have not grown for so long are in the transcript, or will never be complete. Milliseconds.
+const LIVE_FOR: u64 = 15_000;
+/// Pictures from the clipboard that were given to a session.
+const PASTED_FOR: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Leftovers of sessions that are long gone.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
+const MOST_FILES: usize = 20;
 pub const LONGEST: usize = 20_000;
 /// Lets a session know the mod that was open before it came. In a terminal and in the Claude app alike.
 pub const CONNECT: &str = "/reload-plugins";
@@ -183,6 +195,91 @@ pub struct Message {
     from: u64,
     /// It stood in the line of the session, and goes back there if it is refused.
     in_line: bool,
+    /// For the turn that runs, and not after it.
+    pub now: bool,
+}
+
+/// A session that takes words.
+#[derive(Clone, Debug, Default)]
+struct Here {
+    folder: String,
+    /// What its mod can do, word by word. Empty for one from before 0.1.35, until the session loads the new one.
+    able: String,
+}
+
+impl Here {
+    fn of(text: &str) -> Here {
+        let (folder, able) = text.split_once('\n').unwrap_or((text, ""));
+        Here { folder: folder.into(), able: able.into() }
+    }
+}
+
+/// Something that a session does when it hears "/" and this name.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct Command {
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+}
+
+/// The name in "/name and more".
+pub fn command_in(text: &str) -> Option<&str> {
+    text.trim().strip_prefix('/')?.split_whitespace().next()
+}
+
+/// When a turn of this session was ended from here. Its transcript does not tell.
+pub fn stopped_at(id: &str) -> Option<DateTime<Utc>> {
+    let text = std::fs::read_to_string(words_folder().join(format!("{id}.stopped"))).ok()?;
+    DateTime::from_timestamp_millis(text.trim().parse().ok()?)
+}
+
+fn millis() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+/// The words that the agent is writing, as its session tells them while somebody looks at the chat.
+pub struct Live {
+    folder: PathBuf,
+    id: String,
+    told: Option<Instant>,
+    /// The session has the mod.
+    is_here: bool,
+}
+
+impl Live {
+    pub fn of(key: &str) -> Option<Live> {
+        Some(Live { folder: words_folder(), id: id_of(key)?.into(), told: None, is_here: false })
+    }
+
+    fn file(&self, kind: &str) -> PathBuf {
+        self.folder.join(format!("{}.{kind}", self.id))
+    }
+
+    /// Says from time to time that somebody looks, and returns what is being written.
+    pub fn look(&mut self) -> Option<String> {
+        if self.told.is_none_or(|at| at.elapsed() > TELL_EVERY) {
+            self.told = Some(Instant::now());
+            // Without the mod, or once it is switched off, writing would only leave files behind.
+            self.is_here = self.file("here").exists();
+            if self.is_here {
+                let _ = crate::ask::put(&self.file("watch"), &millis().to_string());
+            }
+        }
+        if !self.is_here {
+            return None;
+        }
+        let v: Value = serde_json::from_slice(&std::fs::read(self.file("live")).ok()?).ok()?;
+        let is_new = millis().saturating_sub(v.get("at")?.as_u64()?) < LIVE_FOR;
+        v.get("text")?.as_str().filter(|t| is_new && !t.trim().is_empty()).map(String::from)
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        for kind in ["watch", "live"] {
+            let _ = std::fs::remove_file(self.file(kind));
+        }
+    }
 }
 
 impl Message {
@@ -192,12 +289,68 @@ impl Message {
     }
 }
 
+/// A session wants to show the person a page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wish {
+    /// The name of the session.
+    pub session: String,
+    pub url: String,
+    id: String,
+    since: Instant,
+}
+
+/// What became of a page that a session has asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Shown,
+    Loading,
+    /// The person is not looking at the chat now.
+    Later,
+    /// No server answers there.
+    Silent,
+    Trouble,
+    Wrong,
+    /// The list does not have this session.
+    Unknown,
+}
+
+impl Shown {
+    fn word(self) -> &'static str {
+        match self {
+            Shown::Shown => "shown",
+            Shown::Loading => "loading",
+            Shown::Later => "later",
+            Shown::Silent => "silent",
+            Shown::Trouble => "trouble",
+            Shown::Wrong => "wrong",
+            Shown::Unknown => "unknown",
+        }
+    }
+}
+
+impl Wish {
+    pub fn age(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// The session is about to give up.
+    pub fn is_late(&self) -> bool {
+        self.since.elapsed() > PAGE_WITHIN
+    }
+}
+
 /// What is written and what is on its way, by session.
 #[derive(Default)]
 pub struct Outbox {
     folder: PathBuf,
     /// The sessions that take words, and their folders.
-    here: HashMap<String, String>,
+    here: HashMap<String, Here>,
+    /// The commands of the sessions whose chats were open, and when they told them.
+    commands: HashMap<String, (Option<SystemTime>, Vec<Command>)>,
+    /// Files and pictures that go with the draft.
+    pub files: HashMap<String, Vec<PathBuf>>,
+    /// Pages that sessions want to show.
+    pub wishes: Vec<Wish>,
     /// A new session is on its way: look often.
     pub expects: bool,
     pub drafts: HashMap<String, String>,
@@ -226,7 +379,12 @@ impl Outbox {
     fn tidy_up(&self) {
         for entry in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > KEPT_FOR);
-            if old || entry.path().extension().is_none_or(|e| e != "here") {
+            if old || entry.path().extension().is_none_or(|e| e != "here" && e != "stopped" && e != "commands") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        for entry in std::fs::read_dir(pasted_folder()).into_iter().flatten().flatten() {
+            if entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > PASTED_FOR) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -239,6 +397,24 @@ impl Outbox {
     /// Whether this session takes words.
     pub fn is_here(&self, key: &str) -> bool {
         id_of(key).is_some_and(|id| self.here.contains_key(id))
+    }
+
+    /// Whether the mod of this session can do that: "stop", "now", "live" or "commands".
+    pub fn can(&self, key: &str, what: &str) -> bool {
+        id_of(key).and_then(|id| self.here.get(id)).is_some_and(|h| h.able.split(' ').any(|a| a == what))
+    }
+
+    /// The commands of this session. Empty until its chat was open for a moment.
+    pub fn commands(&self, key: &str) -> &[Command] {
+        id_of(key).and_then(|id| self.commands.get(id)).map_or(&[], |(_, all)| all)
+    }
+
+    /// Ends the turn that runs.
+    pub fn stop(&mut self, key: &str) {
+        let Some(id) = id_of(key).filter(|_| self.can(key, "stop")) else { return };
+        if let Err(e) = crate::ask::put(&self.file(id, "stop"), &json!({"at": millis()}).to_string()) {
+            eprintln!("stop: {e}");
+        }
     }
 
     /// Right after the computer has slept nobody knows yet which sessions are still open.
@@ -255,7 +431,7 @@ impl Outbox {
     pub fn newcomer(&self, before: &HashSet<String>, folder: &str) -> Option<String> {
         let real = |f: &str| std::fs::canonicalize(f).unwrap_or_else(|_| f.into());
         let wanted = real(folder);
-        self.here.iter().find(|(id, at)| !before.contains(*id) && !at.is_empty() && real(at) == wanted).map(|(id, _)| id.clone())
+        self.here.iter().find(|(id, h)| !before.contains(*id) && !h.folder.is_empty() && real(&h.folder) == wanted).map(|(id, _)| id.clone())
     }
 
     /// The list knows this session under another name than the one that was made up for it.
@@ -269,17 +445,46 @@ impl Outbox {
         if let Some(w) = self.returned.remove(old) {
             self.returned.insert(new.into(), w);
         }
+        if let Some(f) = self.files.remove(old) {
+            self.files.insert(new.into(), f);
+        }
     }
 
-    /// What keeps these words from being sent.
-    pub fn trouble(text: &str) -> Option<Trouble> {
+    /// What keeps these words from being sent to this session.
+    pub fn trouble(&self, key: &str, text: &str) -> Option<Trouble> {
         let text = text.trim();
         if text.is_empty() {
             Some(Trouble::Empty)
-        } else if text.starts_with('/') {
+        } else if text.starts_with('/') && !self.knows(key, text) {
             Some(Trouble::Command)
         } else {
             None
+        }
+    }
+
+    /// A command that this session can run from here.
+    fn knows(&self, key: &str, text: &str) -> bool {
+        command_in(text).is_some_and(|name| self.commands(key).iter().any(|c| c.name == name))
+    }
+
+    /// The files go into the draft, one path a line. The agent opens them there.
+    pub fn pack(&mut self, key: &str, head: &str) {
+        let files = self.files.remove(key).unwrap_or_default();
+        if files.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+        let draft = self.drafts.entry(key.into()).or_default();
+        *draft = format!("{}\n\n{head}\n{}", draft.trim_end(), paths.join("\n")).trim_start().into();
+    }
+
+    /// Adds files to the draft, each only once.
+    pub fn attach(&mut self, key: &str, files: impl IntoIterator<Item = PathBuf>) {
+        let all = self.files.entry(key.into()).or_default();
+        for file in files {
+            if !all.contains(&file) && all.len() < MOST_FILES {
+                all.push(file);
+            }
         }
     }
 
@@ -291,7 +496,13 @@ impl Outbox {
     /// Sends the draft of this session.
     pub fn send(&mut self, key: &str) {
         let Some(draft) = self.drafts.get(key).cloned() else { return };
-        self.post(key, &draft, false);
+        self.post(key, &draft, false, false);
+    }
+
+    /// Sends the draft into the turn that runs.
+    pub fn send_now(&mut self, key: &str) {
+        let Some(draft) = self.drafts.get(key).cloned().filter(|_| self.can(key, "now")) else { return };
+        self.post(key, &draft, false, true);
     }
 
     /// When something was sent to this session last, in milliseconds.
@@ -306,12 +517,12 @@ impl Outbox {
 
     /// Sends the next one of a line. The draft stays as it is.
     pub fn send_next(&mut self, key: &str, text: &str) {
-        self.post(key, text, true);
+        self.post(key, text, true, false);
     }
 
-    fn post(&mut self, key: &str, text: &str, in_line: bool) {
+    fn post(&mut self, key: &str, text: &str, in_line: bool, now: bool) {
         let id = id_of(key).map(String::from).filter(|id| self.here.contains_key(id));
-        let Some(id) = id.filter(|_| !self.waits(key) && Outbox::trouble(text).is_none()) else {
+        let Some(id) = id.filter(|_| !self.waits(key) && self.trouble(key, text).is_none()) else {
             if in_line {
                 self.to_line.push((key.into(), text.into(), Some(Why::NotTaken)));
             }
@@ -319,18 +530,22 @@ impl Outbox {
         };
         let text: String = text.trim().chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
         self.count += 1;
-        let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let at = millis();
+        let command = text.starts_with('/');
         let from = std::fs::metadata(key).map_or(0, |m| m.len());
-        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from, in_line };
+        let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from, in_line, now };
         self.returned.remove(key);
         let _ = std::fs::remove_file(self.file(&id, "state"));
-        let content = json!({"id": message.id, "at": at, "text": message.text}).to_string();
+        let content = json!({"id": message.id, "at": at, "text": message.text, "now": now, "command": command}).to_string();
         match crate::ask::put(&self.file(&id, "json"), &content) {
             Ok(()) => {
                 if !in_line {
                     self.drafts.remove(key);
                 }
-                self.sent_at.insert(key.into(), at as i64);
+                // The line waits for a turn that began after this. These two may begin none.
+                if !now && !command {
+                    self.sent_at.insert(key.into(), at as i64);
+                }
                 self.sent.insert(key.into(), message);
             }
             Err(e) if in_line => self.to_line.push((key.into(), message.text, Some(Why::Other(e.to_string())))),
@@ -370,7 +585,7 @@ impl Outbox {
 
     /// Something is on its way, so it is worth to look often.
     pub fn is_busy(&self) -> bool {
-        !self.sent.is_empty() || self.expects
+        !self.sent.is_empty() || !self.wishes.is_empty() || self.expects
     }
 
     /// Looks who is there and what became of the words.
@@ -385,17 +600,42 @@ impl Outbox {
             self.woke = Some(Instant::now());
         }
         self.here.clear();
+        let mut listed = Vec::new();
         for entry in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
+            if let Some(session) = name.to_str().and_then(|n| n.strip_suffix(".page")) {
+                self.wishes.extend(wish(&entry.path(), session));
+                continue;
+            }
+            if let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".commands")) {
+                listed.push((id.to_string(), entry.path(), entry.metadata().and_then(|m| m.modified()).ok()));
+                continue;
+            }
             let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".here")) else { continue };
             // A clock that was set back must not hide a session.
             let fresh = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |age| age < HERE_FOR));
             if fresh {
-                self.here.insert(id.into(), std::fs::read_to_string(entry.path()).unwrap_or_default());
+                self.here.insert(id.into(), Here::of(&std::fs::read_to_string(entry.path()).unwrap_or_default()));
+            }
+        }
+        for (id, file, at) in listed {
+            if self.commands.get(&id).is_none_or(|(known, _)| *known != at) {
+                if let Some(all) = std::fs::read(&file).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
+                    self.commands.insert(id, (at, all));
+                }
             }
         }
         for key in self.sent.keys().cloned().collect::<Vec<_>>() {
             self.follow(&key);
+        }
+    }
+
+    /// Tells the session what became of its page.
+    pub fn answer(&self, wish: &Wish, shown: Shown, title: &str) {
+        let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+        let content = json!({"id": wish.id, "state": shown.word(), "title": title}).to_string();
+        if let Err(e) = crate::ask::put(&self.file(&wish.session, "opened"), &content) {
+            eprintln!("page: {e}");
         }
     }
 
@@ -445,13 +685,13 @@ impl Outbox {
     /// connected yet.
     #[cfg(debug_assertions)]
     pub fn demo(which: usize, keys: &[String], ko: bool) -> Outbox {
-        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), String::new())).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
+        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), Here { folder: String::new(), able: "stop now live commands".into() })).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
         let text = if ko { "좋아. 이제 환불 화면에도 같은 테스트를 추가하고, 다 통과하면 바뀐 점을 짧게 정리해 줘." } else { "Good. Now add the same tests for the refund page, and when they all pass, sum up briefly what has changed." };
         for key in keys {
             match which {
                 5 => outbox.here.clear(),
                 2 => drop(outbox.drafts.insert(key.clone(), text.into())),
-                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0, in_line: false })),
+                3 => drop(outbox.sent.insert(key.clone(), Message { id: String::new(), text: text.into(), step: Step::Taken, since: Instant::now(), from: 0, in_line: false, now: false })),
                 4 => {
                     outbox.drafts.insert(key.clone(), text.into());
                     outbox.returned.insert(key.clone(), Why::Stopped);
@@ -459,14 +699,53 @@ impl Outbox {
                 _ => {}
             }
         }
+        let about = |ko_text: &str, en: &str| if ko { ko_text.to_string() } else { en.to_string() };
+        let all = vec![
+            Command { name: "compact".into(), about: about("지금까지의 대화를 요약하고 이어 가요", "Sum up what was said and go on") },
+            Command { name: "code-review".into(), about: about("바뀐 코드를 살펴봐요", "Review the changes") },
+            Command { name: "commit".into(), about: about("바뀐 파일을 커밋해요", "Commit the changed files") },
+        ];
+        if let Ok(draft) = std::env::var("DOTCREW_DRAFT") {
+            keys.iter().for_each(|k| drop(outbox.drafts.insert(k.clone(), draft.clone())));
+        }
+        outbox.commands = outbox.here.keys().map(|id| (id.clone(), (None, all.clone()))).collect();
         outbox
     }
+}
+
+fn pasted_folder() -> PathBuf {
+    data_dir().join("pasted")
+}
+
+/// Keeps a picture from the clipboard in a file, because a session takes nothing but text.
+pub fn keep_picture(size: [usize; 2], rgba: &[u8]) -> Result<PathBuf, String> {
+    keep_picture_in(&pasted_folder(), size, rgba)
+}
+
+fn keep_picture_in(folder: &Path, size: [usize; 2], rgba: &[u8]) -> Result<PathBuf, String> {
+    private_folder(folder).map_err(|e| e.to_string())?;
+    let name = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    let file = (1..).map(|n| folder.join(format!("{name}-{n}.png"))).find(|f| !f.exists()).ok_or("no name is free")?;
+    image::save_buffer(&file, rgba, size[0] as u32, size[1] as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+/// Takes away what a session has written about a page. Nothing if nobody waits for it any more.
+fn wish(file: &Path, session: &str) -> Option<Wish> {
+    let text = std::fs::read(file).ok();
+    let _ = std::fs::remove_file(file);
+    let v: Value = serde_json::from_slice(&text?).ok()?;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as u64;
+    if now.saturating_sub(v.get("at")?.as_u64()?) > PAGE_OLD {
+        return None;
+    }
+    Some(Wish { session: session.into(), url: v.get("url")?.as_str()?.into(), id: v.get("id")?.as_str()?.into(), since: Instant::now() })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
     Empty,
-    /// Claude Code takes commands only from its own prompt.
+    /// This session does not run that command from here.
     Command,
 }
 
@@ -649,9 +928,10 @@ mod tests {
 
     #[test]
     fn only_words_for_a_session_that_is_there() {
-        assert_eq!(Outbox::trouble(" \n"), Some(Trouble::Empty));
-        assert_eq!(Outbox::trouble(" /clear"), Some(Trouble::Command));
-        assert_eq!(Outbox::trouble("fix src/a.rs"), None);
+        let o = Outbox::default();
+        assert_eq!(o.trouble(KEY, " \n"), Some(Trouble::Empty));
+        assert_eq!(o.trouble(KEY, " /clear"), Some(Trouble::Command));
+        assert_eq!(o.trouble(KEY, "fix src/a.rs"), None);
         assert_eq!(id_of("C:/x/3a8b-01.jsonl"), Some("3a8b-01"));
         assert_eq!(id_of("/x/..jsonl"), None);
         let mut o = outbox("gone");
@@ -660,6 +940,120 @@ mod tests {
         o.drafts.insert(KEY.into(), "hello".into());
         o.send(KEY);
         assert!(!o.is_here(KEY) && o.sent.is_empty() && o.drafts[KEY] == "hello");
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn a_session_shows_a_page() {
+        let mut o = outbox("page");
+        let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let ask = |o: &Outbox, at: u64| std::fs::write(o.file("3a8b-01", "page"), json!({"id": "w1", "at": at, "url": "localhost:3000"}).to_string()).unwrap();
+        ask(&o, at - PAGE_OLD * 2);
+        look(&mut o);
+        assert!(o.wishes.is_empty() && !o.file("3a8b-01", "page").exists(), "nobody waits for it any more");
+        ask(&o, at);
+        look(&mut o);
+        look(&mut o);
+        assert_eq!(o.wishes.len(), 1, "once");
+        assert!(o.is_busy() && !o.wishes[0].is_late());
+        let wish = o.wishes.pop().unwrap();
+        assert_eq!((wish.session.as_str(), wish.url.as_str()), ("3a8b-01", "localhost:3000"));
+        o.answer(&wish, Shown::Shown, "My\u{7} page");
+        let v: Value = serde_json::from_slice(&std::fs::read(o.file("3a8b-01", "opened")).unwrap()).unwrap();
+        assert_eq!(v, json!({"id": "w1", "state": "shown", "title": "My page"}));
+        // Every answer has its words in the script.
+        for s in [Shown::Shown, Shown::Loading, Shown::Later, Shown::Silent, Shown::Trouble, Shown::Wrong, Shown::Unknown] {
+            assert!(SCRIPT.contains(&format!("\n  {}: '", s.word())), "{s:?}");
+        }
+        std::fs::write(o.file("3a8b-01", "page"), "no json").unwrap();
+        look(&mut o);
+        assert!(o.wishes.is_empty() && !o.file("3a8b-01", "page").exists());
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    /// What the mod writes about itself and its commands.
+    fn able(o: &mut Outbox) {
+        std::fs::write(o.file("3a8b-01", "here"), "/work\nstop now live commands").unwrap();
+        std::fs::write(o.file("3a8b-01", "commands"), r#"[{"name":"compact","about":"Sums up"},{"name":"greet"}]"#).unwrap();
+        look(o);
+    }
+
+    #[test]
+    fn a_session_with_an_older_mod_can_do_less() {
+        let mut o = outbox("able");
+        assert!(o.is_here(KEY) && !o.can(KEY, "stop"));
+        o.stop(KEY);
+        o.drafts.insert(KEY.into(), "at once".into());
+        o.send_now(KEY);
+        assert!(!o.file("3a8b-01", "stop").exists() && o.sent.is_empty() && o.drafts[KEY] == "at once");
+        able(&mut o);
+        assert!(o.can(KEY, "stop") && o.can(KEY, "now") && !o.can(KEY, "sto"));
+        assert_eq!(o.newcomer(&HashSet::new(), "/work").as_deref(), Some("3a8b-01"));
+        o.stop(KEY);
+        assert!(o.file("3a8b-01", "stop").exists());
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn words_for_the_turn_that_runs_do_not_hold_up_the_line() {
+        let mut o = outbox("now");
+        able(&mut o);
+        o.drafts.insert(KEY.into(), "at once".into());
+        o.send_now(KEY);
+        let v: Value = serde_json::from_slice(&std::fs::read(o.file("3a8b-01", "json")).unwrap()).unwrap();
+        assert!(v["now"] == true && v["command"] == false && o.sent[KEY].now && o.sent_at(KEY).is_none());
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn only_commands_that_the_session_has_told_are_sent() {
+        let mut o = outbox("commands");
+        assert_eq!(o.trouble(KEY, "/compact"), Some(Trouble::Command));
+        able(&mut o);
+        assert_eq!((o.trouble(KEY, " /compact now"), o.trouble(KEY, "/comp"), o.trouble(KEY, "/usage")), (None, Some(Trouble::Command), Some(Trouble::Command)));
+        o.drafts.insert(KEY.into(), "/greet Bob".into());
+        o.send(KEY);
+        let v: Value = serde_json::from_slice(&std::fs::read(o.file("3a8b-01", "json")).unwrap()).unwrap();
+        assert!(v["command"] == true && v["text"] == "/greet Bob");
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn files_go_along_as_their_paths() {
+        let mut o = Outbox::default();
+        o.attach(KEY, ["/a/one.png".into(), "/a/two.pdf".into(), "/a/one.png".into()]);
+        o.drafts.insert(KEY.into(), "Look at this ".into());
+        o.pack(KEY, "Attached:");
+        o.pack(KEY, "Attached:");
+        assert_eq!(o.drafts[KEY], "Look at this\n\nAttached:\n/a/one.png\n/a/two.pdf");
+        o.drafts.clear();
+        o.attach(KEY, ["/a/one.png".into()]);
+        o.pack(KEY, "Attached:");
+        assert_eq!(o.drafts[KEY], "Attached:\n/a/one.png");
+    }
+
+    #[test]
+    fn a_picture_from_the_clipboard_becomes_a_file() {
+        let folder = place("pasted");
+        let rgba = [255, 0, 0, 255, 0, 0, 255, 128];
+        let (one, two) = (keep_picture_in(&folder, [2, 1], &rgba).unwrap(), keep_picture_in(&folder, [2, 1], &rgba).unwrap());
+        assert!(one != two && image::open(&one).unwrap().into_rgba8().into_raw() == rgba);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_being_written_is_only_for_a_while() {
+        let o = outbox("live");
+        let mut live = Live { folder: o.folder.clone(), id: "3a8b-01".into(), told: None, is_here: false };
+        let write = |at: u64| std::fs::write(o.file("3a8b-01", "live"), json!({"at": at, "text": "Hel"}).to_string()).unwrap();
+        assert_eq!(live.look(), None);
+        assert!(o.file("3a8b-01", "watch").exists());
+        write(millis());
+        assert_eq!(live.look().as_deref(), Some("Hel"));
+        write(millis() - LIVE_FOR);
+        assert_eq!(live.look(), None);
+        drop(live);
+        assert!(!o.file("3a8b-01", "watch").exists() && !o.file("3a8b-01", "live").exists());
         std::fs::remove_dir_all(&o.folder).unwrap();
     }
 

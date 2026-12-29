@@ -65,7 +65,7 @@ server.listen(0, '127.0.0.1', async () => {
   check(here, 'the session says that it is there');
   if (here) {
     const real = f => { try { return fs.realpathSync.native(f).toLowerCase(); } catch { return f; } };
-    check(real(fs.readFileSync(path.join(words, here), 'utf8')) === real(work), 'and in which folder');
+    check(real(fs.readFileSync(path.join(words, here), 'utf8').split('\n')[0]) === real(work), 'and in which folder');
     const session = here.replace('.here', ''), text = '첫 줄 "따옴표"\n둘째 줄 `C:\\work` %PATH%';
     await until(30, () => heard.length);
     await wait(2000);

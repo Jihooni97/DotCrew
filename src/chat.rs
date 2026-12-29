@@ -1,23 +1,26 @@
 //! The page on which the person talks with a session: everyone on the left, what was said on the right, and a field
 //! for the next words below. The agent runs where it was started, and this page reads and writes along with it.
 
-use crate::app::DeckApp;
+use crate::app::{DeckApp, Tab};
 use crate::crew::{self, Pose};
 use crate::icons::{self, icon_button, Icon};
 use crate::line::Halt;
 use crate::monitor::{fmt_ago, Agent, Session, Snapshot};
 use crate::past::Finding;
+use crate::pick::{Pick, Picked};
 use crate::reading;
 use crate::review::Review;
 use crate::search::{self, Wanted};
-use crate::send::{self, Outbox, Step};
+use crate::keep::{self, Keeping};
+use crate::send::{self, Step};
+use crate::side::Catch;
 use crate::services;
 use crate::settings::{tr, Lang, Settings};
-use crate::talk::{sum_up, Deed, Note, Open, Piece, What};
+use crate::talk::{sum_up, Deed, Note, Open, Piece, Talk, What};
 use crate::theme::*;
 use crate::todo::{self, Plan};
 use crate::turn::Status;
-use crate::ui::{bold, can_open, model_name, quiet_button, two_tones};
+use crate::ui::{column, bold, can_open, model_name, quiet_button, two_tones};
 use crate::voice::{After, Stage, Trouble, Voice};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -32,6 +35,11 @@ const MINE_LINES: usize = 14;
 const MINE_CHARS: usize = 1200;
 /// So long a new terminal needs at most, if there is no question in it.
 const STARTS_WITHIN: Duration = Duration::from_secs(12);
+
+/// The second Escape has to come this soon.
+const ESCAPE_WITHIN: Duration = Duration::from_secs(3);
+/// So many commands are shown at once.
+const COMMANDS: usize = 7;
 
 /// So long the button says that it has copied something.
 const COPIED_FOR: Duration = Duration::from_secs(3);
@@ -67,7 +75,7 @@ pub struct Chat {
     fresh: Option<Fresh>,
     ready_to_type: bool,
     /// A terminal was opened for a closed session, or could not be.
-    again: Option<(Instant, Option<String>)>,
+    again: Option<Again>,
     /// The command that connects a session was copied.
     copied: Option<Instant>,
     /// The person takes words away that were kept.
@@ -77,6 +85,8 @@ pub struct Chat {
     /// What the session has changed, and whether that is on the screen in place of the talk.
     pub review: Option<Review>,
     pub reviews: bool,
+    /// The file that this chat is saved in.
+    keeping: Option<Keeping>,
 }
 
 /// A place in what was said: the piece, how far down in it, and the words that were looked for.
@@ -90,17 +100,27 @@ pub struct Goal {
 
 /// A new conversation: first its folder is chosen, then a terminal opens.
 enum Fresh {
-    Choosing(Finding),
+    Choosing(Finding, Option<Pick>),
     Starting(Start),
 }
 
 struct Start {
     folder: String,
+    /// The terminal beside the chat that it runs in.
+    desk: Option<u32>,
     name: String,
     /// Who was there before, in the list and with the mod.
     keys: HashSet<String>,
     here: HashSet<String>,
     at: Instant,
+    trouble: Option<String>,
+}
+
+/// The person goes on with a session that was over.
+struct Again {
+    at: Instant,
+    /// Its terminal, if that stands beside the chat.
+    desk: Option<u32>,
     trouble: Option<String>,
 }
 
@@ -131,7 +151,13 @@ impl Chat {
             empties: false,
             review: None,
             reviews: false,
+            keeping: None,
         }
+    }
+
+    /// For a new conversation, which begins with its folder.
+    fn choosing(ctx: &egui::Context) -> Chat {
+        Chat { fresh: Some(Fresh::Choosing(Finding::start(false, false, ctx.clone()), None)), ..Chat::new("") }
     }
 
     pub fn to_the_end(&mut self) {
@@ -195,13 +221,22 @@ pub fn demo() -> Option<Chat> {
     let mut chat = Chat::new(key.trim_end_matches('+'));
     #[cfg(debug_assertions)]
     if key == "new" {
-        chat.fresh = Some(Fresh::Choosing(crate::past::demo(std::env::var("DOTCREW_LANG").is_ok_and(|l| l == "ko"))));
+        chat.fresh = Some(Fresh::Choosing(crate::past::demo(std::env::var("DOTCREW_LANG").is_ok_and(|l| l == "ko")), None));
+    }
+    #[cfg(debug_assertions)]
+    if key == "started" {
+        let start = Start { folder: "/".into(), desk: Some(1), name: "mobile-app".into(), keys: HashSet::new(), here: HashSet::new(), at: Instant::now(), trouble: None };
+        chat = Chat { fresh: Some(Fresh::Starting(start)), ..Chat::new("") };
     }
     // A place in the sample, and what was looked for: "3 refund".
     if let Some((id, words)) = std::env::var("DOTCREW_GOAL").ok().as_deref().and_then(|g| g.split_once(' ')) {
         chat.goal = Some(Goal { id: id.parse().unwrap_or(0), down: 0.5, wanted: Wanted::new(words), call: None });
     }
     chat.reviews = std::env::var_os("DOTCREW_EDITS").is_some();
+    #[cfg(debug_assertions)]
+    {
+        chat.keeping = std::env::var_os("DOTCREW_KEPT").map(|_| Keeping::demo());
+    }
     if key.ends_with('+') {
         chat.full.extend(0..100);
         chat.about = true;
@@ -254,6 +289,19 @@ fn saying(ui: &mut Ui, text: &str, trims: bool, enabled: bool) -> egui::Response
     ui.painter().galley(at, words, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// The sessions as they stand in the list of the chats.
+fn in_order(snap: &Snapshot) -> impl Iterator<Item = &Session> {
+    let of = |f: fn(&Session) -> bool| snap.sessions.iter().filter(move |s| f(s));
+    of(|s| s.status.needs_you()).chain(of(|s| s.status == Status::Working)).chain(of(|s| s.status == Status::Done)).chain(of(|s| s.status == Status::Resting))
+}
+
+/// The commands that fit what was written behind the "/". Those that begin with it come first.
+fn that_fit<'a>(all: &'a [send::Command], draft: &str) -> Vec<&'a send::Command> {
+    let Some(name) = draft.strip_prefix('/').filter(|n| !n.contains(char::is_whitespace)).map(str::to_lowercase) else { return vec![] };
+    let (first, second): (Vec<_>, Vec<_>) = all.iter().filter(|c| c.name.to_lowercase().contains(&name)).partition(|c| c.name.to_lowercase().starts_with(&name));
+    first.into_iter().chain(second).collect()
 }
 
 /// "오늘", "어제", "12월 24일 목요일"
@@ -380,8 +428,7 @@ fn piece(ui: &mut Ui, look: &Look, piece: &Piece, first: bool, is_full: bool) ->
     }
     let inside = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
         Frame::NONE.inner_margin(Margin { left: INWARD as i8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
-            // Lines that are not too long to read.
-            ui.set_width((look.width - INWARD).min(720.0));
+            ui.set_width(look.width - INWARD);
             add(ui);
         });
     };
@@ -450,6 +497,12 @@ fn to_end(ui: &mut Ui, area: Rect, asks: bool, news: bool, lang: Lang) -> bool {
 
 /// The least a list beside a chat needs, and the least that stays for what is next to it.
 const SIDE: f32 = 180.0;
+/// The widest that a talk and the field below it get. Longer lines are hard to read.
+const TALK: f32 = 800.0;
+/// Next to a talk there is room for the scroll bar.
+const TALK_SIDES: [f32; 2] = [0.0, 10.0];
+/// A row of the list this wide has room for the state next to the name.
+const ROOMY: f32 = 236.0;
 const BESIDE: f32 = 400.0;
 
 /// How wide the list is in a window with this much room: as it was pulled, or its own width when it never was.
@@ -551,8 +604,37 @@ impl DeckApp {
         }
     }
 
+    /// Nothing of the talk is on the screen any more.
+    pub fn leave_chat(&mut self) {
+        if let Some(chat) = self.chat.take() {
+            self.put_away(chat);
+        }
+    }
+
+    /// One that has just begun is not in the list yet, and its terminal would be out of reach.
+    fn put_away(&mut self, chat: Chat) {
+        if matches!(&chat.fresh, Some(Fresh::Starting(s)) if s.desk.is_some()) {
+            self.begun.push(chat);
+        }
+    }
+
+    /// Whether an agent for this folder starts beside the chat.
+    pub fn runs_beside(&self, folder: &str) -> bool {
+        self.settings.chats_beside && !crate::wsl::is_inside(folder)
+    }
+
+    /// Opens the chat of a session that is over, and goes on with it in a terminal beside it.
+    pub fn go_on_beside(&mut self, s: &Session, command: &str) {
+        self.open_chat(s);
+        let desk = self.side.run(crate::side::place_of(s), command);
+        if let Some(chat) = &mut self.chat {
+            chat.again = Some(Again { at: Instant::now(), desk: Some(desk), trouble: None });
+        }
+    }
+
     /// Opens the talk with a session.
     pub fn open_chat(&mut self, s: &Session) {
+        self.leave_chat();
         self.look_at(std::slice::from_ref(s));
         self.chat = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
     }
@@ -577,7 +659,12 @@ impl DeckApp {
                 last.status = Status::Resting;
             }
         }
+        self.outbox.expects = false;
         self.find_fresh(&mut chat, snap);
+        self.find_begun(snap);
+        if let Some(s) = chat.last.as_ref().filter(|s| chat.again.is_some() && s.open && self.outbox.is_here(&s.key)) {
+            chat.ready_to_type |= self.side.is_ready(crate::side::place_of(s));
+        }
         // Whoever reads along has seen the result.
         if chat.fresh.is_none() && ui.input(|i| i.focused) {
             if let Some(s) = chat.last.as_ref().filter(|s| s.unseen) {
@@ -593,26 +680,48 @@ impl DeckApp {
             }
         }
         let mut next = None;
-        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape)) && ui.memory(|m| m.focused().is_none());
+        // Escape first closes a menu and lets go of a tab.
+        let is_busy = egui::Popup::is_any_open(ui.ctx()) || self.side.is_pulled();
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape)) && ui.memory(|m| m.focused().is_none()) && !is_busy;
+        // While the agent works, it ends the turn, as in the terminal. The first one only says so, because work would be lost.
+        let works = chat.fresh.is_none() && chat.last.as_ref().is_some_and(|s| s.status == Status::Working && self.outbox.can(&s.key, "stop"));
+        if escape && works {
+            match self.escape.filter(|at| at.elapsed() < ESCAPE_WITHIN) {
+                Some(_) => self.stop_turn(&chat.key),
+                None => self.escape = Some(Instant::now()),
+            }
+            chat.ready_to_type = true;
+        }
+        let mut close = escape && !works;
         let whole = ui.max_rect();
         let wide = side_width(self.settings.list_width, whole.width(), (whole.width() * 0.3).clamp(210.0, 280.0));
-        let beside = chat.last.clone().filter(|_| chat.fresh.is_none());
         #[cfg(debug_assertions)]
-        if let Some(s) = &beside {
+        if let Some(s) = chat.last.as_ref().filter(|_| chat.fresh.is_none()) {
             self.demo_side(s, ui.ctx());
         }
-        let beside = beside.filter(|s| self.side.is_shown(s));
+        #[cfg(debug_assertions)]
+        if let Some(Fresh::Starting(start)) = chat.fresh.as_ref().filter(|_| self.shot_path.is_some()) {
+            if !self.side.is_shown(&start.folder) {
+                self.side.run(&start.folder, "claude");
+            }
+        }
+        let beside = match &chat.fresh {
+            Some(Fresh::Starting(start)) => start.desk.map(|_| start.folder.clone()),
+            Some(Fresh::Choosing(..)) => None,
+            None => chat.last.as_ref().map(|s| crate::side::place_of(s).to_string()),
+        };
+        let beside = beside.filter(|place| self.side.is_shown(place));
         let (list, right) = match &beside {
             Some(_) => crate::side::columns(whole.width(), wide, self.settings.right_width),
             None => (Some(wide), 0.0),
         };
-        if let Some(s) = &beside {
+        if let Some(place) = &beside {
             egui::Panel::right("beside")
                 .exact_size(right)
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::NONE.fill(hues().bg))
-                .show(ui, |ui| self.side_pane(ui, s));
+                .show(ui, |ui| self.side_pane(ui, place));
         }
         if let Some(wide) = list {
             egui::Panel::left("chats")
@@ -622,11 +731,21 @@ impl DeckApp {
                 .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 12, right: 10, top: 18, bottom: 16 }))
                 .show(ui, |ui| self.chat_list(ui, snap, &chat, &mut next, &mut close));
         }
-        crate::side::catch_pages(beside.is_some() || chat.fresh.is_none());
+        crate::side::catch_pages(match self.settings.links_beside {
+            _ if chat.fresh.is_some() => Catch::Nothing,
+            true if cfg!(windows) => Catch::All(self.t("옆에 열려요. Ctrl을 누른 채 누르면 쓰던 브라우저로", "Opens beside the chat. Hold Ctrl for your own browser")),
+            true => Catch::All(self.t("옆에 열려요. ⌘를 누른 채 누르면 쓰던 브라우저로", "Opens beside the chat. Hold ⌘ for your own browser")),
+            false => Catch::Here,
+        });
         egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 18, right: 22, top: 16, bottom: 16 })).show(ui, |ui| {
             match &mut chat.fresh {
-                Some(Fresh::Choosing(_)) => self.choose_folder(ui, snap, &mut chat),
-                Some(Fresh::Starting(_)) => self.starting(ui, &mut chat),
+                Some(Fresh::Choosing(..)) => column(ui, TALK_SIDES, TALK, |ui| self.choose_folder(ui, snap, &mut chat)),
+                Some(Fresh::Starting(_)) => {
+                    if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
+                        close = true;
+                    }
+                    column(ui, TALK_SIDES, TALK, |ui| self.starting(ui, &mut chat));
+                }
                 None => match chat.last.clone() {
                     Some(s) => {
                         if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
@@ -647,11 +766,14 @@ impl DeckApp {
         if let Some(wide) = list {
             self.pull_side(ui, whole, wide);
         }
-        self.beside = beside.filter(|_| next.is_none() && !close).map(|s| crate::side::place_of(&s).to_string());
+        self.beside = beside.filter(|_| next.is_none() && !close);
         // The menu bar can have closed or changed it in the meantime.
         if let Some(next) = next {
+            self.put_away(chat);
             self.chat = Some(next);
-        } else if !close {
+        } else if close {
+            self.put_away(chat);
+        } else {
             self.chat = Some(chat);
         }
     }
@@ -671,16 +793,14 @@ impl DeckApp {
             let label = RichText::new(self.t("새 대화", "New chat")).font(bold(13.0)).color(hues().text);
             let size = Vec2::new(ui.available_width(), 34.0);
             if ui.add_sized(size, egui::Button::new(label).fill(hues().control)).clicked() {
-                let finding = Finding::start(false, false, ui.ctx().clone());
-                *next = Some(Chat { fresh: Some(Fresh::Choosing(finding)), ..Chat::new("") });
+                *next = Some(Chat::choosing(ui.ctx()));
             }
             ui.add_space(6.0);
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("chats").auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    let of = |f: fn(&Session) -> bool| snap.sessions.iter().filter(move |s| f(s));
-                    let all = of(|s| s.status.needs_you()).chain(of(|s| s.status == Status::Working)).chain(of(|s| s.status == Status::Done)).chain(of(|s| s.status == Status::Resting));
-                    for s in all {
+                    self.begun_rows(ui, chat, next);
+                    for s in in_order(snap) {
                         if self.chat_row(ui, s, chat.fresh.is_none() && s.key == chat.key) && s.key != chat.key {
                             self.look_at(std::slice::from_ref(s));
                             *next = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
@@ -691,21 +811,59 @@ impl DeckApp {
         });
     }
 
-    fn chat_row(&mut self, ui: &mut Ui, s: &Session, selected: bool) -> bool {
-        let ko = self.ko();
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
-        if selected || resp.hovered() {
-            ui.painter().rect_filled(rect, 9.0, if selected { hues().card_hi } else { hues().card });
+    /// New chats that wait for their first words.
+    fn begun_rows(&mut self, ui: &mut Ui, chat: &Chat, next: &mut Option<Chat>) {
+        let row = |app: &DeckApp, ui: &mut Ui, start: &Start, selected: bool| {
+            let below = app.t("첫마디를 기다려요", "Waits for your first words");
+            app.list_row(ui, &start.name, (app.t("새 대화", "New chat"), hues().accent), below, Pose::Sit, false, selected)
+        };
+        if let Some(Fresh::Starting(start)) = &chat.fresh {
+            row(self, ui, start, true);
         }
-        let quiet = s.status == Status::Resting && !selected;
+        let mut clicked = None;
+        for (i, one) in self.begun.iter().enumerate() {
+            if let Some(Fresh::Starting(start)) = &one.fresh {
+                if ui.push_id(("begun", i), |ui| row(self, ui, start, false)).inner {
+                    clicked = Some(i);
+                }
+            }
+        }
+        if let Some(i) = clicked {
+            *next = Some(self.begun.remove(i));
+        }
+    }
+
+    fn chat_row(&self, ui: &mut Ui, s: &Session, selected: bool) -> bool {
         let pose = match s.status {
             Status::YourTurn => Pose::Wave,
             Status::Failed => Pose::Down,
             Status::Resting => Pose::Sleep,
             _ => Pose::Sit,
         };
+        let ago = fmt_ago(s.modified, self.ko());
+        let state = match s.status {
+            Status::YourTurn => (self.t("내 차례", "Your turn"), hues().fire_text),
+            Status::Failed => (self.t("에러", "Error"), hues().err),
+            Status::Working => (self.t("일하는 중", "At work"), hues().accent),
+            Status::Done if s.unseen => (self.t("새로 끝남", "New"), hues().accent),
+            _ => (ago.as_str(), hues().faint),
+        };
+        let below = match s.status {
+            Status::YourTurn | Status::Working if s.title.is_empty() => s.activity.clone(),
+            _ if s.title.is_empty() => crate::notify::plain_start(&s.last_text, 80),
+            _ => s.title.clone(),
+        };
+        self.list_row(ui, &s.project_name, state, &below, pose, s.status == Status::Resting && !selected, selected)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list_row(&self, ui: &mut Ui, name: &str, (state, color): (&str, Color32), below: &str, pose: Pose, quiet: bool, selected: bool) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
+        if selected || resp.hovered() {
+            ui.painter().rect_filled(rect, 9.0, if selected { hues().card_hi } else { hues().card });
+        }
         let figure = Rect::from_center_size(Pos2::new(rect.left() + 27.0, rect.center().y), Vec2::new(36.0, 26.0));
-        crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), figure, pose, if selected { hues().card_hi } else { hues().bg });
+        crew::figure(self.figure_of(name)).paint(ui.painter(), figure, pose, if selected { hues().card_hi } else { hues().bg });
         let put = |text: &str, font: FontId, color: Color32, at: Rect, align: Align2| {
             let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(at.width().max(0.0));
@@ -715,37 +873,59 @@ impl DeckApp {
             wide
         };
         let line = |top: f32| Rect::from_min_max(Pos2::new(rect.left() + 54.0, rect.top() + top), Pos2::new(rect.right() - 10.0, rect.top() + top + 18.0));
-        let (state, color) = match s.status {
-            Status::YourTurn => (self.t("내 차례", "Your turn").to_string(), hues().fire_text),
-            Status::Failed => (self.t("에러", "Error").to_string(), hues().err),
-            Status::Working => (self.t("일하는 중", "At work").to_string(), hues().accent),
-            Status::Done if s.unseen => (self.t("새로 끝남", "New").to_string(), hues().accent),
-            _ => (fmt_ago(s.modified, ko), hues().faint),
-        };
         let above = line(9.0);
-        let taken = put(&state, FontId::proportional(13.0), color, above, Align2::RIGHT_CENTER);
-        put(&s.project_name, bold(14.0), if quiet { hues().dim } else { hues().text }, above.with_max_x(above.right() - taken - 8.0), Align2::LEFT_CENTER);
-        let below = match s.status {
-            Status::YourTurn | Status::Working if s.title.is_empty() => s.activity.clone(),
-            _ if s.title.is_empty() => crate::notify::plain_start(&s.last_text, 80),
-            _ => s.title.clone(),
-        };
-        put(&below, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, line(30.0), Align2::LEFT_CENTER);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {below}, {state}", s.project_name)));
+        // In a narrow list the name needs all of its line, and the state begins the next one.
+        let roomy = rect.width() >= ROOMY;
+        let taken = if roomy { put(state, FontId::proportional(13.0), color, above, Align2::RIGHT_CENTER) } else { -8.0 };
+        put(name, bold(14.0), if quiet { hues().dim } else { hues().text }, above.with_max_x(above.right() - taken - 8.0), Align2::LEFT_CENTER);
+        let second = line(30.0);
+        let taken = if roomy { 0.0 } else { put(state, FontId::proportional(13.0), color, second, Align2::LEFT_CENTER) + 8.0 };
+        put(below, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, second.with_min_x(second.left() + taken), Align2::LEFT_CENTER);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {below}, {state}")));
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
     fn talk_with(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
         self.chat_head(ui, chat, s);
         if chat.about {
-            egui::ScrollArea::vertical().id_salt("about").max_height(ui.available_height() * 0.45).auto_shrink([false, true]).show(ui, |ui| self.session_facts(ui, s, INWARD as i8));
+            egui::ScrollArea::vertical().id_salt("about").max_height(ui.available_height() * 0.45).auto_shrink([false, true]).show(ui, |ui| column(ui, TALK_SIDES, TALK, |ui| {
+                self.session_facts(ui, s, INWARD as i8);
+                Frame::NONE.inner_margin(Margin { left: INWARD as i8, right: 12, top: 0, bottom: 12 }).show(ui, |ui| self.keep_chat(ui, chat, s));
+            }));
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
         }
         egui::Panel::bottom("words").resizable(false).show_separator_line(false).frame(Frame::NONE.fill(hues().bg).inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 })).show(ui, |ui| {
-            self.composer(ui, chat, s);
+            column(ui, TALK_SIDES, TALK, |ui| self.composer(ui, chat, s));
         });
         self.messages(ui, chat, s);
+    }
+
+    /// Saves the whole chat as a file, and says where it is.
+    fn keep_chat(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        let step = chat.keeping.as_ref().and_then(Keeping::step);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let rests = !matches!(step, Some(keep::Step::Asking | keep::Step::Writing));
+            if button(ui, self.t("대화 저장", "Save chat"), false, rests).on_hover_text(self.t("처음부터 끝까지 Markdown 파일로 저장해요", "Saves all of it as a Markdown file")).clicked() {
+                chat.keeping = Some(Keeping::start(s, self.settings.language, ui.ctx()));
+            }
+            match &step {
+                Some(keep::Step::Writing) => {
+                    ui.label(RichText::new(self.t("저장하는 중", "Saving")).size(13.0).color(hues().accent));
+                }
+                Some(keep::Step::Done(path)) => {
+                    ui.label(RichText::new(self.t("저장했어요", "Saved")).size(13.0).color(hues().accent)).on_hover_text(path.display().to_string());
+                    if quiet_button(ui, self.t("폴더에서 보기", "Show in folder")) {
+                        services::show_file(path.as_path());
+                    }
+                }
+                Some(keep::Step::Failed(why)) => {
+                    ui.add(Label::new(RichText::new(format!("{} {why}", self.t("저장하지 못했어요:", "Could not save it:"))).size(13.0).color(hues().err)).wrap());
+                }
+                Some(keep::Step::Asking) | None => {}
+            }
+        });
     }
 
     fn chat_head(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
@@ -757,7 +937,7 @@ impl DeckApp {
             let pose = if s.open { Pose::Sit } else { Pose::Sleep };
             crew::figure(self.figure_of(&s.project_name)).paint(ui.painter(), rect, pose, hues().bg);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                self.side_button(ui, s);
+                self.side_button(ui, crate::side::place_of(s));
                 if !narrow {
                     self.head_buttons(ui, chat, s);
                 }
@@ -829,7 +1009,7 @@ impl DeckApp {
         open.changed(s.modified);
         let talk = open.talk();
         let room = ui.available_height();
-        let look = Look { lang: self.settings.language, figure: self.figure_of(&s.project_name), width: ui.available_width() - 10.0, done: chat.done };
+        let look = Look { lang: self.settings.language, figure: self.figure_of(&s.project_name), width: (ui.available_width() - TALK_SIDES[1]).min(TALK), done: chat.done };
         if chat.heights.0 != look.width {
             chat.heights = (look.width, HashMap::new());
         }
@@ -857,9 +1037,8 @@ impl DeckApp {
         }
         let mut goal_at = None;
         let today = Local::now().date_naive();
-        let out = area.show(ui, |ui| {
-            ui.set_width(look.width);
-            ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let out = area.show(ui, |ui| column(ui, TALK_SIDES, TALK, |ui| {
             // A short talk stands at the bottom, next to the field.
             ui.add_space((room - chat.high).max(0.0));
             let top = ui.cursor().top();
@@ -933,10 +1112,10 @@ impl DeckApp {
                     ui.push_id(("under", p.id), |ui| under_answer(ui, &look, text, &clock(p.when)));
                 }
             }
-            self.now(ui, &look, s, &talk.pieces, &talk.plan);
+            self.now(ui, &look, s, &talk);
             ui.add_space(8.0);
             ui.cursor().top() - top
-        });
+        }));
         chat.high = out.inner;
         if longer {
             chat.start = talk.start;
@@ -971,20 +1150,35 @@ impl DeckApp {
     }
 
     /// Below what was said: what is on its way, what the agent does now, and what it asks.
-    fn now(&mut self, ui: &mut Ui, look: &Look, s: &Session, said: &[Piece], plan: &Plan) {
+    fn now(&mut self, ui: &mut Ui, look: &Look, s: &Session, talk: &Talk) {
+        let (said, plan) = (&talk.pieces, &talk.plan);
         let working = s.status == Status::Working;
         let doing = |app: &DeckApp, ui: &mut Ui| {
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 24.0), Sense::hover());
-                crew::figure(look.figure).paint(ui.painter(), rect, Pose::Sit, hues().bg);
+                // It already sits next to what it is writing.
+                if talk.live.is_none() {
+                    crew::figure(look.figure).paint(ui.painter(), rect, Pose::Sit, hues().bg);
+                }
                 // The step it is at stands below.
-                let words = app.state_text(s);
+                let words = if talk.live.is_some() { app.t("쓰는 중", "Writing").into() } else { app.state_text(s) };
                 let words = if plan.is_shown() && plan.at_work() == Some(&words) { crate::turn::thinking(app.ko()) } else { words };
                 ui.add(Label::new(RichText::new(words).size(14.0).color(hues().accent)).truncate());
             });
         };
+        if let Some(words) = &talk.live {
+            // As the piece that this is about to become.
+            let first = !matches!(said.last().map(|p| &p.what), Some(What::Agents(_) | What::Did(_)));
+            ui.add_space(if first { 18.0 } else { 8.0 });
+            let new = Piece { id: u64::MAX, when: None, what: What::Agents(words.clone()) };
+            ui.push_id("live", |ui| piece(ui, look, &new, first, false));
+        }
+        if !working && s.stopped && said.last().is_some_and(|p| !matches!(p.what, What::Note(Note::Stopped))) {
+            ui.add_space(10.0);
+            piece(ui, look, &Piece { id: u64::MAX - 1, when: None, what: What::Note(Note::Stopped) }, false, false);
+        }
         if working {
             doing(self, ui);
             if plan.is_shown() {
@@ -1019,6 +1213,7 @@ impl DeckApp {
         if let Some(message) = self.outbox.sent.get(&s.key).filter(|m| !is_said(m)) {
             let step = message.step;
             let text = match step {
+                Step::Taken if message.now => self.t("받았어요. 지금 하는 일에 곧 전해져요", "It has this. The agent hears it in a moment"),
                 Step::Sent => self.t("보내는 중", "Sending"),
                 Step::Begun => self.t("시작했어요", "It has begun"),
                 Step::Taken if s.status == Status::YourTurn => self.t("받았어요. 질문에 답하면 그다음에 시작해요", "It has this and begins once you have answered the question"),
@@ -1095,15 +1290,29 @@ impl DeckApp {
             let is_there = std::path::Path::new(&s.project_path).is_dir() && !id.is_empty();
             let label = self.t("이어서 하기", "Go on");
             // It takes a moment until it is there.
-            if let Some((_, trouble)) = chat.again.as_ref().filter(|(at, _)| at.elapsed() < STARTS_WITHIN) {
+            let place = crate::side::place_of(s).to_string();
+            if chat.again.as_ref().and_then(|a| a.desk).is_some_and(|desk| self.side.has_agent(&place, desk)) {
+                let below = self.t("옆 터미널에서 물어보는 게 있으면 거기에 답해 주세요", "If the terminal beside this asks something, please answer it there");
+                note(ui, self.t("Claude Code를 켜는 중이에요", "Starting Claude Code"), below, None);
+                return;
+            }
+            if let Some(Again { trouble, .. }) = chat.again.as_ref().filter(|a| a.desk.is_none() && a.at.elapsed() < STARTS_WITHIN) {
                 let text = if trouble.is_some() { self.t("터미널을 열지 못했어요", "Could not open a terminal") } else { self.t("터미널을 열었어요", "Opened a terminal") };
                 let below = trouble.as_deref().unwrap_or(self.t("Claude Code가 켜지면 여기서 이어서 말할 수 있어요", "Once Claude Code is ready, you can go on from here"));
                 note(ui, text, below, None);
                 return;
             }
-            if note(ui, self.t("닫힌 세션이에요", "This session is closed"), self.t("새 터미널에서 다시 열면 이어서 말할 수 있어요", "Open it again in a new terminal to go on with it"), is_there.then_some(label)) {
-                let trouble = services::run_in_terminal(&s.project_path, &format!("claude --resume {id}")).err();
-                chat.again = Some((Instant::now(), trouble.map(|e| e.to_string())));
+            let below = match self.settings.chats_beside {
+                true => self.t("다시 켜면 여기서 이어서 말할 수 있어요", "Start it again to go on with it here"),
+                false => self.t("새 터미널에서 다시 열면 이어서 말할 수 있어요", "Open it again in a new terminal to go on with it"),
+            };
+            if note(ui, self.t("닫힌 세션이에요", "This session is closed"), below, is_there.then_some(label)) {
+                let command = format!("claude --resume {id}");
+                let (desk, trouble) = match self.runs_beside(&place) {
+                    true => (Some(self.side.run(&place, &command)), None),
+                    false => (None, services::run_in_terminal(&place, &command).err().map(|e| e.to_string())),
+                };
+                chat.again = Some(Again { at: Instant::now(), desk, trouble });
             }
             return;
         }
@@ -1320,12 +1529,19 @@ impl DeckApp {
         let mut draft = self.outbox.drafts.get(key).cloned().unwrap_or_default();
         let id = ui.scope_id().with(("words", key));
         self.hears(ui.ctx(), key, id, &mut draft);
+        self.takes_files(ui, key, here && !crate::wsl::is_inside(key));
+        let picked = self.commands_above(ui, key, id, &mut draft);
+        if picked {
+            self.outbox.drafts.insert(key.into(), draft.clone());
+            *ready_to_type = true;
+        }
         // Taken out before the field sees it. What an input method hands over with the same key still gets there first.
-        let mut wanted = false;
+        let (mut wanted, mut at_once) = (false, false);
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|i| {
                 i.events.retain(|e| {
                     let sends = matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift && !modifiers.alt);
+                    at_once |= matches!(e, egui::Event::Key { modifiers, .. } if sends && modifiers.command);
                     wanted |= sends;
                     !sends
                 })
@@ -1337,7 +1553,13 @@ impl DeckApp {
         }
         let mut changed = false;
         let mut clicked = false;
-        let mut speaks = false;
+        let (mut speaks, mut clips, mut halts) = (false, false, false);
+        let works = status == Some(Status::Working);
+        let (can_stop, stops) = (works && self.outbox.can(key, "stop"), works && self.is_stopping(key));
+        let has_files = self.outbox.files.get(key).is_some_and(|f| !f.is_empty());
+        let is_empty = draft.trim().is_empty() && !has_files;
+        // Files alone are words enough.
+        let trouble = self.outbox.trouble(key, &draft).filter(|t| *t != send::Trouble::Empty || !has_files);
         let in_line = self.stands_in_line(key, status);
         // A new session is not known well enough for a line of its own.
         let waits = !in_line && self.outbox.waits(key) || self.lines.is_full(key);
@@ -1345,7 +1567,8 @@ impl DeckApp {
             ui.set_width(ui.available_width());
             let most = (ui.ctx().content_rect().height() * 0.3).max(80.0);
             let whole = ui.available_width();
-            let field = ui.allocate_ui(Vec2::new(whole - 86.0 - 36.0, 32.0), |ui| {
+            self.files_above(ui, key);
+            let field = ui.allocate_ui(Vec2::new(whole - 86.0 - 38.0 * 2.0, 32.0), |ui| {
                 ui.set_min_height(32.0);
                 egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
                     let hint = if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
@@ -1364,14 +1587,30 @@ impl DeckApp {
                 });
             });
             // Next to the last line, however many there are.
-            let ready = Outbox::trouble(&draft).is_none() && here && !waits;
+            let ready = trouble.is_none() && here && !waits;
             let row = field.response.rect;
             let at = Rect::from_min_size(Pos2::new(row.left() + whole - 78.0, row.bottom() - 32.0), Vec2::new(78.0, 32.0));
             let place = egui::UiBuilder::new().id_salt("send").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight));
             let ear = Rect::from_min_size(Pos2::new(at.left() - 38.0, at.top()), Vec2::splat(32.0));
             speaks = self.voice_button(&mut ui.new_child(egui::UiBuilder::new().id_salt("voice").max_rect(ear)), key);
-            clicked = button(&mut ui.new_child(place), if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }, true, ready).clicked();
+            let clip = &mut ui.new_child(egui::UiBuilder::new().id_salt("clip").max_rect(ear.translate(Vec2::new(-38.0, 0.0))));
+            clips = icon_button(clip, Icon::Clip, 20.0, hues().dim, false, self.t("파일 붙이기. 끌어다 놓거나 복사한 그림을 붙여넣어도 돼요", "Add files. You can also drop them here, or paste a picture")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+            let place = &mut ui.new_child(place);
+            if can_stop && is_empty {
+                let label = if stops { self.t("멈추는 중", "Stopping") } else { self.t("멈추기", "Stop") };
+                halts = button(place, label, false, !stops).on_hover_text(self.t("지금 하는 일을 멈춰요. Esc를 두 번 눌러도 돼요", "Ends what it does now. Pressing Esc twice does it too")).clicked();
+            } else {
+                clicked = button(place, if in_line { self.t("줄에 넣기", "Queue") } else { self.t("보내기", "Send") }, true, ready).clicked();
+            }
         });
+        if halts {
+            self.stop_turn(key);
+            *ready_to_type = true;
+        }
+        if clips && self.picking.is_none() {
+            let folder = self.folder_of(key);
+            self.picking = Some((key.into(), Pick::files(self.t("파일 붙이기", "Add files"), &folder, ui.ctx())));
+        }
         if speaks {
             self.speak(ui.ctx(), key, id, &draft);
         }
@@ -1386,19 +1625,32 @@ impl DeckApp {
                 self.outbox.drafts.insert(key.into(), draft.clone());
             }
         }
-        let trouble = Outbox::trouble(&draft);
+        let trouble = self.outbox.trouble(key, &draft).filter(|t| *t != send::Trouble::Empty || !has_files);
+        let can_now = works && self.outbox.can(key, "now") && here && !self.outbox.waits(key) && trouble.is_none() && !draft.trim().starts_with('/');
+        let is_old = here && !self.outbox.can(key, "stop") && send::id_of(key).is_some() && status.is_some();
+        let armed = works && self.escape.is_some_and(|at| at.elapsed() < ESCAPE_WITHIN);
+        if armed {
+            ui.ctx().request_repaint_after(ESCAPE_WITHIN);
+        }
         let voice = self.voice.as_ref().filter(|v| v.key == key).map(|v| v.stage);
         let deaf = self.voice_trouble.as_ref().filter(|(k, _)| k == key).map(|(_, t)| *t);
         let (text, color) = match trouble {
             _ if voice.is_some() => (self.voice_text(voice.unwrap_or(Stage::Ending)), hues().text),
             _ if deaf.is_some() => (self.deaf_text(deaf.unwrap_or(Trouble::Other)), hues().warn),
             _ if !here => (self.t("세션을 다시 열면 보낼 수 있어요", "Open the session again to send this"), hues().warn),
-            Some(send::Trouble::Command) => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), hues().warn),
+            _ if armed => (self.t("Esc를 한 번 더 누르면 하던 일을 멈춰요", "Press Esc once more to end what it does"), hues().accent),
+            _ if stops => (self.t("하던 일을 멈추고 있어요", "It is about to stop"), hues().dim),
+            Some(send::Trouble::Command) if self.outbox.commands(key).is_empty() => (self.t("/로 시작하는 명령은 세션이 열린 곳에서만 할 수 있어요", "Commands that start with / only work where the session is open"), hues().warn),
+            Some(send::Trouble::Command) if picked || !that_fit(self.outbox.commands(key), &draft).is_empty() => (self.t("↑↓로 고르고 Enter로 넣어요", "Choose with ↑↓ and take it with Enter"), hues().faint),
+            Some(send::Trouble::Command) => (self.t("이 명령은 세션이 열린 곳에서만 할 수 있어요", "This command only works where the session is open"), hues().warn),
             _ if self.lines.is_full(key) => (self.t("다음 할 일은 50개까지 넣을 수 있어요", "There is room for 50 tasks"), hues().warn),
             _ if waits => (self.t("앞에 보낸 말이 시작되면 또 보낼 수 있어요", "You can send this once your last words have begun"), hues().faint),
             _ if self.lines.waits(key) => (self.t("한도가 풀리면 차례대로 시작해요", "They begin one after the other, once the limit is free"), hues().faint),
             _ if in_line && !self.lines.runs(key) && self.lines.get(key).is_some() => (self.t("멈춰 있어요. 이어서 보내기를 누르면 차례대로 시작해요", "They have halted. Click Go on to let them begin"), hues().faint),
             _ if status == Some(Status::YourTurn) => (self.t("질문에 답하고 그 일이 끝나면 차례대로 시작해요", "It begins after your answer, once that work is done"), hues().faint),
+            _ if is_old => (self.t("세션에서 /reload-plugins를 한 번 하면 여기서 멈추기와 바로 전하기도 할 수 있어요", "Run /reload-plugins once in the session to stop it or tell it something at once from here"), hues().faint),
+            _ if in_line && !is_empty && can_now && cfg!(windows) => (self.t("Enter는 이 일이 끝난 다음에, Ctrl+Enter는 지금 바로 전해요", "Enter is for after this work, Ctrl+Enter tells it now"), hues().faint),
+            _ if in_line && !is_empty && can_now => (self.t("Enter는 이 일이 끝난 다음에, ⌘Enter는 지금 바로 전해요", "Enter is for after this work, ⌘Enter tells it now"), hues().faint),
             _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), hues().faint),
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), hues().faint),
         };
@@ -1406,7 +1658,9 @@ impl DeckApp {
         let can_keep = trouble.is_none() && can_be_kept(&draft, &self.store.sayings);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if can_keep && quiet_button(ui, self.t("자주 쓰는 말로 저장", "Keep for later")) {
+                if can_now && !is_empty {
+                    at_once |= quiet_button(ui, self.t("지금 바로 전하기", "Tell it now"));
+                } else if can_keep && quiet_button(ui, self.t("자주 쓰는 말로 저장", "Keep for later")) {
                     self.store.sayings.push(draft.trim().into());
                     self.store.save();
                 }
@@ -1419,12 +1673,160 @@ impl DeckApp {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate()));
             });
         });
-        if (wanted || clicked) && trouble.is_none() && here && !waits {
+        if at_once && can_now {
+            self.say_now(key);
+            *ready_to_type = true;
+            ui.ctx().request_repaint();
+            return true;
+        }
+        if (wanted || clicked) && trouble.is_none() && here && !waits && !is_empty {
             *ready_to_type = true;
             ui.ctx().request_repaint();
             return self.say(key, status);
         }
         false
+    }
+
+    /// Files that were chosen or dropped, and pictures that were pasted, go with the draft of this session.
+    fn takes_files(&mut self, ui: &mut Ui, key: &str, can: bool) {
+        #[cfg(debug_assertions)]
+        if std::env::var("DOTCREW_FILES").is_ok() && !self.outbox.files.contains_key(key) {
+            self.outbox.attach(key, ["화면 1.png".into(), "report-2026.pdf".into()]);
+        }
+        if let Some((to, pick)) = &self.picking {
+            match pick.look() {
+                Picked::NotYet => {}
+                Picked::Files(files) => {
+                    let to = to.clone();
+                    self.picking = None;
+                    self.outbox.attach(&to, files);
+                }
+                Picked::Failed(e) => {
+                    self.outbox.returned.insert(to.clone(), send::Why::Other(e));
+                    self.picking = None;
+                }
+            }
+        }
+        if !can {
+            return;
+        }
+        let dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        self.outbox.attach(key, dropped);
+        let picture = ui.input_mut(|i| {
+            let at = i.events.iter().position(|e| matches!(e, egui::Event::PasteImage(_)))?;
+            Some(i.events.remove(at))
+        });
+        if let (Some(egui::Event::PasteImage(picture)), None) = (picture, &self.picking) {
+            self.picking = Some((key.into(), Pick::picture(picture, ui.ctx())));
+        }
+    }
+
+    /// The files that go along, in the field above the words. A click takes one out again.
+    fn files_above(&mut self, ui: &mut Ui, key: &str) {
+        let Some(files) = self.outbox.files.get(key).filter(|f| !f.is_empty()) else { return };
+        let mut gone = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            for (i, file) in files.iter().enumerate() {
+                let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
+                let tip = format!("{}\n\n{}", file.display(), self.t("누르면 빼요", "A click takes this out"));
+                if saying(ui, &name, true, true).on_hover_text(tip).clicked() {
+                    gone = Some(i);
+                }
+            }
+        });
+        ui.add_space(5.0);
+        if let Some(i) = gone {
+            self.outbox.files.entry(key.into()).or_default().remove(i);
+        }
+    }
+
+    /// While a command is being written: those that fit, to choose from. Says whether one was taken.
+    fn commands_above(&mut self, ui: &mut Ui, key: &str, field: egui::Id, draft: &mut String) -> bool {
+        let fit = that_fit(self.outbox.commands(key), draft);
+        // Written in full, Enter is for sending it.
+        let is_whole = fit.first().is_some_and(|c| draft.strip_prefix('/') == Some(&c.name));
+        if fit.is_empty() || is_whole && fit.len() == 1 {
+            return false;
+        }
+        let at = field.with("command");
+        let mut chosen = ui.data(|d| d.get_temp::<usize>(at)).unwrap_or(0).min(fit.len() - 1);
+        let mut taken = None;
+        if ui.memory(|m| m.has_focus(field)) {
+            ui.input_mut(|i| {
+                let none = egui::Modifiers::NONE;
+                if i.consume_key(none, egui::Key::ArrowDown) {
+                    chosen = (chosen + 1) % fit.len();
+                }
+                if i.consume_key(none, egui::Key::ArrowUp) {
+                    chosen = (chosen + fit.len() - 1) % fit.len();
+                }
+                if !(is_whole && chosen == 0) && i.consume_key(none, egui::Key::Enter) {
+                    taken = Some(chosen);
+                }
+            });
+        }
+        let from = (chosen + 1).saturating_sub(COMMANDS);
+        Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().border)).corner_radius(10.0).inner_margin(Margin::same(5)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, c) in fit.iter().enumerate().skip(from).take(COMMANDS) {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                if i == chosen || resp.hovered() {
+                    ui.painter().rect_filled(rect, 7.0, if i == chosen { hues().card_hi } else { hues().control });
+                }
+                let inner = rect.shrink2(Vec2::new(9.0, 0.0));
+                let name = ui.painter().text(inner.left_center(), Align2::LEFT_CENTER, format!("/{}", c.name), bold(13.0), hues().text);
+                let mut about = egui::text::LayoutJob::simple_singleline(c.about.split_whitespace().collect::<Vec<_>>().join(" "), FontId::proportional(13.0), hues().dim);
+                about.wrap = egui::text::TextWrapping::truncate_at_width((inner.right() - name.right() - 12.0).max(0.0));
+                let about = ui.painter().layout_job(about);
+                ui.painter().galley(Pos2::new(name.right() + 12.0, rect.center().y - about.size().y / 2.0), about, hues().dim);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("/{}, {}", c.name, c.about)));
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    taken = Some(i);
+                }
+            }
+        });
+        ui.add_space(6.0);
+        if let Some(i) = taken {
+            *draft = format!("/{} ", fit[i].name);
+            chosen = 0;
+        }
+        ui.data_mut(|d| d.insert_temp(at, chosen));
+        taken.is_some()
+    }
+
+    /// Where the person looks for files first.
+    fn folder_of(&self, key: &str) -> String {
+        self.chat.as_ref().and_then(|c| c.last.as_ref()).filter(|s| s.key == key).map(|s| s.project_path.clone()).unwrap_or_default()
+    }
+
+    /// Keys that work on every page: a new chat, the search, and the first nine chats.
+    pub fn keys(&mut self, ctx: &egui::Context, snap: &Snapshot) {
+        use egui::{Key, Modifiers};
+        // In a terminal on Windows, Ctrl and a letter belong to the program that runs there.
+        let writes = |id| egui::TextEdit::load_state(ctx, id).is_some();
+        if cfg!(windows) && ctx.memory(|m| m.focused()).is_some_and(|id| !writes(id)) {
+            return;
+        }
+        let pressed = |key: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
+        if pressed(Key::N) {
+            self.tab = Tab::Sessions;
+            self.leave_chat();
+            self.chat = Some(Chat::choosing(ctx));
+        }
+        if pressed(Key::K) {
+            self.tab = Tab::Sessions;
+            self.leave_chat();
+            self.finding = Some(Finding::start(self.settings.watch_codex, true, ctx.clone()));
+        }
+        const DIGITS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        if let Some(s) = DIGITS.iter().position(|k| pressed(*k)).and_then(|n| in_order(snap).nth(n)) {
+            self.tab = Tab::Sessions;
+            if self.chat.as_ref().is_none_or(|c| c.key != s.key) {
+                self.open_chat(&s.clone());
+            }
+        }
     }
 
     /// What was said since the last picture comes into the field.
@@ -1503,9 +1905,21 @@ impl DeckApp {
 
     /// The folders in which there was a session, the last one first.
     fn choose_folder(&mut self, ui: &mut Ui, snap: &Snapshot, chat: &mut Chat) {
-        let Some(Fresh::Choosing(finding)) = &mut chat.fresh else { return };
+        let Some(Fresh::Choosing(finding, pick)) = &mut chat.fresh else { return };
+        let mut chosen = None;
+        match pick.as_ref().map(Pick::look) {
+            Some(Picked::Files(all)) => {
+                chosen = all.first().map(|f| (f.to_string_lossy().into_owned(), f.file_name().unwrap_or(f.as_os_str()).to_string_lossy().into_owned()));
+                *pick = None;
+            }
+            Some(Picked::Failed(_)) => *pick = None,
+            _ => {}
+        }
         ui.label(RichText::new(self.t("어디서 시작할까요?", "Where should it begin?")).font(bold(20.0)).color(hues().text));
-        ui.label(RichText::new(self.t("고른 폴더에서 새 터미널이 열리고 Claude Code가 시작돼요", "A new terminal opens in this folder and starts Claude Code")).size(14.0).color(hues().dim));
+        ui.label(RichText::new(match self.settings.chats_beside {
+            true => self.t("고른 폴더에서 Claude Code가 시작돼요", "Claude Code starts in this folder"),
+            false => self.t("고른 폴더에서 새 터미널이 열리고 Claude Code가 시작돼요", "A new terminal opens in this folder and starts Claude Code"),
+        }).size(14.0).color(hues().dim));
         ui.add_space(10.0);
         let Some(found) = finding.found() else {
             ui.label(RichText::new(self.t("기록을 읽고 있어요", "Reading the transcripts")).size(14.0).color(hues().dim));
@@ -1520,8 +1934,7 @@ impl DeckApp {
         if folders.is_empty() {
             ui.label(RichText::new(self.t("아직 아는 폴더가 없어요", "No folder is known yet")).size(14.0).color(hues().text));
         }
-        let mut chosen = None;
-        egui::ScrollArea::vertical().id_salt("folders").max_height(ui.available_height() - 30.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("folders").max_height(ui.available_height() - 44.0).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (folder, name) in &folders {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
@@ -1542,11 +1955,19 @@ impl DeckApp {
             }
         });
         ui.add_space(6.0);
-        ui.label(RichText::new(self.t("다른 폴더는 터미널에서 Claude Code를 한 번 시작하면 여기 나와요", "Start Claude Code once in another folder, and it shows up here")).size(13.0).color(hues().faint));
+        if button(ui, self.t("다른 폴더 고르기", "Choose another folder"), false, pick.is_none()).clicked() {
+            *pick = Some(Pick::folder(self.t("어디서 시작할까요?", "Where should it begin?"), ui.ctx()));
+        }
         if let Some((folder, name)) = chosen {
-            let trouble = services::run_in_terminal(&folder, "claude").err().map(|e| e.to_string());
+            // The session says where it really is.
+            #[cfg(unix)]
+            let folder = std::fs::canonicalize(&folder).map_or(folder, |f| f.to_string_lossy().into_owned());
+            let (desk, trouble) = match self.runs_beside(&folder) {
+                true => (Some(self.side.run(&folder, "claude")), None),
+                false => (None, services::run_in_terminal(&folder, "claude").err().map(|e| e.to_string())),
+            };
             let keys = snap.sessions.iter().map(|s| s.key.clone()).collect();
-            chat.fresh = Some(Fresh::Starting(Start { folder, name, keys, here: self.outbox.all_here(), at: Instant::now(), trouble }));
+            chat.fresh = Some(Fresh::Starting(Start { folder, desk, name, keys, here: self.outbox.all_here(), at: Instant::now(), trouble }));
         }
     }
 
@@ -1557,15 +1978,22 @@ impl DeckApp {
             ui.set_min_height(40.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::hover());
             crew::figure(self.figure_of(&start.name)).paint(ui.painter(), rect, Pose::Sit, hues().bg);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(&start.name).font(bold(16.0)).color(hues().text));
-                ui.add(Label::new(RichText::new(&start.folder).size(13.0).color(hues().faint)).truncate());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if start.desk.is_some() {
+                    self.side_button(ui, &start.folder);
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(&start.name).font(bold(16.0)).color(hues().text));
+                    ui.add(Label::new(RichText::new(&start.folder).size(13.0).color(hues().faint)).truncate());
+                });
             });
         });
         ui.add_space(14.0);
         let is_here = !chat.key.is_empty();
+        let ended = start.desk.is_some_and(|desk| !self.side.has_agent(&start.folder, desk));
         let (text, below) = match &start.trouble {
+            None if ended => (self.t("Claude Code가 꺼졌어요", "Claude Code has ended"), self.t("새 대화를 누르면 다시 켤 수 있어요", "Choose New chat to start it again")),
             Some(e) => (self.t("터미널을 열지 못했어요", "Could not open a terminal"), e.as_str()),
             None if is_here => (self.t("Claude Code가 켜졌어요", "Claude Code is ready"), self.t("첫마디를 아래에 적어 주세요", "Write your first words below")),
             None if !self.settings.send_tasks => (
@@ -1580,7 +2008,7 @@ impl DeckApp {
         };
         ui.label(RichText::new(text).size(14.0).color(hues().text));
         ui.add(Label::new(RichText::new(below).size(14.0).color(hues().dim)).wrap());
-        if !is_here {
+        if !is_here || ended {
             return;
         }
         let key = chat.key.clone();
@@ -1593,17 +2021,32 @@ impl DeckApp {
         });
     }
 
+    /// Those that have come are in the list, and those that were ended are gone.
+    fn find_begun(&mut self, snap: &Snapshot) {
+        for i in 0..self.begun.len() {
+            let mut chat = std::mem::replace(&mut self.begun[i], Chat::new(""));
+            self.find_fresh(&mut chat, snap);
+            self.begun[i] = chat;
+        }
+        let side = &self.side;
+        self.begun.retain(|c| matches!(&c.fresh, Some(Fresh::Starting(s)) if s.desk.is_some_and(|desk| side.has_agent(&s.folder, desk))));
+    }
+
     /// Looks whether the session that was started has come.
     fn find_fresh(&mut self, chat: &mut Chat, snap: &Snapshot) {
-        let Some(Fresh::Starting(start)) = &chat.fresh else {
-            self.outbox.expects = false;
-            return;
-        };
-        self.outbox.expects = chat.key.is_empty() && start.at.elapsed() < Duration::from_secs(300);
+        let Some(Fresh::Starting(start)) = &chat.fresh else { return };
+        self.outbox.expects |= chat.key.is_empty() && start.at.elapsed() < Duration::from_secs(300);
         if chat.key.is_empty() {
             if let Some(id) = self.outbox.newcomer(&start.here, &start.folder) {
+                // Two that begin in one folder are two sessions.
+                for other in &mut self.begun {
+                    if let Some(Fresh::Starting(other)) = &mut other.fresh {
+                        other.here.insert(id.clone());
+                    }
+                }
                 chat.key = id;
                 chat.ready_to_type = true;
+                self.side.is_ready(&start.folder);
             }
         }
         let is_it = |s: &&Session| match chat.key.is_empty() {
@@ -1680,6 +2123,15 @@ mod tests {
         let log = "line\n".repeat(40);
         assert_eq!(start_of(&log).unwrap().lines().count(), MINE_LINES - 2);
         assert_eq!(start_of(&"가".repeat(2000)).unwrap().chars().count(), MINE_CHARS - 199);
+    }
+
+    #[test]
+    fn commands_are_found_by_a_part_of_their_name() {
+        let all = ["recompile", "compact", "commit"].map(|n| send::Command { name: n.into(), about: String::new() });
+        let names = |draft: &str| that_fit(&all, draft).iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("/comp"), ["compact", "recompile"]);
+        assert_eq!(names("/").len(), 3);
+        assert!(names("/commit now").is_empty() && names("commit").is_empty() && names("/x").is_empty());
     }
 
     #[test]

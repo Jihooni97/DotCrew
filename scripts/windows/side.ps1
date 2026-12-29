@@ -137,8 +137,11 @@ try {
     Start-Sleep 1
     Press-Keys '{ENTER}'
     Until 'the address field takes it as well' { Asked '/pasted' }
-    # To the terminal: the keys have to come back from the page.
-    [Side]::Press($left + 38, $in[1] + 27)
+    # A terminal from the menu behind the plus: the page makes room for the menu, and the keys have to come back from it.
+    [Side]::Press($left + 109, $in[1] + 28)
+    Start-Sleep 2
+    Screen 'screen-side-menu'
+    [Side]::Press($left + 200, $in[1] + 73)
     Start-Sleep 8
     Press-Keys 'Set-Content -Encoding UTF8 typed.txt "한글 $PWD"{ENTER}'
     Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
@@ -158,12 +161,12 @@ try {
     if (-not $shell) { throw 'the shell is not a child of DotCrew' }
     $ping = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($shell.ProcessId) AND Name = 'PING.EXE'"
     if (-not $ping) { throw 'ping does not run in the terminal' }
-    # "End" asks once more, because something runs.
-    [Side]::Press($in[0] + $in[2] - 52, $in[1] + 27)
+    # The cross of the tab asks once more, because something runs.
+    [Side]::Press($left + 69, $in[1] + 28)
     Start-Sleep 1
     Screen 'screen-side-end'
     if (-not (Get-Process -Id $ping.ProcessId -ErrorAction SilentlyContinue)) { throw 'one click has ended what runs' }
-    [Side]::Press($in[0] + $in[2] - 52, $in[1] + 27)
+    [Side]::Press($left + 60, $in[1] + 99)
     Until 'the second click ends the shell and what runs in it' { -not (Get-Process -Id $shell.ProcessId, $ping.ProcessId -ErrorAction SilentlyContinue) }
     if ($app1.HasExited) { throw 'DotCrew has ended as well' }
 

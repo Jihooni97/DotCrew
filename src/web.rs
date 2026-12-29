@@ -7,6 +7,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// As wide as most phones are for a page.
+pub const PHONE: f32 = 390.0;
 /// How often a server that does not answer is asked again.
 const AGAIN: Duration = Duration::from_secs(2);
 /// After this long without anything from the page, a line says so.
@@ -42,6 +44,8 @@ pub struct Page {
     pub writes: bool,
     /// What is wrong with the words in the field.
     pub wrong: bool,
+    /// Only as wide as a phone.
+    pub narrow: bool,
     goal: String,
     state: State,
     told: Arc<Mutex<Told>>,
@@ -64,6 +68,7 @@ impl Default for Page {
             field: String::new(),
             writes: false,
             wrong: false,
+            narrow: false,
             goal: String::new(),
             state: State::Empty,
             told: Default::default(),
@@ -182,6 +187,12 @@ impl Page {
         self.state == State::Asking || self.state == State::Shown && self.told.lock().unwrap().loading
     }
 
+    /// Everything of it is there.
+    pub fn is_loaded(&self) -> bool {
+        let told = self.told.lock().unwrap();
+        self.state == State::Shown && told.arrived && !told.loading
+    }
+
     /// It was asked for long ago, and nothing has come.
     pub fn is_slow(&self) -> bool {
         self.state == State::Shown && !self.told.lock().unwrap().arrived && self.since.elapsed() > SLOW
@@ -222,7 +233,8 @@ impl Page {
 
     /// The page may lie here in this frame.
     pub fn lie(&mut self, place: Rect) {
-        self.place = Some(place);
+        let phone = Rect::from_center_size(place.center(), egui::Vec2::new(PHONE.min(place.width()), place.height()));
+        self.place = Some(if self.narrow { phone } else { place });
     }
 
     /// Puts the page where it was drawn, or away. Makes it first if it has to.

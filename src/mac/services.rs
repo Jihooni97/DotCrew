@@ -129,7 +129,7 @@ pub fn open_project(path: &str, opener: &str) {
 }
 
 /// A line for the shell with this text as one word.
-fn quoted(s: &str) -> String {
+pub fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
