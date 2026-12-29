@@ -26,6 +26,9 @@
   .what code { font: 13.5px/1.5 Menlo, monospace; }
   .what .asks { border: 1.5px solid #ff5a3c; border-radius: 8px; padding: 9px 12px; margin-top: 8px; }
   .asks b { color: #ff8a70; }
+  .asks p { display: flex; gap: 8px; margin-top: 8px; font-size: 14px; }
+  .asks p span { border: 1px solid #5a4d60; border-radius: 6px; padding: 2px 11px; }
+  .asks p span:first-child { background: #2d2636; border-color: #ffd48a; color: #ffd48a; font-weight: 700; }
   .banner { position: absolute; right: 16px; top: 42px; width: 352px; border-radius: 16px; background: #2d2230f2; color: #ffefd8; padding: 12px 14px; display: flex; gap: 12px; box-shadow: 0 10px 34px #0008; font-size: 13.5px; line-height: 1.4; }
   .banner canvas { width: 40px; height: 40px; flex: none; }
   .banner b { display: block; }
@@ -72,7 +75,7 @@ const WORDS = [
   [0, t('에이전트에게 일을 맡겨요', 'Give your agent something to do')],
   [2.4, t('내 차례가 되면 불러 줘요', 'When it is your turn, DotCrew calls')],
   ...WIN ? [[4.0, t('아이콘을 오른쪽 클릭하면 카드가 열려요', 'Right-click the icon to open the card')]] : [],
-  [WIN ? 5.5 : 5.0, t('명령을 읽고, 카드에서 바로 허락해요', 'Read the command, and allow it right there')],
+  [WIN ? 5.5 : 5.0, t('터미널에서도, 여기서도 허락할 수 있어요', 'Allow it right here, or in the terminal as always')],
   [7.0, t('허락하면 에이전트가 이어서 일해요', 'And your agent goes on')],
 ];
 // When something happens, in seconds.
@@ -130,7 +133,7 @@ function terminal(at) {
     <div class="row"><span class="who me">${t('나', 'Me')}</span><div class="what">${t('결제 테이블을 새 구조로 옮겨줘', 'Move the payments table to the new layout')}</div></div>
     <div class="row"><span class="who">${t('에이전트', 'Agent')}</span><div class="what">
       ${line(.6, t('지금 구조를 살펴봤어요', 'Looked at the layout'), 'dim')}${line(1.5, t('옮기는 코드를 만들었어요', 'Wrote the migration'), 'dim')}
-      ${at >= ASKED && at < ALLOWED ? `<div class="asks">${command}<br><b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</b></div>` : ''}
+      ${at >= ASKED && at < ALLOWED ? `<div class="asks">${command}<br><b>${t('이 명령, 돌려도 될까요?', 'May I run this command?')}</b><p><span>1 ${t('예', 'Yes')}</span><span>2 ${t('아니요', 'No')}</span></p></div>` : ''}
       ${line(ALLOWED, command)}${line(7.4, t('테이블을 옮기는 중이에요', 'Moving the table'), 'dim')}${line(8.7, t('다 옮겼어요. 테스트도 통과했어요', 'All moved, and the tests pass'))}
     </div></div></div>`;
 }
