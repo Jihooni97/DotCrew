@@ -84,10 +84,17 @@ function Bright($in) {
     $img.Dispose()
     $most
 }
+# What was open stands there again after a start, and the last section tries that. The others begin with nothing open.
+function Forget-Open {
+    $app1.WaitForExit()
+    Remove-Item -Force "$env:APPDATA\DotCrew\left.json" -ErrorAction SilentlyContinue
+}
 function Press-Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
 
 $project = "$env:USERPROFILE\Side App"
 $stored = "$env:USERPROFILE\.claude\projects\" + ($project -replace '[^A-Za-z0-9]', '-')
+$other = "$env:USERPROFILE\Other App"
+$storedOther = "$env:USERPROFILE\.claude\projects\" + ($other -replace '[^A-Za-z0-9]', '-')
 New-Item -ItemType Directory -Force $project, $stored, "$env:APPDATA/DotCrew" | Out-Null
 $now = (Get-Date).ToUniversalTime().AddSeconds(-20).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
 $common = @{ timestamp = $now; cwd = $project; sessionId = 'side'; entrypoint = 'cli' }
@@ -196,6 +203,7 @@ try {
     # The microphone of a chat with a session that is open and takes words. There is no sound on this machine, so only
     # the window of Windows can be seen.
     $app1 | Stop-Process -Force
+    Forget-Open
     Remove-Item Env:DOTCREW_SIDE
     Start-Process $app '--connect-send' -Wait -NoNewWindow
     [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "show_resting": true, "send_tasks": true}')
@@ -213,7 +221,7 @@ try {
     Start-Sleep 5
     $in = [Side]::Inside($window)
     $before = Bright $in
-    if ($before -gt 100) { throw "something bright is already there: $before" }
+    if ($before -gt 100) { Screen 'failed-side'; throw "something bright is already there: $before" }
     [Side]::Press($in[0] + $in[2] - 139, $in[1] + $in[3] - 73)
     Until 'the microphone opens the voice typing of Windows' { (Bright $in) -gt 100 }
     Screen 'screen-voice'
@@ -222,6 +230,7 @@ try {
 
     # Claude uses a page. What the mod would write is written here, and the click on "Allow" is a real one in the app of this trial.
     $app1 | Stop-Process -Force
+    Forget-Open
     $words = "$env:APPDATA\DotCrew\words"
     function Wish($id, $wish) {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -266,7 +275,7 @@ try {
     # The button that asks for a new version, while the daily question is off: only the click can write the file.
     # The app of the checks above has asked by itself, as its settings allow. That answer has to go first.
     $app1 | Stop-Process -Force
-    $app1.WaitForExit()
+    Forget-Open
     Remove-Item -Force "$env:APPDATA\DotCrew\update.json" -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force "$project\web" | Out-Null
     [IO.File]::WriteAllText("$project\web\releases.json", '[{"tag_name": "v99.0.0-windows-trial", "draft": false, "prerelease": true, "assets": [{"name": "DotCrew-99.0.0-windows-trial.zip"}]}]')
@@ -287,6 +296,53 @@ try {
     Until 'a click asks for a new version and finds it' { (Test-Path "$env:APPDATA\DotCrew\update.json") -and (Get-Content "$env:APPDATA\DotCrew\update.json" -Raw).Contains('v99.0.0-windows-trial') }
     Start-Sleep 1
     Screen 'screen-check-found'
+
+    # After a sudden end the next start stands where the person was. First the app keeps it by itself.
+    $app1 | Stop-Process -Force
+    $app1.WaitForExit()
+    $agent | Stop-Process -Force
+    $beats | Stop-Job
+    Remove-Item Env:DOTCREW_TAB, Env:DOTCREW_UPDATES
+    [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "claude_limits": false, "look_for_updates": false}')
+    $kept = "$env:APPDATA\DotCrew\left.json"
+    Remove-Item -Force $kept -ErrorAction SilentlyContinue
+    $env:DOTCREW_CHAT = "$env:USERPROFILE\.claude/projects\$(Split-Path $stored -Leaf)\side.jsonl"
+    $env:DOTCREW_SIDE = 'http://localhost:8123/kept'
+    $app1 = Start-Process $app -PassThru
+    Until 'the app keeps which chat and which page are open' { (Test-Path $kept) -and (Get-Content $kept -Raw).Contains('8123/kept') -and (Get-Content $kept -Raw).Contains('side.jsonl') }
+    $app1 | Stop-Process -Force
+    $app1.WaitForExit()
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE
+
+    # Two chats have stopped with it. A stand-in for Claude Code writes down how it was started.
+    New-Item -ItemType Directory -Force $other, $storedOther, "$env:RUNNER_TEMP\stand-in" | Out-Null
+    [IO.File]::WriteAllText("$storedOther\second.jsonl", "$lines`n".Replace('"side"', '"second"').Replace('Side App', 'Other App'))
+    [IO.File]::WriteAllText("$env:RUNNER_TEMP\stand-in\claude.cmd", "@if not `"%1`"==`"--resume`" exit /b 1`r`n@echo %*>>went-on.txt`r`n@ping -n 300 127.0.0.1 >nul`r`n")
+    $env:PATH = "$env:RUNNER_TEMP\stand-in;$env:PATH"
+    $left1 = Get-Content $kept -Raw | ConvertFrom-Json
+    $left1.stopped = @(@{ key = "$stored\side.jsonl"; place = $project; title = 'Make a page' }, @{ key = "$storedOther\second.jsonl"; place = $other; title = 'Another one' })
+    [IO.File]::WriteAllText($kept, ($left1 | ConvertTo-Json -Depth 30))
+    Remove-Item -Force "$project\asked.txt"
+    $app1 = Start-Process $app -PassThru
+    Until 'the window opens after the sudden end' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
+    $window = [Side]::Main($app1.Id)
+    [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
+    [Side]::SetForegroundWindow($window) | Out-Null
+    Until 'the page is there again' { Asked '/kept' }
+    Start-Sleep 4
+    Screen 'screen-again'
+    if ((Test-Path "$project\went-on.txt") -or (Test-Path "$other\went-on.txt")) { throw 'an agent was started without the person' }
+    $in = [Side]::Inside($window)
+    $left = $in[0] + $in[2] - [int][Math]::Max(300, [Math]::Round(($in[2] - 84) / 2))
+    [Side]::Press($left - 128, $in[1] + 75)
+    function Went($folder, $id) { (Test-Path "$folder\went-on.txt") -and (Get-Content "$folder\went-on.txt" -Raw).Trim() -eq "--resume $id" }
+    Until 'one click goes on with both chats, each in its folder and only once' { (Went $project 'side') -and (Went $other 'second') }
+    Start-Sleep 12
+    Screen 'screen-again-runs'
+    $left1 = Get-Content $kept -Raw | ConvertFrom-Json
+    if (($left1.stopped.place | Sort-Object) -join '|' -ne "$other|$project") { throw "not kept for the next time: $(Get-Content $kept -Raw)" }
+    if (-not ((Went $project 'side') -and (Went $other 'second'))) { throw 'an agent was started twice' }
+    Write-Host 'ok: and both would be offered again'
 }
 finally {
     if ($beats) { $beats | Stop-Job }
@@ -296,5 +352,5 @@ finally {
     Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE, Env:DOTCREW_TAB, Env:DOTCREW_UPDATES -ErrorAction SilentlyContinue
     Start-Process $app '--disconnect-send' -Wait -NoNewWindow
     # The next checks begin without this session.
-    Remove-Item -Recurse -Force $stored, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $stored, $storedOther, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue
 }

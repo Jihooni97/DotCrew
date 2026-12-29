@@ -2,12 +2,13 @@
 //! Only the arrangement. What a tab holds is known in `side.rs`.
 
 use egui::{Rect, Vec2};
+use serde::{Deserialize, Serialize};
 
 /// The least that a pane needs.
 pub const LEAST: Vec2 = Vec2::new(200.0, 150.0);
 const SHARE: f32 = 0.5;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Panes<T> {
     One { tabs: Vec<T>, on: Option<T> },
     /// `down`: the second is below the first, and to its right otherwise.

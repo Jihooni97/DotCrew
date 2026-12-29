@@ -115,12 +115,9 @@ impl DeckApp {
         self.send_error = if self.shot_path.is_some() { None } else { crate::send::set(on).err() };
         if self.send_error.is_none() {
             self.settings.send_tasks = on;
-            self.lines.halt_all();
+            self.lines.halt_all(|key| !crate::send::is_codex(key));
             if self.shot_path.is_none() {
-                self.outbox = Default::default();
-                if on {
-                    self.outbox = crate::send::Outbox::new();
-                }
+                self.outbox.restart();
             }
         }
         self.save_settings();
@@ -415,7 +412,7 @@ impl DeckApp {
             ui.label(RichText::new(text).size(13.0).color(hues().dim));
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(tr(lang, "Claude Code 2.1.287부터 돼요. Codex 대화는 읽을 수만 있어요", "Needs Claude Code 2.1.287 or newer. Chats of Codex can only be read")).size(13.0).color(hues().faint));
+        ui.label(RichText::new(tr(lang, "Claude Code 2.1.287부터 돼요. Codex 대화는 이 스위치 없이도 돼요", "Needs Claude Code 2.1.287 or newer. Chats of Codex work without this switch")).size(13.0).color(hues().faint));
     }
 }
 

@@ -43,7 +43,8 @@
   answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats, which
   run in a terminal inside DotCrew. Answers appear as they are written. Stop the agent, tell it something at once,
   choose from its `/` commands, and add files and pictures. A message begins at once. While the session works, your messages line up, and the next one goes out each time a
-  task has ended well. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
+  task has ended well. Words you send often can be kept, and go out with one click. A chat that is open in
+  Codex takes your words too.
 - **Speak instead of typing**: click the microphone next to the field of a chat, and what you say is written down.
   Nothing is sent until you send it.
 - **The steps of the agent**: when it writes down what it will do, the chat shows what is done, what it is at and
@@ -178,14 +179,18 @@ there are words for it in DotCrew's folder, and takes them.
 - `/` lists the commands that work from here. Those that open a window in the terminal or change the session, such as
   `/model` and `/clear`, only work where the session is open.
 - **Stop** ends the turn that runs. Command+Enter (Ctrl+Enter on Windows) tells your words to the running turn at once.
-- Files go along as paths, and a pasted picture stays in DotCrew's folder for 14 days. Claude Code may ask before it reads
+- A pasted text of more than 10 lines or 800 characters stands in the field as `[Pasted text #1 · 320 lines]` and goes out
+  whole. Up to 100,000 characters fit into one message, and what is longer goes along as a file.
+- Files go along as paths, and a pasted picture or text file stays in DotCrew's folder for 14 days. Claude Code may ask before it reads
   a file outside of the project.
-- A new chat runs in a terminal inside DotCrew and ends with it. "Go on" opens it again. A switch in the settings brings
-  back a terminal window of its own.
+- A new chat runs in a terminal inside DotCrew and ends with it. After the next start the chat and the panes you had are there
+  again, and "Go on with all" starts the chats that have stopped. A switch in the settings brings back a terminal window of its own.
 - In sessions that were open already, in a terminal or in the Claude app, enter `/reload-plugins` once, or open them
   again. It needs Claude Code 2.1.287 or newer, and does not work if all hooks are off (`disableAllHooks`) or your company does not allow them.
-- Turning it off takes the mod out again. Do that before you delete DotCrew. Codex and sessions inside of WSL are
-  not supported.
+- Turning it off takes the mod out again. Do that before you delete DotCrew. Sessions inside of WSL are not
+  supported.
+- Nothing is added to Codex. Your words go into its own queue, and the Codex that has the chat open takes them within a few
+  seconds. It needs Codex 0.180 or newer. Stopping it, and telling the running turn something at once, do not work there.
 
 ### Going to the terminal
 

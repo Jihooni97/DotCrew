@@ -125,6 +125,20 @@ struct Again {
 }
 
 impl Chat {
+    pub fn of(s: &Session) -> Chat {
+        Chat { last: Some(s.clone()), ..Chat::new(&s.key) }
+    }
+
+    /// One that has no transcript yet.
+    pub fn is_new(&self) -> bool {
+        self.fresh.is_some()
+    }
+
+    /// Its agent starts again in this terminal beside it.
+    pub fn goes_on(&mut self, desk: Option<u32>) {
+        self.again = desk.map(|desk| Again { at: Instant::now(), desk: Some(desk), trouble: None });
+    }
+
     pub fn new(key: &str) -> Chat {
         Chat {
             key: key.into(),
@@ -636,7 +650,7 @@ impl DeckApp {
     pub fn open_chat(&mut self, s: &Session) {
         self.leave_chat();
         self.look_at(std::slice::from_ref(s));
-        self.chat = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
+        self.chat = Some(Chat::of(s));
     }
 
     /// Opens the talk where something was said.
@@ -751,6 +765,7 @@ impl DeckApp {
                         if list.is_none() && quiet_button(ui, self.t("목록으로", "Back to the list")) {
                             close = true;
                         }
+                        self.stopped_line(ui, snap, Some(&s.key));
                         self.talk_with(ui, &mut chat, &s);
                     }
                     None => close = snap.scanned_at.is_some(),
@@ -803,7 +818,7 @@ impl DeckApp {
                     for s in in_order(snap) {
                         if self.chat_row(ui, s, chat.fresh.is_none() && s.key == chat.key) && s.key != chat.key {
                             self.look_at(std::slice::from_ref(s));
-                            *next = Some(Chat { last: Some(s.clone()), ..Chat::new(&s.key) });
+                            *next = Some(Chat::of(s));
                         }
                     }
                 });
@@ -1226,7 +1241,7 @@ impl DeckApp {
                 ui.add_space(18.0);
                 mine(ui, start_of(&words).as_deref().unwrap_or(&words), Some((text, hues().accent)), hues().card_hi, "");
             }
-            if step == Step::Sent {
+            if self.outbox.can_come_back(&s.key) {
                 ui.add_space(4.0);
                 let back = ui.with_layout(Layout::right_to_left(Align::Min), |ui| quiet_button(ui, self.t("되돌리기", "Take it back"))).inner;
                 if back {
@@ -1278,7 +1293,13 @@ impl DeckApp {
             clicked
         };
         if s.agent == Agent::Codex {
-            note(ui, self.t("Codex 세션은 여기서 읽을 수만 있어요", "Codex sessions can only be read here"), self.t("이어서 할 말은 Codex에 적어 주세요", "Please write to Codex where it is open"), None);
+            if crate::wsl::is_inside(&key) {
+                note(ui, self.t("이 세션은 여기서 읽을 수만 있어요", "This session can only be read here"), self.t("이어서 할 말은 열려 있는 곳에 적어 주세요", "Please write to it where it is open"), None);
+            } else if self.outbox.is_here(&key) || draft {
+                self.words_for(ui, chat, s);
+            } else {
+                note(ui, self.t("지금 Codex에 열려 있지 않은 대화예요", "Codex does not have this chat open now"), self.t("Codex에서 이 대화를 열면 여기서도 말할 수 있어요", "Open it in Codex, and you can talk with it from here as well"), None);
+            }
             return;
         }
         if s.project_path == services::CLAUDE_APP || crate::wsl::is_inside(&key) {
@@ -1313,6 +1334,7 @@ impl DeckApp {
                     false => (None, services::run_in_terminal(&place, &command).err().map(|e| e.to_string())),
                 };
                 chat.again = Some(Again { at: Instant::now(), desk, trouble });
+                self.left.stopped.retain(|one| one.key != key);
             }
             return;
         }
@@ -1335,6 +1357,12 @@ impl DeckApp {
             }
             return;
         }
+        self.words_for(ui, chat, s);
+    }
+
+    /// The field itself, with the words that are sent often above it.
+    fn words_for(&mut self, ui: &mut Ui, chat: &mut Chat, s: &Session) {
+        let key = chat.key.clone();
         let sent = self.sayings(ui, &key, s.status, &mut chat.trims);
         if self.field(ui, &key, Some(s.status), &mut chat.ready_to_type) || sent {
             // The person wants to see where the words have gone.
@@ -1555,6 +1583,8 @@ impl DeckApp {
                 })
             });
         }
+        let ko = self.ko();
+        self.outbox.takes_paste(ui, key, id, &draft, ko, here && !crate::wsl::is_inside(key));
         if let Some(why) = self.outbox.returned.get(key) {
             ui.add(Label::new(RichText::new(self.why_text(why)).size(13.0).color(hues().warn)).wrap());
             ui.add_space(4.0);
@@ -1581,7 +1611,7 @@ impl DeckApp {
                 egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
                     let hint = if let Some(guess) = &guess { guess.as_str() } else if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
                     let new_line = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
-                    let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(RichText::new(hint).size(reading::SIZE)).desired_rows(1).char_limit(send::LONGEST).return_key(new_line).lock_focus(guess.is_some());
+                    let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(RichText::new(hint).size(reading::SIZE)).desired_rows(1).return_key(new_line).lock_focus(guess.is_some());
                     let field = ui.add(field.desired_width(f32::INFINITY).frame(Frame::NONE.inner_margin(Margin::symmetric(8, 7))).font(FontId::proportional(reading::SIZE)));
                     changed = field.changed();
                     if std::mem::take(ready_to_type) && self.shot_path.is_none() {
@@ -1635,7 +1665,7 @@ impl DeckApp {
         }
         let trouble = self.outbox.trouble(key, &draft).filter(|t| *t != send::Trouble::Empty || !has_files);
         let can_now = works && self.outbox.can(key, "now") && here && !self.outbox.waits(key) && trouble.is_none() && !draft.trim().starts_with('/');
-        let is_old = here && !self.outbox.can(key, "stop") && send::id_of(key).is_some() && status.is_some();
+        let is_old = here && !send::is_codex(key) && !self.outbox.can(key, "stop") && send::id_of(key).is_some() && status.is_some();
         let armed = works && self.escape.is_some_and(|at| at.elapsed() < ESCAPE_WITHIN);
         if armed {
             ui.ctx().request_repaint_after(ESCAPE_WITHIN);
@@ -1664,7 +1694,7 @@ impl DeckApp {
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), hues().faint),
         };
         ui.add_space(4.0);
-        let can_keep = trouble.is_none() && can_be_kept(&draft, &self.store.sayings);
+        let can_keep = trouble.is_none() && can_be_kept(&draft, &self.store.sayings) && !self.outbox.pastes.is_in(key, &draft);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if can_now && !is_empty {

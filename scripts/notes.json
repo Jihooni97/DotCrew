@@ -1,19 +1,31 @@
 {
-  "version": "0.1.37",
+  "version": "0.1.38",
   "mac": {
     "ko": [
-      "설정 맨 위에 업데이트 확인 버튼이 생겼어요. 기다리지 않고 바로 새 버전을 확인하고 업데이트해요"
+      "Codex 대화에도 DotCrew에서 말을 보낼 수 있어요. 일하는 중이면 줄에 섰다가 차례로 나가요",
+      "껐다 켜면 보던 대화와 나눈 칸이 다시 열려요. 멈춘 대화는 한 번에 모두 이어서 해요",
+      "새 Codex 대화에서 내가 한 말이 안 보이던 문제를 고쳤어요",
+      "긴 글을 붙여넣어도 안 잘려요. 칸에는 [붙여넣은 글 #1 · 320줄]처럼 짧게 보이고 전체가 가요"
     ],
     "en": [
-      "There is a button to check for updates at the top of the settings. No more waiting to hear about a new version"
+      "Write to Codex chats from DotCrew as well. While Codex works, your words wait in line",
+      "After a restart your chat and the divided space are there again, and one click goes on with all chats that have stopped",
+      "Your own words were missing in chats of the new Codex. They are there again",
+      "Long texts that you paste are no longer cut off. A short sign stands for them in the field, and all of it goes out"
     ]
   },
   "windows": {
     "ko": [
-      "설정 맨 위에 업데이트 확인 버튼이 생겼어요. 기다리지 않고 바로 새 버전을 확인하고 업데이트해요"
+      "Codex 대화에도 DotCrew에서 말을 보낼 수 있어요. 일하는 중이면 줄에 섰다가 차례로 나가요",
+      "껐다 켜면 보던 대화와 나눈 칸이 다시 열려요. 멈춘 대화는 한 번에 모두 이어서 해요",
+      "새 Codex 대화에서 내가 한 말이 안 보이던 문제를 고쳤어요",
+      "긴 글을 붙여넣어도 안 잘려요. 칸에는 [붙여넣은 글 #1 · 320줄]처럼 짧게 보이고 전체가 가요"
     ],
     "en": [
-      "There is a button to check for updates at the top of the settings. No more waiting to hear about a new version"
+      "Write to Codex chats from DotCrew as well. While Codex works, your words wait in line",
+      "After a restart your chat and the divided space are there again, and one click goes on with all chats that have stopped",
+      "Your own words were missing in chats of the new Codex. They are there again",
+      "Long texts that you paste are no longer cut off. A short sign stands for them in the field, and all of it goes out"
     ]
   }
 }
