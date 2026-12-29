@@ -18,6 +18,8 @@ use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, L
 use crate::theme::*;
 use crate::transcript::Tally;
 use crate::ui::{amounts, beside, bold, card, check, cost_text, load_color, model_name, progress_bar, section_title};
+use crate::updates::Check;
+use chrono::{Local, TimeZone};
 use egui::{Align, Align2, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Vec2};
 use std::time::Instant;
 
@@ -124,6 +126,18 @@ fn row_beside(ui: &mut egui::Ui, room: f32, title: &str, sub: &str, sense: Sense
     }
     let changed = add(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center))));
     (changed, resp)
+}
+
+/// There was nothing newer at this time.
+fn newest_text(at: i64, lang: Lang) -> String {
+    let Some(at) = Local.timestamp_opt(at, 0).single() else { return String::new() };
+    let time = at.format("%H:%M");
+    match (at.date_naive() == Local::now().date_naive(), lang) {
+        (true, Lang::Ko) => format!("가장 새 버전이에요. 오늘 {time}에 확인했어요"),
+        (true, Lang::En) => format!("This is the newest version. Checked today at {time}"),
+        (false, Lang::Ko) => format!("{}에 확인했을 때 가장 새 버전이었어요", at.format("%-m월 %-d일 %H:%M")),
+        (false, Lang::En) => format!("This was the newest version on {}", at.format("%B %-d at %H:%M")),
+    }
 }
 
 /// How much of a notification a project gets.
@@ -701,6 +715,45 @@ impl DeckApp {
         }
     }
 
+    /// Which version this is, and a button for those who do not want to wait for the question of the day.
+    fn version_row(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.language;
+        let check = self.shared.lock().unwrap().check;
+        let found = self.update();
+        let sub = match (&found, check) {
+            (_, Check::Asking) => tr(lang, "새 버전이 있는지 확인하는 중이에요", "Looking for a new version").into(),
+            (_, Check::Failed) => tr(lang, "확인하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요", "Could not ask GitHub. Check your internet connection and try again").into(),
+            (Some(update), _) if lang == Lang::Ko => format!("{} 버전이 나왔어요", update.name()),
+            (Some(update), _) => format!("Version {} is out", update.name()),
+            (None, Check::Newest(at)) => newest_text(at, lang),
+            (None, Check::Rest) if self.settings.look_for_updates => tr(lang, "하루에 한 번 저절로 확인해요", "Looks for a new version once a day").into(),
+            (None, Check::Rest) => tr(lang, "저절로 확인하지 않아요. 누를 때만 확인해요", "Does not look by itself, only when you click").into(),
+        };
+        let is_busy = check == Check::Asking || self.install.lock().unwrap().is_busy();
+        let is_open = self.update_open || *self.install.lock().unwrap() != crate::install::Step::Rest;
+        let (mut look, mut open) = (false, false);
+        card(ui, |ui| {
+            row(ui, concat!("DotCrew ", env!("CARGO_PKG_VERSION")), &sub, |ui| {
+                ui.add_enabled_ui(!is_busy, |ui| match &found {
+                    // Its button stands right above.
+                    Some(update) if is_open && update.offer.is_some() => {}
+                    Some(update) if check != Check::Failed && check != Check::Asking => {
+                        let label = if update.offer.is_some() { tr(lang, "업데이트", "Update") } else { tr(lang, "받으러 가기", "Get it") };
+                        open = ui.button(label).clicked();
+                    }
+                    _ => look = ui.button(tr(lang, "업데이트 확인", "Check for updates")).clicked(),
+                });
+                false
+            });
+        });
+        if look {
+            self.look_for_update();
+        }
+        if let Some(update) = found.filter(|_| open) {
+            crate::updates::open(&update.opens());
+        }
+    }
+
     /// Choose the colours, from a small chat in each of them.
     fn theme_picker(&mut self, ui: &mut egui::Ui) {
         let lang = self.settings.language;
@@ -878,6 +931,8 @@ impl DeckApp {
         let send_error = self.send_error_text();
         let lang = self.settings.language;
         let mut changed = false;
+        self.version_row(ui);
+        ui.add_space(10.0);
         self.theme_picker(ui);
         ui.add_space(10.0);
         self.pixel_picker(ui);

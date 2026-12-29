@@ -77,10 +77,11 @@ The microphone is on only after you have clicked it in a chat. If your Mac knows
 text on the Mac itself, otherwise on Apple's servers. On Windows the button opens the voice typing of Windows, and
 Microsoft turns the sound into text. DotCrew does not keep the sound.
 
-Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
-"Update now", it gets that version from there, checks its signature, and starts again as the new one. That
-is all it does over the network itself, and a switch in the settings turns it off. The browser beside a chat
-loads only what you open in it, or allow Claude to show you there.
+Once a day, and when you click "Check for updates" in the settings, it asks GitHub which versions of DotCrew
+there are, and tells you about a new one. If you click "Update now", it gets that version from there, checks
+its signature, and starts again as the new one. That is all it does over the network itself, and a switch in
+the settings turns the daily question off. The browser beside a chat loads only what you open in it, or allow
+Claude to show you there.
 
 ## Install
 
