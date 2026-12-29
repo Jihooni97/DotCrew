@@ -91,6 +91,15 @@ pub fn claude() -> Option<PathBuf> {
     find("claude").or_else(|| dirs::home_dir().and_then(|h| of_the_app(&h)))
 }
 
+/// The Codex of the person, or the one that the app of OpenAI has brought along.
+pub fn codex() -> Vec<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let roots = [PathBuf::from("/Applications"), home.join("Applications")];
+    let inside = ["ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "Codex.app/Contents/Resources/codex"];
+    let of_the_app = roots.iter().flat_map(|r| inside.map(|i| r.join(i))).filter(|_| !cfg!(windows));
+    find("codex").into_iter().chain(of_the_app).filter(|p| p.is_file()).collect()
+}
+
 fn below(dir: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
 }
@@ -118,12 +127,20 @@ fn find(name: &str) -> Option<PathBuf> {
 
 /// What the command prints, or `None` if it does not start or takes too long.
 pub fn run(path: &Path, args: &[&str], env: &[(&str, &str)], patience: Duration) -> Option<String> {
-    // A command that is a Node script needs to find Node.
+    let mut command = Command::new(path);
+    as_in_a_terminal(&mut command, path);
+    command.envs(env.iter().copied());
+    let (out, err) = finish(command.args(args), None, patience)?;
+    // Codex answers on the error channel.
+    Some(String::from_utf8_lossy(if out.is_empty() { &err } else { &out }).into())
+}
+
+/// Lets a command find what it would find in a terminal: one that is a Node script needs Node.
+pub fn as_in_a_terminal(command: &mut Command, path: &Path) {
     let mut search: Vec<PathBuf> = path.parent().map(Path::to_path_buf).into_iter().chain(folders()).collect();
     #[cfg(not(windows))]
     search.extend(["/usr/bin", "/bin"].map(PathBuf::from));
     search.retain(|d| std::env::join_paths([d]).is_ok());
-    let mut command = Command::new(path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -131,10 +148,10 @@ pub fn run(path: &Path, args: &[&str], env: &[(&str, &str)], patience: Duration)
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    command.envs(env.iter().copied()).env("PATH", std::env::join_paths(search).ok()?).current_dir("/");
-    let (out, err) = finish(command.args(args), None, patience)?;
-    // Codex answers on the error channel.
-    Some(String::from_utf8_lossy(if out.is_empty() { &err } else { &out }).into())
+    if let Ok(search) = std::env::join_paths(search) {
+        command.env("PATH", search);
+    }
+    command.current_dir("/");
 }
 
 /// The answer of a program that needs nothing special.

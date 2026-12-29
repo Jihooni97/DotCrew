@@ -313,6 +313,7 @@ impl eframe::App for DeckApp {
                         ui.add_space(4.0);
                         self.update_line(ui);
                         self.hush_line(ui);
+                        self.stopped_line(ui, &snap, None);
                         // One thing at a time.
                         if self.guide.is_none() {
                             self.grown_line(ui);
@@ -916,7 +917,7 @@ impl DeckApp {
         }
         if let Some(ask) = &s.ask {
             self.request(ui, ask, 54);
-        } else if failed && self.settings.send_tasks || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
+        } else if failed && if send::is_codex(&s.key) { self.outbox.is_here(&s.key) } else { self.settings.send_tasks } || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
             Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
@@ -1392,13 +1393,16 @@ impl DeckApp {
             Why::Stopped => self.t("직접 멈춘 세션이에요. 세션이 열린 곳에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something where it is open first, then send this again").to_string(),
             Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
             Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
+            Why::NoCodex => self.t("이 컴퓨터에서 Codex를 찾지 못해서 글을 되돌려 놓았어요", "There is no Codex on this computer to hand this to, so here it is again").to_string(),
+            Why::OldCodex => self.t("이 Codex는 다른 앱의 말을 받지 못해요. Codex를 업데이트한 다음에 다시 보내 주세요", "This Codex cannot take words from another app yet. Update Codex, then send this again").to_string(),
             Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
         }
     }
 
     /// A field for what this session is to do next, or what became of it. Nothing if the session cannot take it.
     fn next_task(&mut self, ui: &mut egui::Ui, s: &Session) {
-        if !self.settings.send_tasks || !crate::guide::takes_words(s) {
+        let is_codex = send::is_codex(&s.key) && !crate::wsl::is_inside(&s.key);
+        if !is_codex && (!self.settings.send_tasks || !crate::guide::takes_words(s)) {
             return;
         }
         let busy = s.status == Status::Working;
@@ -1420,7 +1424,7 @@ impl DeckApp {
                         send::Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
                     };
                     ui.label(RichText::new(text).size(13.0).color(hues().accent));
-                    if step == send::Step::Sent {
+                    if self.outbox.can_come_back(&s.key) {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| back = quiet_button(ui, self.t("되돌리기", "Take it back")));
                     }
                 });
@@ -1434,7 +1438,9 @@ impl DeckApp {
         let mut draft = self.outbox.drafts.get(&s.key).cloned().unwrap_or_default();
         let faint = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
         if !here && draft.is_empty() {
-            faint(ui, &self.how_to_connect(s), hues().faint);
+            if !is_codex {
+                faint(ui, &self.how_to_connect(s), hues().faint);
+            }
             return;
         }
         if let Some(why) = self.outbox.returned.get(&s.key) {
