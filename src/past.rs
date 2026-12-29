@@ -95,6 +95,12 @@ impl Past {
     }
 }
 
+/// A single one, by its transcript.
+pub fn one(path: &Path) -> Option<Past> {
+    let agent = if crate::send::is_codex(&path.to_string_lossy()) { Agent::Codex } else { Agent::Claude };
+    read(agent, path, path.metadata().ok()?.modified().ok()?, String::new())
+}
+
 /// All of them, newest first.
 pub fn list(home: &Path, codex: bool) -> Vec<Past> {
     let mut files = Vec::new();
@@ -145,6 +151,8 @@ fn question(v: &Value) -> Option<String> {
         content.as_str().or_else(|| content.as_array()?.iter().find_map(|p| text(p, "/text")))?
     } else if text(v, "/type") == Some("event_msg") && text(v, "/payload/type") == Some("user_message") {
         text(v, "/payload/message")?
+    } else if text(v, "/payload/type") == Some("item_completed") && text(v, "/payload/item/type") == Some("UserMessage") {
+        return Some(title_text(crate::transcript::codex_words(v.pointer("/payload/item")?).trim())).filter(|t| !t.is_empty());
     } else {
         return None;
     };

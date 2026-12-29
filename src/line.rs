@@ -139,6 +139,10 @@ impl Lines {
         for (key, text) in outbox.not_taken() {
             all.entry(key.into()).or_default().insert(0, text.into());
         }
+        // The next run does not know what the signs stand for.
+        for (key, items) in &mut all {
+            items.iter_mut().for_each(|text| *text = outbox.pastes.unfold(key, text));
+        }
         all
     }
 
@@ -163,9 +167,9 @@ impl Lines {
     }
 
     /// Lets the lines go on whose limit is free again. What else could be in the way is looked at with the next step.
-    pub fn free(&mut self, limits: Option<&Limits>, time: i64) {
-        for line in self.all.values_mut().filter(|l| l.waits()) {
-            if matches!(&line.halt, Some(Halt::Limit(w)) if is_free(w, limits, time)) {
+    pub fn free<'a>(&mut self, limits: impl Fn(&str) -> Option<&'a Limits>, time: i64) {
+        for (key, line) in self.all.iter_mut().filter(|(_, l)| l.waits()) {
+            if matches!(&line.halt, Some(Halt::Limit(w)) if is_free(w, limits(key), time)) {
                 line.halt = None;
             }
         }
@@ -221,9 +225,9 @@ impl Lines {
         self.halt(key, why);
     }
 
-    /// Nothing moves any more.
-    pub fn halt_all(&mut self) {
-        self.moving().iter().for_each(|key| self.halt(key, Halt::Paused));
+    /// Nothing of these moves any more.
+    pub fn halt_all(&mut self, which: impl Fn(&str) -> bool) {
+        self.moving().iter().filter(|key| which(key)).for_each(|key| self.halt(key, Halt::Paused));
     }
 
     /// The sessions whose line may move.
@@ -320,7 +324,7 @@ mod tests {
             all
         };
         let tries = |all: &mut Lines, time, l: &Limits| {
-            all.free(Some(l), time);
+            all.free(|_| Some(l), time);
             if all.runs("s") { all.step("s", &rests(time, l)) } else { Ok(None) }
         };
 
@@ -352,9 +356,9 @@ mod tests {
             (Now { is_here: false, ..rests(5000, &full) }, Halt::Closed),
         ] {
             let mut all = halted(true);
-            all.free(Some(&full), 5000);
+            all.free(|_| Some(&full), 5000);
             assert_eq!(all.step("s", &now), Err(why.clone()));
-            all.free(Some(&full), 99_000);
+            all.free(|_| Some(&full), 99_000);
             assert_eq!(all.get("s").unwrap().halt, Some(why));
         }
     }

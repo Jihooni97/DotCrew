@@ -218,10 +218,10 @@ pub fn load_color(pct: f64) -> Color32 {
     }
 }
 
-impl eframe::App for DeckApp {
-    /// Tries of the program type without a person: DOTCREW_KEYS="3 say hello|4 Enter|9 Escape|12 cmd+Enter", in seconds.
+impl DeckApp {
+    /// Tries of the program type without a person: DOTCREW_KEYS="3 say hello|4 Enter|6 paste 300|9 Escape|12 cmd+Enter", in seconds.
     #[cfg(debug_assertions)]
-    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn type_by_itself(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Ok(plan) = std::env::var("DOTCREW_KEYS") else { return };
         ctx.request_repaint_after(Duration::from_millis(100));
@@ -247,11 +247,24 @@ impl eframe::App for DeckApp {
             }
             return;
         }
+        if let Some(lines) = what.strip_prefix("paste ").and_then(|n| n.parse::<usize>().ok()) {
+            return input.events.push(egui::Event::Paste((0..lines).map(|i| format!("  \"{i}\": \"value\",\n")).collect()));
+        }
         let (name, modifiers) = what.strip_prefix("cmd+").map_or((what, egui::Modifiers::NONE), |name| (name, egui::Modifiers::COMMAND));
         if let Some(key) = egui::Key::from_name(name) {
             for pressed in [true, false] {
                 input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
             }
+        }
+    }
+}
+
+impl eframe::App for DeckApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        #[cfg(debug_assertions)]
+        self.type_by_itself(ctx, input);
+        if self.order.sort(&mut input.events) {
+            ctx.request_repaint();
         }
     }
 
@@ -313,6 +326,7 @@ impl eframe::App for DeckApp {
                         ui.add_space(4.0);
                         self.update_line(ui);
                         self.hush_line(ui);
+                        self.stopped_line(ui, &snap, None);
                         // One thing at a time.
                         if self.guide.is_none() {
                             self.grown_line(ui);
@@ -916,7 +930,7 @@ impl DeckApp {
         }
         if let Some(ask) = &s.ask {
             self.request(ui, ask, 54);
-        } else if failed && self.settings.send_tasks || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
+        } else if failed && if send::is_codex(&s.key) { self.outbox.is_here(&s.key) } else { self.settings.send_tasks } || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
             Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
@@ -1392,13 +1406,17 @@ impl DeckApp {
             Why::Stopped => self.t("직접 멈춘 세션이에요. 세션이 열린 곳에서 한 번 말을 건 다음에 다시 보내 주세요", "You stopped this session. Say something where it is open first, then send this again").to_string(),
             Why::Removed => self.t("시작하기 전에 멈춰서 글을 되돌려 놓았어요", "It was stopped before this began, so here it is again").to_string(),
             Why::Closed => self.t("세션이 닫혀서 글을 되돌려 놓았어요", "The session was closed, so here it is again").to_string(),
+            Why::NoCodex => self.t("이 컴퓨터에서 Codex를 찾지 못해서 글을 되돌려 놓았어요", "There is no Codex on this computer to hand this to, so here it is again").to_string(),
+            Why::OldCodex => self.t("이 Codex는 다른 앱의 말을 받지 못해요. Codex를 업데이트한 다음에 다시 보내 주세요", "This Codex cannot take words from another app yet. Update Codex, then send this again").to_string(),
+            Why::TooLong => self.t("글이 너무 길어서 넣지 못했어요. 파일로 저장하고 그 위치를 알려 주세요", "This text is too long to go in here. Save it as a file and tell the agent where it is").to_string(),
             Why::Other(e) => format!("{} {e}", self.t("보내지 못했어요:", "Could not send this:")),
         }
     }
 
     /// A field for what this session is to do next, or what became of it. Nothing if the session cannot take it.
     fn next_task(&mut self, ui: &mut egui::Ui, s: &Session) {
-        if !self.settings.send_tasks || !crate::guide::takes_words(s) {
+        let is_codex = send::is_codex(&s.key) && !crate::wsl::is_inside(&s.key);
+        if !is_codex && (!self.settings.send_tasks || !crate::guide::takes_words(s)) {
             return;
         }
         let busy = s.status == Status::Working;
@@ -1420,7 +1438,7 @@ impl DeckApp {
                         send::Step::Taken => self.t("받았어요. 곧 시작해요", "It has this and is about to begin"),
                     };
                     ui.label(RichText::new(text).size(13.0).color(hues().accent));
-                    if step == send::Step::Sent {
+                    if self.outbox.can_come_back(&s.key) {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| back = quiet_button(ui, self.t("되돌리기", "Take it back")));
                     }
                 });
@@ -1434,13 +1452,18 @@ impl DeckApp {
         let mut draft = self.outbox.drafts.get(&s.key).cloned().unwrap_or_default();
         let faint = |ui: &mut egui::Ui, text: &str, color| ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
         if !here && draft.is_empty() {
-            faint(ui, &self.how_to_connect(s), hues().faint);
+            if !is_codex {
+                faint(ui, &self.how_to_connect(s), hues().faint);
+            }
             return;
         }
+        let id = ui.scope_id().with(("next", &s.key));
+        let ko = self.ko();
+        // Files that go along are only seen in the chat.
+        self.outbox.takes_paste(ui, &s.key, id, &draft, ko, false);
         if let Some(why) = self.outbox.returned.get(&s.key) {
             faint(ui, &self.why_text(why), hues().warn);
         }
-        let id = ui.scope_id().with(("next", &s.key));
         let send_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
         // Before the field sees it, which would begin a new line.
         let by_key = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_shortcut(&send_key));
@@ -1458,7 +1481,7 @@ impl DeckApp {
             };
             faint(ui, &text, if line.halt.is_some() && !line.waits() { hues().warn } else { hues().faint });
         }
-        let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).char_limit(send::LONGEST).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(14.0));
+        let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(hint).desired_rows(2).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)).font(FontId::proportional(14.0));
         let height = (ui.ctx().content_rect().height() * 0.4).max(90.0);
         let changed = egui::ScrollArea::vertical().id_salt(("next", &s.key)).max_height(height).auto_shrink([false, true]).show(ui, |ui| ui.add(field).changed()).inner;
         if changed {

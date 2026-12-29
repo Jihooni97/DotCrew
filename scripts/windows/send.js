@@ -80,12 +80,17 @@ server.listen(0, '127.0.0.1', async () => {
     check(await until(5, () => state(session, 'three') === 'taken') && !heard.some(h => h.text.includes('and then this')), 'while it works, the next words wait');
     check(await until(20, () => heard.some(h => h.text.includes('and then this'))) && await until(5, () => state(session, 'three') === 'begun'), 'and begin after that');
     await wait(1500);
+    // As long as a message of DotCrew can be.
+    const long = Array.from({ length: 5000 }, (_, i) => `  "${i}": "값 ${i}",`).join('\n').slice(0, 100000);
+    send(session, 'four', 'look at this\n' + long);
+    check(await until(20, () => heard.some(h => h.text.includes(long))) && await until(5, () => state(session, 'four') === 'begun'), `a long text arrives whole: ${long.length} characters`);
+    await wait(1500);
     t.write('/exit');
     await wait(700);
     t.write('\r');
     check(await until(20, () => !files('here').length), 'a session that ends says goodbye');
   }
-  if (bad) console.log(screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, ' ').slice(-2500), heard);
+  if (bad) console.log(screen.replace(/\x1b\[[0-9;?>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, ' ').replace(/\s+/g, ' ').slice(-2500), heard.map(h => h.text.slice(-300)));
   if (!ended) t.kill();
   own.kill();
   await wait(1000);
