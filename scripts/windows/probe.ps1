@@ -120,7 +120,7 @@ function Asked($what) { (Test-Path "$project\asked.txt") -and (Get-Content "$pro
 # The app puts the path together with these strokes.
 $env:DOTCREW_CHAT = "$env:USERPROFILE\.claude/projects\$(Split-Path $stored -Leaf)\side.jsonl"
 $env:DOTCREW_SIDE = 'http://localhost:8123/'
-$app1 = Start-Process $app -PassThru
+$app1 = Start-Process $app -PassThru -RedirectStandardError "$out\trace.txt"
 try {
     Until 'the window opens' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
     $window = [Side]::Main($app1.Id)
@@ -155,21 +155,25 @@ try {
     Start-Sleep 8
     Press-Keys 'Set-Content -Encoding UTF8 typed.txt "한글 $PWD"{ENTER}'
     Until 'PowerShell gets the keys, in the folder of the project' { (Test-Path "$project\typed.txt") -and (Get-Content "$project\typed.txt" -Raw).Contains('한글') -and (Get-Content "$project\typed.txt" -Raw).Contains('Side App') }
-    foreach ($way in 'at-once', 'later') {
-        $good = 0; $failed = @()
-        foreach ($n in 1..30) {
-            Set-Clipboard 'nothing'
-            Press-Keys "sc $way$n 1{ENTER}"
-            foreach ($i in 1..100) { if (Test-Path "$project\$way$n") { break }; Start-Sleep -Milliseconds 50 }
-            if ($way -eq 'later') { Start-Sleep -Milliseconds 1200 }
-            [Side]::Twice($left + 17, $in[1] + 73)
-            Press-Keys '^c'
-            $ok = $false
-            foreach ($i in 1..15) { if ((Get-Clipboard) -eq 'PS') { $ok = $true; break }; Start-Sleep -Milliseconds 100 }
-            if ($ok) { $good++ } else { $failed += "$n[$(Get-Clipboard)]" }
-        }
-        Write-Host "RESULT $way $good of 30, failed: $failed"
+    function Trace { $f = [IO.File]::Open("$out\trace.txt", 'Open', 'Read', 'ReadWrite'); $t = [IO.StreamReader]::new($f).ReadToEnd(); $f.Close(); $t -split "`n" }
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $good = 0; $n = 0
+    while ($clock.Elapsed.TotalSeconds -lt 210) {
+        if ($n % 20 -eq 0) { Press-Keys 'cls{ENTER}'; Start-Sleep 1 }
+        $n++
+        $from = (Trace).Count
+        Set-Clipboard "sc w$n yes"
+        Press-Keys '^v'
+        Start-Sleep -Milliseconds 400
+        Press-Keys '{ENTER}'
+        foreach ($i in 1..60) { if (Test-Path "$project\w$n") { break }; Start-Sleep -Milliseconds 100 }
+        [Side]::Twice($left + 17, $in[1] + 73)
+        Press-Keys '^c'
+        $ok = $false
+        foreach ($i in 1..15) { if ((Get-Clipboard) -eq 'PS') { $ok = $true; break }; Start-Sleep -Milliseconds 100 }
+        if ($ok) { $good++ } else { Write-Host "FAIL $n [$(Get-Clipboard)]"; (Trace) | Select-Object -Skip ($from - 1) | ForEach-Object { Write-Host "FAIL   $_" } }
     }
+    Write-Host "RESULT $good of $n"
+    Write-Host "RESULT gaps over 250: $((Trace | Where-Object { $_ -match 'gap (\d+)' -and [int]$Matches[1] -gt 250 -and $_ -match 'pressed true' }).Count) on presses"
     Screen 'probe'
 }
 finally {

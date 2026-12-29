@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        which: [new, old]
+        which: [new1, new2, new3, new4, old1, old2, old3, old4]
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,12 +29,13 @@ jobs:
             target
           key: windows-debug-none
           restore-keys: windows-debug-
-      - if: matrix.which == 'old'
+      - if: startsWith(matrix.which, 'old')
         shell: bash
         run: |
           git fetch -q --depth 1 origin main
           git checkout -q FETCH_HEAD -- src Cargo.toml Cargo.lock
+          python tr.py
       - run: cargo build --locked
       - shell: pwsh
-        timeout-minutes: 7
+        timeout-minutes: 9
         run: scripts/windows/probe.ps1 target/debug/dotcrew.exe

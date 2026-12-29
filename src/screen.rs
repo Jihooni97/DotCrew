@@ -146,7 +146,7 @@ fn keys(ui: &Ui, shell: &Shell, eye: &mut Eye, events: &[Event]) {
                 }
             }
             Event::Paste(text) => shell.paste(text),
-            Event::Copy => match shell.marked() {
+            Event::Copy => match { let m = shell.marked(); eprintln!("T copy {m:?} at {:.3}", ui.input(|i| i.time)); m } {
                 Some(text) => {
                     ui.ctx().copy_text(text);
                     shell.unmark();
@@ -174,6 +174,15 @@ fn mouse(ui: &Ui, resp: &egui::Response, shell: &Shell, eye: &mut Eye, grid: &Gr
     let at = at?;
     let (row, column, right) = grid.place(at, size);
     let mode = shell.mode();
+    {
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let gap = LAST.lock().unwrap().replace(std::time::Instant::now()).map_or(0, |l| l.elapsed().as_millis());
+        let n = ui.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })).count());
+        let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+        if n > 0 || pressed || released || double || gap > 250 {
+            eprintln!("T {now:.3} gap {gap} presses {n} pressed {pressed} released {released} double {double} over {} at {row},{column} was {:?} popup {}", resp.contains_pointer(), eye.clicks, egui::Popup::is_any_open(ui.ctx()));
+        }
+    }
     let tells = mode.intersects(TermMode::MOUSE_MODE) && !held.shift;
     let tell = |button, pressed| {
         if let Some(bytes) = term::mouse_bytes(button, row, column, pressed, held, mode) {
