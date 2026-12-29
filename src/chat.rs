@@ -1535,6 +1535,14 @@ impl DeckApp {
             self.outbox.drafts.insert(key.into(), draft.clone());
             *ready_to_type = true;
         }
+        // Not while it works: by then the person has other things to say.
+        let can_guess = self.settings.guesses && here && draft.is_empty() && !self.outbox.waits(key) && self.lines.get(key).is_none() && self.outbox.files.get(key).is_none_or(Vec::is_empty);
+        let guess = self.outbox.guess(key).filter(|_| can_guess && status.is_none_or(|s| s != Status::Working)).map(String::from);
+        if let Some(text) = guess.as_ref().filter(|_| ui.memory(|m| m.focused().is_none_or(|f| f == id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))) {
+            draft.clone_from(text);
+            self.outbox.drafts.insert(key.into(), draft.clone());
+            *ready_to_type = true;
+        }
         // Taken out before the field sees it. What an input method hands over with the same key still gets there first.
         let (mut wanted, mut at_once) = (false, false);
         if ui.memory(|m| m.has_focus(id)) {
@@ -1571,9 +1579,9 @@ impl DeckApp {
             let field = ui.allocate_ui(Vec2::new(whole - 86.0 - 38.0 * 2.0, 32.0), |ui| {
                 ui.set_min_height(32.0);
                 egui::ScrollArea::vertical().id_salt(("words", key)).max_height(most).auto_shrink([false, true]).show(ui, |ui| {
-                    let hint = if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
+                    let hint = if let Some(guess) = &guess { guess.as_str() } else if in_line { self.t("다음에 할 일을 적어 주세요", "Write what to do after that") } else { self.t("이어서 할 말을 적어 주세요", "Write what to do next") };
                     let new_line = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
-                    let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(RichText::new(hint).size(reading::SIZE)).desired_rows(1).char_limit(send::LONGEST).return_key(new_line);
+                    let field = egui::TextEdit::multiline(&mut draft).id(id).hint_text(RichText::new(hint).size(reading::SIZE)).desired_rows(1).char_limit(send::LONGEST).return_key(new_line).lock_focus(guess.is_some());
                     let field = ui.add(field.desired_width(f32::INFINITY).frame(Frame::NONE.inner_margin(Margin::symmetric(8, 7))).font(FontId::proportional(reading::SIZE)));
                     changed = field.changed();
                     if std::mem::take(ready_to_type) && self.shot_path.is_none() {
@@ -1651,6 +1659,7 @@ impl DeckApp {
             _ if is_old => (self.t("세션에서 /reload-plugins를 한 번 하면 여기서 멈추기와 바로 전하기도 할 수 있어요", "Run /reload-plugins once in the session to stop it or tell it something at once from here"), hues().faint),
             _ if in_line && !is_empty && can_now && cfg!(windows) => (self.t("Enter는 이 일이 끝난 다음에, Ctrl+Enter는 지금 바로 전해요", "Enter is for after this work, Ctrl+Enter tells it now"), hues().faint),
             _ if in_line && !is_empty && can_now => (self.t("Enter는 이 일이 끝난 다음에, ⌘Enter는 지금 바로 전해요", "Enter is for after this work, ⌘Enter tells it now"), hues().faint),
+            _ if guess.is_some() && draft.is_empty() => (self.t("Tab을 누르면 제안한 말이 들어가요. 보내기 전에 고칠 수 있어요", "Tab takes these words. You can still change them"), hues().faint),
             _ if in_line => (self.t("지금 일이 잘 끝나면 차례대로 시작해요", "They begin one after the other, once the current work has ended well"), hues().faint),
             _ => (self.t("Enter로 보내고, Shift+Enter로 줄을 바꿔요", "Enter sends, Shift+Enter begins a new line"), hues().faint),
         };
@@ -1682,6 +1691,7 @@ impl DeckApp {
         if (wanted || clicked) && trouble.is_none() && here && !waits && !is_empty {
             *ready_to_type = true;
             ui.ctx().request_repaint();
+            self.outbox.drop_guess(key);
             return self.say(key, status);
         }
         false

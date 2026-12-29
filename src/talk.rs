@@ -578,18 +578,20 @@ pub fn sum_up(deeds: &[Deed], ko: bool) -> String {
     let commands = count(|k| *k == Kind::Command);
     let web = count(|k| *k == Kind::Web);
     let pages = count(|k| *k == Kind::Page);
+    let uses = count(|k| *k == Kind::Browse);
     let helpers = count(|k| *k == Kind::Helper);
     let mut files: Vec<&str> = deeds.iter().filter(|d| d.kind == Kind::Change).map(|d| d.about.as_str()).collect();
     files.sort_unstable();
     files.dedup();
     let steps = count(|k| *k == Kind::Plan);
-    let rest = deeds.len() - steps - looked - commands - web - pages - helpers - count(|k| *k == Kind::Change);
+    let rest = deeds.len() - steps - looked - commands - web - pages - uses - helpers - count(|k| *k == Kind::Change);
     let words = [
         (looked, "#번 살펴봄", "look", "looks"),
         (files.len(), "파일 #개 고침", "file changed", "files changed"),
         (commands, "명령 #번", "command", "commands"),
         (web, "웹 #번", "web lookup", "web lookups"),
         (pages, "페이지 #개 엶", "page opened", "pages opened"),
+        (uses, "페이지 #번 씀", "use of the page", "uses of the page"),
         (helpers, "도우미 #번", "helper call", "helper calls"),
         (steps, "할 일 정리 #번", "to-do update", "to-do updates"),
         (rest, "다른 도구 #번", "other tool", "other tools"),

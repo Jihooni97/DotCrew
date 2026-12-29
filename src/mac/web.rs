@@ -1,12 +1,16 @@
 //! Copying and pasting in the browser beside a chat. On a Mac these keys belong to the "Edit" menu, which this app does
 //! not have, so they are handed to the page here. All other keys, and those for our own window, go their usual way.
 
+use crate::hand::Slot;
 use block2::RcBlock;
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, Sel};
 use objc2::{msg_send, sel, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventModifierFlags};
+use objc2_app_kit::{NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSImage};
+use objc2_foundation::{NSDictionary, NSError};
+use objc2_web_kit::WKWebView;
 use std::ptr::NonNull;
 use std::sync::Once;
+use wry::WebViewExtMacOS;
 
 /// What the page does at this key with Command.
 fn action(key: &str, shift: bool) -> Option<Sel> {
@@ -72,4 +76,25 @@ pub fn pass_on_keys() {
             std::mem::forget(monitor);
         }
     });
+}
+
+fn jpeg(picture: &NSImage) -> Option<Vec<u8>> {
+    let dots = NSBitmapImageRep::imageRepWithData(&*picture.TIFFRepresentation()?)?;
+    // SAFETY: without properties there is nothing of a wrong type among them.
+    let file = unsafe { dots.representationUsingType_properties(NSBitmapImageFileType::JPEG, &NSDictionary::new()) };
+    Some(file?.to_vec())
+}
+
+/// What the page shows now, as a JPEG.
+pub fn picture(view: &wry::WebView, answer: Slot<Result<Vec<u8>, String>>) {
+    let done = RcBlock::new(move |picture: *mut NSImage, error: *mut NSError| {
+        // SAFETY: WebKit hands over either of them, and it lives during the call.
+        let (picture, error) = unsafe { (picture.as_ref(), error.as_ref()) };
+        let file = picture.and_then(jpeg).ok_or_else(|| error.map_or("no picture".into(), |e| e.localizedDescription().to_string()));
+        *answer.lock().unwrap() = Some(file);
+    });
+    let view = view.webview();
+    let view: &WKWebView = &view;
+    // SAFETY: called on the main thread, where the window is drawn.
+    unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
 }

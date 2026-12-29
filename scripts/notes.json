@@ -1,23 +1,23 @@
 {
-  "version": "0.1.35",
+  "version": "0.1.36",
   "mac": {
     "ko": [
-      "새 대화가 DotCrew 안에서 바로 열려요. 쓰는 대로 답이 보이고, 멈추기와 바로 전하기, / 명령, 파일 넣기도 돼요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요",
-      "대화 옆에 터미널과 브라우저를 나눠 놓고, 탭을 끌어 자리를 바꿔요. 창 크기를 바꿔도 보기 좋아졌어요"
+      "허락한 사이트에서는 Claude가 대화 옆 브라우저를 직접 읽고, 누르고, 입력해요. Claude가 일을 마치면 다음에 할 말도 제안하고, Tab을 누르면 들어가요. 토큰을 조금 쓰고, 설정에서 끌 수 있어요",
+      "“여기”라고 하면 DotCrew에서 한 말인 것을 Claude가 알아들어요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요"
     ],
     "en": [
-      "New chats open inside DotCrew. Answers appear as they are written, and you can stop the agent, tell it something at once, use / commands and add files. In sessions that are open already, run /reload-plugins once",
-      "Put terminals and the browser side by side and pull tabs to where you want them. Windows of any size look better"
+      "On sites that you allow, Claude reads, clicks and types in the browser beside the chat. Once it is done, it also suggests what to say next, and Tab takes it. That uses a few tokens and can be switched off in the settings",
+      "When you say \"here\", Claude knows that you mean DotCrew. In sessions that are open already, run /reload-plugins once"
     ]
   },
   "windows": {
     "ko": [
-      "새 대화가 DotCrew 안에서 바로 열려요. 쓰는 대로 답이 보이고, 멈추기와 바로 전하기, / 명령, 파일 넣기도 돼요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요",
-      "대화 옆에 터미널과 브라우저를 나눠 놓고, 탭을 끌어 자리를 바꿔요. 창 크기를 바꿔도 보기 좋아졌어요"
+      "허락한 사이트에서는 Claude가 대화 옆 브라우저를 직접 읽고, 누르고, 입력해요. Claude가 일을 마치면 다음에 할 말도 제안하고, Tab을 누르면 들어가요. 토큰을 조금 쓰고, 설정에서 끌 수 있어요",
+      "“여기”라고 하면 DotCrew에서 한 말인 것을 Claude가 알아들어요. 열려 있던 세션은 /reload-plugins를 한 번 해 주세요"
     ],
     "en": [
-      "New chats open inside DotCrew. Answers appear as they are written, and you can stop the agent, tell it something at once, use / commands and add files. In sessions that are open already, run /reload-plugins once",
-      "Put terminals and the browser side by side and pull tabs to where you want them. Windows of any size look better"
+      "On sites that you allow, Claude reads, clicks and types in the browser beside the chat. Once it is done, it also suggests what to say next, and Tab takes it. That uses a few tokens and can be switched off in the settings",
+      "When you say \"here\", Claude knows that you mean DotCrew. In sessions that are open already, run /reload-plugins once"
     ]
   }
 }

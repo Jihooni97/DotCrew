@@ -1015,6 +1015,14 @@ impl DeckApp {
                     "They run in the terminal beside the chat. They stop when DotCrew quits or updates, and Go on opens them again. Switch it off to use a terminal window of its own",
                 ));
                 ui.add_space(8.0);
+                if s.send_tasks {
+                    changed |= switch(ui, &mut s.guesses, tr(lang, "다음에 할 말 제안하기", "Suggest what to say next"), tr(
+                        lang,
+                        "Claude가 일을 마치면 빈 칸에 다음에 할 만한 말이 흐리게 떠요. Tab을 누르면 들어가요. 대화를 보고 있을 때만 만들고, 한 번에 토큰을 조금 써요",
+                        "Once Claude is done, the empty field shows dimly what you could say next, and Tab takes it. Only made while you look at the chat. Each uses a few tokens",
+                    ));
+                    ui.add_space(8.0);
+                }
                 changed |= switch(ui, &mut s.links_beside, tr(lang, "대화의 링크를 옆에 열기", "Open links beside the chat"), tr(
                     lang,
                     here("대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. ⌘를 누른 채 누르면 쓰던 브라우저에서 열려요", "대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. Ctrl을 누른 채 누르면 쓰던 브라우저에서 열려요"),
