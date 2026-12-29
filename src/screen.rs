@@ -18,8 +18,8 @@ pub struct Eye {
     on_its_way: String,
     /// The rest of a turn of the wheel that is less than a line.
     wheel: f32,
-    /// Moment, place and number of the last clicks.
-    clicks: (f64, (usize, usize), u32),
+    /// Moment, picture, place and number of the last clicks.
+    clicks: (f64, u64, (usize, usize), u32),
     /// The person marks text, or a program follows the mouse.
     pulls: Option<Pull>,
     had_focus: bool,
@@ -170,7 +170,12 @@ fn keys(ui: &Ui, shell: &Shell, eye: &mut Eye, events: &[Event]) {
 
 /// Marks text, turns the wheel and tells programs about it. Gives back the link under the pointer.
 fn mouse(ui: &Ui, resp: &egui::Response, shell: &Shell, eye: &mut Eye, grid: &Grid, size: Size) -> Option<Link> {
-    let (at, down, pressed, released, held, now) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.modifiers, i.time));
+    let (at, down, released, held, now) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.primary_released(), i.modifiers, i.time));
+    // On a slow computer several of them come between two pictures.
+    let presses: Vec<Pos2> = ui.input(|i| {
+        let press = |e: &Event| if let Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } = e { Some(*pos) } else { None };
+        i.events.iter().filter_map(press).collect()
+    });
     let at = at?;
     let (row, column, right) = grid.place(at, size);
     let mode = shell.mode();
@@ -180,15 +185,22 @@ fn mouse(ui: &Ui, resp: &egui::Response, shell: &Shell, eye: &mut Eye, grid: &Gr
             shell.say(bytes);
         }
     };
+    let pressed = !presses.is_empty();
     if pressed && resp.contains_pointer() {
         if tells {
             tell(0, true);
             eye.pulls = Some(Pull::Tells((row, column)));
         } else {
-            let (when, place, count) = eye.clicks;
-            let count = if now - when < TOGETHER && place == (row, column) { count % 3 + 1 } else { 1 };
-            eye.clicks = (now, (row, column), count);
-            shell.mark(row, column, right, count);
+            let picture = ui.ctx().cumulative_frame_nr();
+            for at in presses {
+                let (row, column, right) = grid.place(at, size);
+                let (when, last, place, count) = eye.clicks;
+                // Without a picture between them the moments say how slow the computer is, and not the person.
+                let together = now - when < TOGETHER || picture <= last + 1;
+                let count = if count > 0 && together && place == (row, column) { count % 3 + 1 } else { 1 };
+                eye.clicks = (now, picture, (row, column), count);
+                shell.mark(row, column, right, count);
+            }
             eye.pulls = Some(Pull::Marks);
         }
     }
@@ -214,16 +226,6 @@ fn mouse(ui: &Ui, resp: &egui::Response, shell: &Shell, eye: &mut Eye, grid: &Gr
             eye.pulls = None;
         }
         _ => {}
-    }
-    // On a slow computer several clicks come between two pictures, and look like a single one above.
-    let clicks = ui.input(|i| match egui::PointerButton::Primary {
-        b if i.pointer.button_triple_clicked(b) => 3,
-        b if i.pointer.button_double_clicked(b) => 2,
-        _ => 0,
-    });
-    if clicks > eye.clicks.2 && !tells && resp.contains_pointer() {
-        eye.clicks = (now, (row, column), clicks);
-        shell.mark(row, column, right, clicks);
     }
     if !resp.contains_pointer() {
         return None;
@@ -517,25 +519,50 @@ mod tests {
         assert_eq!(shell.said(), "a\t\x1b[Dx\ry");
     }
 
+    /// Runs the clicks of a mouse, as many of its events in each picture, and says what is marked then.
+    fn marked_by(clicks: usize, each: &[usize], seconds: f64) -> Option<String> {
+        let ctx = egui::Context::default();
+        let shell = Shell::sample("one two", Size { columns: 40, lines: 10, cell: (8, 16) }, ctx.clone());
+        let (mut eye, mut time) = (Eye::default(), 1.0);
+        let at = Pos2::new(6.0, 6.0);
+        let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut draw = |events: Vec<Event>| {
+            time += seconds;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, egui::Id::unique("t"), &shell, &mut eye, Lang::Ko);
+            });
+            out.textures_delta.clear();
+        };
+        for _ in 0..2 {
+            draw(vec![Event::PointerMoved(at)]);
+        }
+        let mut events = (0..clicks).flat_map(|_| [true, false]).map(button);
+        for n in each {
+            draw(events.by_ref().take(*n).collect());
+        }
+        assert!(events.next().is_none());
+        let marked = shell.marked();
+        draw(vec![Event::Copy]);
+        assert_eq!(shell.marked(), None);
+        marked
+    }
+
     #[test]
     fn a_word_is_marked_with_two_clicks() {
-        for slow in [false, true] {
-            let ctx = egui::Context::default();
-            let shell = Shell::sample("one two", Size { columns: 40, lines: 10, cell: (8, 16) }, ctx.clone());
-            let mut eye = Eye::default();
-            let at = Pos2::new(6.0, 6.0);
-            let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            for _ in 0..2 {
-                frame(&ctx, &shell, &mut eye, vec![Event::PointerMoved(at)]);
-            }
-            let clicks = [true, false, true, false].map(button);
-            // On a slow computer all of it comes between two pictures.
-            for events in clicks.chunks(if slow { 4 } else { 1 }) {
-                frame(&ctx, &shell, &mut eye, events.to_vec());
-            }
-            assert_eq!(shell.marked().as_deref(), Some("one"), "slow: {slow}");
-            frame(&ctx, &shell, &mut eye, vec![Event::Copy]);
-            assert_eq!(shell.marked(), None);
+        for each in [&[1, 1, 1, 1][..], &[4], &[3, 1], &[2, 2], &[1, 3], &[1, 2, 1]] {
+            assert_eq!(marked_by(2, each, 0.02).as_deref(), Some("one"), "{each:?}");
+        }
+        // As on a computer that needs a third of a second and more for a picture.
+        for each in [&[4][..], &[3, 1], &[2, 2], &[1, 2, 1]] {
+            assert_eq!(marked_by(2, each, 0.4).as_deref(), Some("one"), "slow: {each:?}");
+        }
+        // One click after the other, with time between them, marks nothing.
+        assert_eq!(marked_by(2, &[1, 1, 0, 0, 1, 1], 0.2), None);
+        assert_eq!(marked_by(1, &[2], 0.4), None);
+        // A third one takes the line.
+        for each in [&[1, 1, 1, 1, 1, 1][..], &[6], &[3, 3]] {
+            assert_eq!(marked_by(3, each, 0.05).as_deref().map(str::trim_end), Some("one two"), "{each:?}");
         }
     }
 }

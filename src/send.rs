@@ -3,14 +3,20 @@
 //! A small mod in Claude Code's own folder makes that possible, and it is only there while the person wants it.
 //! Each session with the mod says that it is there in a file of its own. Words for it go into another file, which
 //! the session takes away and submits as the person's own words. If a turn runs, that waits until it is over.
+//!
+//! Codex has a queue of its own for this and needs no mod (`codex_say.rs`). Both look the same to the rest of DotCrew.
 
+use crate::codex_say::{self, Said};
 use crate::hand::{Do, Reply};
 use crate::settings::data_dir;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 const MANIFEST: &str = include_str!("send/.claude-plugin/plugin.json");
@@ -46,6 +52,10 @@ const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
 /// A session reads no more of a file at once.
 const BIGGEST: usize = 3_500_000;
 const MOST_FILES: usize = 20;
+/// How long it is known whether a Codex has a session open.
+const OPEN_FOR: Duration = Duration::from_secs(2);
+/// A Codex that is free takes its next words within a few seconds. An older one never does.
+const CODEX_TAKES_WITHIN: Duration = Duration::from_secs(60);
 pub const LONGEST: usize = 20_000;
 /// Lets a session know the mod that was open before it came. In a terminal and in the Claude app alike.
 pub const CONNECT: &str = "/reload-plugins";
@@ -170,6 +180,10 @@ pub enum Why {
     /// They stood in line, and the person took them out or stopped the turn.
     Removed,
     Closed,
+    /// There is no Codex on this computer that could be asked.
+    NoCodex,
+    /// It has no queue yet.
+    OldCodex,
     Other(String),
 }
 
@@ -205,6 +219,49 @@ pub struct Message {
     in_line: bool,
     /// For the turn that runs, and not after it.
     pub now: bool,
+}
+
+/// Words on their way to a Codex.
+#[derive(Default)]
+struct Way {
+    /// It was asked something and has not answered yet.
+    hears: Option<Receiver<Said>>,
+    /// Their name in the queue of Codex, and the program that has put them there.
+    queued: Option<(String, PathBuf)>,
+    /// They are to come back, and why.
+    back: Option<Option<Why>>,
+    /// They are no longer in the queue. If the session does not show them soon, somebody has taken them out.
+    gone: Option<Instant>,
+    /// The session has nothing to do since then, and still does not take them.
+    rests: Option<Instant>,
+    /// No Codex has the session open since then.
+    closed: Option<Instant>,
+    /// The transcript was looked through up to here.
+    read_to: u64,
+}
+
+impl Way {
+    /// Whether the session has begun with the words of this name. Looks at what is new in its transcript.
+    fn has_begun(&mut self, key: &str, name: &str) -> bool {
+        let Ok(mut file) = std::fs::File::open(key) else { return false };
+        let mut new = Vec::new();
+        if file.seek(SeekFrom::Start(self.read_to)).is_err() || file.read_to_end(&mut new).is_err() {
+            return false;
+        }
+        // The last line may still be on its way.
+        let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        self.read_to += whole as u64;
+        let is_it = |line: &str| {
+            let v = serde_json::from_str::<Value>(line).unwrap_or_default();
+            v.pointer("/payload/item/client_id").or(v.pointer("/payload/client_id")).and_then(Value::as_str) == Some(name)
+        };
+        String::from_utf8_lossy(&new[..whole]).lines().any(|l| l.contains(name) && is_it(l))
+    }
+}
+
+/// Whether this is a session of Codex, which gets its words in another way.
+pub fn is_codex(key: &str) -> bool {
+    codex_say::id_of(key).is_some()
 }
 
 /// A session that takes words.
@@ -300,6 +357,11 @@ impl Drop for Live {
 }
 
 impl Message {
+    /// What stands with these words in the transcript of Codex.
+    fn name(&self) -> String {
+        format!("dotcrew-{}", self.id)
+    }
+
     /// These words of the transcript, which begin there, are the ones that were sent.
     pub fn is(&self, at: u64, words: &str) -> bool {
         at >= self.from && words.trim() == self.text
@@ -385,6 +447,10 @@ pub struct Outbox {
     pub to_line: Vec<(String, String, Option<Why>)>,
     /// When something was sent last, by session. Milliseconds.
     sent_at: HashMap<String, i64>,
+    /// What is on its way to sessions of Codex.
+    ways: HashMap<String, Way>,
+    /// Whether a Codex has these sessions open, and when that was looked up.
+    opens: RefCell<HashMap<String, (Instant, bool)>>,
     looked: Option<Instant>,
     /// The same by the clock on the wall, which goes on while the computer sleeps.
     looked_at: Option<SystemTime>,
@@ -398,6 +464,16 @@ impl Outbox {
         let outbox = Outbox { folder: words_folder(), ..Default::default() };
         outbox.tidy_up();
         outbox
+    }
+
+    /// The person has switched sending to Claude Code on or off. What concerns Codex stays.
+    pub fn restart(&mut self) {
+        let old = std::mem::replace(self, Outbox::new());
+        fn stay<T>(all: HashMap<String, T>) -> HashMap<String, T> {
+            all.into_iter().filter(|(key, _)| is_codex(key)).collect()
+        }
+        (self.drafts, self.files, self.sent, self.returned) = (stay(old.drafts), stay(old.files), stay(old.sent), stay(old.returned));
+        (self.sent_at, self.ways, self.count) = (stay(old.sent_at), old.ways, old.count);
     }
 
     /// Words from an earlier run must not go out now, and nobody waits for their answers.
@@ -421,7 +497,20 @@ impl Outbox {
 
     /// Whether this session takes words.
     pub fn is_here(&self, key: &str) -> bool {
+        if is_codex(key) {
+            return self.is_open(key);
+        }
         id_of(key).is_some_and(|id| self.here.contains_key(id))
+    }
+
+    fn is_open(&self, key: &str) -> bool {
+        let mut opens = self.opens.borrow_mut();
+        if let Some((_, open)) = opens.get(key).filter(|(at, _)| at.elapsed() < OPEN_FOR) {
+            return *open;
+        }
+        let open = codex_say::is_open(key);
+        opens.insert(key.into(), (Instant::now(), open));
+        open
     }
 
     /// Whether the mod of this session can do that: "stop", "now", "live" or "commands".
@@ -546,7 +635,7 @@ impl Outbox {
     }
 
     fn post(&mut self, key: &str, text: &str, in_line: bool, now: bool) {
-        let id = id_of(key).map(String::from).filter(|id| self.here.contains_key(id));
+        let id = id_of(key).map(String::from).filter(|_| self.is_here(key));
         let Some(id) = id.filter(|_| !self.waits(key) && self.trouble(key, text).is_none()) else {
             if in_line {
                 self.to_line.push((key.into(), text.into(), Some(Why::NotTaken)));
@@ -560,6 +649,17 @@ impl Outbox {
         let from = std::fs::metadata(key).map_or(0, |m| m.len());
         let message = Message { id: format!("{at}-{}", self.count), text, step: Step::Sent, since: Instant::now(), from, in_line, now };
         self.returned.remove(key);
+        if is_codex(key) {
+            let name = message.name();
+            self.ways.insert(key.into(), Way { hears: Some(codex_say::send(key, &name, &message.text)), read_to: from, ..Default::default() });
+            if !in_line {
+                self.drafts.remove(key);
+            }
+            self.sent_at.insert(key.into(), at as i64);
+            self.sent.insert(key.into(), message);
+            self.looked = None;
+            return;
+        }
         let _ = std::fs::remove_file(self.file(&id, "state"));
         let content = json!({"id": message.id, "at": at, "text": message.text, "now": now, "command": command}).to_string();
         match crate::ask::put(&self.file(&id, "json"), &content) {
@@ -583,6 +683,14 @@ impl Outbox {
 
     /// Takes the words back, if the session has not got them yet.
     pub fn take_back(&mut self, key: &str, why: Option<Why>) -> bool {
+        if is_codex(key) {
+            // Only Codex knows whether it is too late. `follow_codex` asks it.
+            if let Some(way) = self.ways.get_mut(key).filter(|_| self.sent.get(key).is_some_and(|m| m.step != Step::Begun)) {
+                way.back.get_or_insert(why);
+                self.looked = None;
+            }
+            return false;
+        }
         let Some(id) = id_of(key).map(String::from) else { return false };
         // Whoever moves the file first has the words.
         let mine = self.file(&id, "back");
@@ -592,6 +700,24 @@ impl Outbox {
         let _ = std::fs::remove_file(mine);
         self.give_back(key, why);
         true
+    }
+
+    /// What the sessions of Codex do now that have words in their queue. One that is free and leaves them there is too
+    /// old for this, and they go back to the person.
+    pub fn watch_codex(&mut self, is_free: impl Fn(&str) -> bool) {
+        for (key, way) in &mut self.ways {
+            let waits = is_free(key) && self.sent.get(key).is_some_and(|m| m.step == Step::Taken);
+            way.rests = if waits { way.rests.or(Some(Instant::now())) } else { None };
+            if way.rests.is_some_and(|at| at.elapsed() > CODEX_TAKES_WITHIN) && way.gone.is_none() {
+                way.back.get_or_insert(Some(Why::OldCodex));
+            }
+        }
+    }
+
+    /// Whether the person can still have the words back. Codex keeps them in its queue until it begins.
+    pub fn can_come_back(&self, key: &str) -> bool {
+        let is_early = |m: &Message| m.step == Step::Sent || m.step == Step::Taken && is_codex(key);
+        self.sent.get(key).is_some_and(is_early) && self.ways.get(key).is_none_or(|w| w.back.is_none() && w.gone.is_none())
     }
 
     fn give_back(&mut self, key: &str, why: Option<Why>) {
@@ -706,7 +832,63 @@ impl Outbox {
         }
     }
 
+    /// The same for a session of Codex.
+    fn follow_codex(&mut self, key: &str) {
+        let is_open = self.is_open(key);
+        let (Some(way), Some(message)) = (self.ways.get_mut(key), self.sent.get_mut(key)) else {
+            self.ways.remove(key);
+            self.sent.remove(key);
+            return;
+        };
+        if message.step != Step::Begun && way.has_begun(key, &message.name()) {
+            (message.step, message.since) = (Step::Begun, Instant::now());
+        }
+        if message.step == Step::Begun {
+            if message.since.elapsed() > BEGUN_FOR {
+                self.sent.remove(key);
+                self.ways.remove(key);
+            }
+            return;
+        }
+        let said = match way.hears.as_ref().map(Receiver::try_recv) {
+            Some(Ok(said)) => Some(said),
+            Some(Err(TryRecvError::Disconnected)) => Some(Said::Failed(Why::NotTaken)),
+            _ => None,
+        };
+        let mut returns = None;
+        if let Some(said) = said {
+            way.hears = None;
+            match said {
+                Said::Queued(id, program) => {
+                    way.queued = Some((id, program));
+                    (message.step, message.since) = (Step::Taken, Instant::now());
+                }
+                Said::TakenBack(true) => returns = Some(way.back.take().flatten()),
+                Said::TakenBack(false) => (way.back, way.gone) = (None, Some(Instant::now())),
+                Said::Failed(why) => returns = Some(Some(why)),
+            }
+        }
+        way.closed = if is_open { None } else { way.closed.or(Some(Instant::now())) };
+        if way.gone.is_some_and(|at| at.elapsed() > TAKEN_WITHIN) {
+            returns = Some(Some(Why::Removed));
+        } else if way.closed.is_some_and(|at| at.elapsed() > TAKEN_WITHIN) && way.gone.is_none() {
+            // Or they would begin some day, when somebody opens the session again.
+            way.back.get_or_insert(Some(Why::Closed));
+        }
+        if let Some(why) = returns {
+            self.ways.remove(key);
+            self.give_back(key, why);
+            return;
+        }
+        if let (None, Some((id, program)), true) = (&way.hears, &way.queued, way.back.is_some()) {
+            way.hears = Some(codex_say::take_back(key, id, program));
+        }
+    }
+
     fn follow(&mut self, key: &str) {
+        if is_codex(key) {
+            return self.follow_codex(key);
+        }
         let Some(id) = id_of(key).map(String::from) else { return };
         let file = self.file(&id, "state");
         let said = std::fs::read(&file).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok());

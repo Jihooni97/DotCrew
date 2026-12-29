@@ -80,6 +80,8 @@ pub struct DeckApp {
     pub chat: Option<crate::chat::Chat>,
     /// New chats that the person has left before anything was said in them.
     pub begun: Vec<crate::chat::Chat>,
+    /// What was open when DotCrew ended.
+    pub left: crate::left::Keeper,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
     /// There is a Linux in this Windows.
@@ -222,7 +224,7 @@ impl DeckApp {
         if offline && std::env::var_os("DOTCREW_SEND").is_some() {
             settings.send_tasks = true;
         }
-        let outbox = if settings.send_tasks && !offline { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
+        let outbox = if !offline { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
         let lines = if offline { demo_lines(settings.language == Lang::Ko) } else { crate::line::Lines::load(&store.lines, &store.lines_going_on) };
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
@@ -255,7 +257,7 @@ impl DeckApp {
             notify::clicked(&what);
         }
         spawn_monitor(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), refresh_now.clone());
-        DeckApp {
+        let mut app = DeckApp {
             guide: crate::guide::demo().or((store.guide && shot_path.is_none()).then_some(crate::guide::Scene::Sessions)),
             settings,
             store,
@@ -275,6 +277,7 @@ impl DeckApp {
             finding: demo_finding(),
             chat: crate::chat::demo(),
             begun: Vec::new(),
+            left: Default::default(),
             room: None,
             lesson: None,
             news: News::default(),
@@ -325,7 +328,11 @@ impl DeckApp {
             shot_requested: false,
             shot_image: Arc::new(Mutex::new(None)),
             started: Instant::now(),
+        };
+        if app.shot_path.is_none() {
+            app.open_what_was_left();
         }
+        app
     }
 
     pub fn ko(&self) -> bool {
@@ -528,9 +535,6 @@ impl DeckApp {
 
     /// Sends the next thing to do wherever the one before is done.
     fn move_lines(&mut self, snap: &Snapshot) {
-        if !self.settings.send_tasks {
-            return;
-        }
         for (key, text, why) in std::mem::take(&mut self.outbox.to_line) {
             self.lines.back(&key, text, why.clone().map_or(Halt::Paused, Halt::Returned));
             if why.is_some() {
@@ -538,19 +542,25 @@ impl DeckApp {
             }
         }
         let time = Utc::now().timestamp();
-        self.lines.free(snap.claude_limits.as_ref(), time);
+        let limits = |key: &str| if crate::send::is_codex(key) { snap.codex_limits.as_ref() } else { snap.claude_limits.as_ref() };
+        self.lines.free(limits, time);
         // Every session would seem to be closed right after a sleep of the computer.
         let moving = if self.outbox.is_waking() { vec![] } else { self.lines.moving() };
         for key in moving {
+            let is_codex = crate::send::is_codex(&key);
+            if !is_codex && !self.settings.send_tasks {
+                continue;
+            }
             let s = snap.sessions.iter().find(|s| s.key == key);
             let now = crate::line::Now {
-                status: s.map(|s| s.status),
+                // One of the app of OpenAI leaves the list while it rests, although it is still open there.
+                status: s.map(|s| s.status).or((is_codex && self.outbox.is_here(&key)).then_some(crate::turn::Status::Resting)),
                 finished: s.and_then(|s| s.finished),
                 stopped: s.is_some_and(|s| s.stopped),
                 is_here: self.outbox.is_here(&key),
                 waits: self.outbox.sent.contains_key(&key),
                 sent_at: self.outbox.sent_at(&key),
-                limits: snap.claude_limits.as_ref(),
+                limits: limits(&key),
                 time,
             };
             match self.lines.step(&key, &now) {
@@ -691,7 +701,7 @@ impl DeckApp {
             ctx.request_repaint_after(Duration::from_millis(400));
         }
         crate::send::GUESSES.store(self.settings.guesses, std::sync::atomic::Ordering::Relaxed);
-        if self.settings.send_tasks && self.shot_path.is_none() {
+        if self.shot_path.is_none() {
             self.outbox.look();
             if self.outbox.is_busy() {
                 ctx.request_repaint_after(Duration::from_millis(400));
@@ -732,7 +742,9 @@ impl DeckApp {
                     }
                 }
             }
+            self.outbox.watch_codex(|key| snap.sessions.iter().find(|s| s.key == key).is_none_or(|s| matches!(s.status, crate::turn::Status::Resting | crate::turn::Status::Done)));
             self.move_lines(&snap);
+            self.keep_what_is_open(&snap, false);
             self.end_hush(&snap);
             self.announce_limits(&snap);
             self.announce_day(&snap);
@@ -837,6 +849,9 @@ impl DeckApp {
     pub fn quit(&mut self, ctx: &egui::Context) {
         if self.note_dirty_at.take().is_some() || self.store.waited.secs > 0.0 {
             self.store.save();
+        }
+        if self.shot_path.is_none() {
+            self.keep_what_is_open(&self.snapshot(), true);
         }
         self.quitting = true;
         if self.settings.takes_asks() {

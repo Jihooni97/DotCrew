@@ -81,6 +81,12 @@ impl Tally {
     }
 }
 
+/// What was said in an item of Codex, which notes the words of both sides like this since 0.180.
+pub fn codex_words(item: &Value) -> String {
+    let parts = item.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    parts.iter().filter_map(|p| text(p, "text")).collect::<Vec<_>>().join("\n")
+}
+
 /// Answers that were already counted. A resumed or forked session starts with a copy of the old one.
 #[derive(Default)]
 pub struct Counted(HashSet<u64>);
@@ -496,6 +502,7 @@ impl Transcript {
                     }
                     "turn_aborted" => self.finish(true),
                     "agent_message" => self.say(text(p, "message").unwrap_or_default()),
+                    "item_completed" if p.pointer("/item/type").and_then(Value::as_str) == Some("AgentMessage") => self.say(&codex_words(&p["item"])),
                     "error" => {
                         self.say(text(p, "message").unwrap_or_default());
                         self.failed = true;
@@ -703,6 +710,8 @@ mod tests {
         t.codex(&ev("event_msg", total(100, 40, 10)));
         t.codex(&ev("event_msg", total(100, 40, 10)));
         t.codex(&ev("event_msg", total(300, 200, 30)));
+        t.codex(&ev("event_msg", json!({"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": "soon"}]}})));
+        assert_eq!(t.answer, "soon");
         t.codex(&ev("event_msg", json!({"type": "task_complete", "last_agent_message": "ok"})));
         let sum = t.total();
         assert_eq!((t.ball, t.calls.len(), t.answer.as_str()), (Ball::Person, 0, "ok"));
