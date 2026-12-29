@@ -25,6 +25,8 @@ const MORE: usize = 24;
 const AT_MOST: usize = 600;
 const LONGEST: usize = 40_000;
 const PAUSE: Duration = Duration::from_millis(400);
+/// So often within a pause for the words that are being written.
+const LOOKS: u32 = 3;
 /// Lines of one change, and changes of one stretch of work that are shown line by line.
 const CHANGE_LINES: usize = 60;
 const CHANGES: usize = 40;
@@ -93,6 +95,8 @@ pub struct Talk {
     wants_more: bool,
     /// What was before is being read.
     pub reads_more: bool,
+    /// What the agent is writing now. The pieces have it once it is complete.
+    pub live: Option<String>,
     /// Grows with every change.
     pub version: u64,
     /// Changes when it was read anew from further back.
@@ -119,7 +123,9 @@ impl Open {
 
     #[cfg(debug_assertions)]
     pub fn demo(key: &str, lang: crate::settings::Lang) -> Open {
-        Open { talk: Arc::new(Mutex::new(demo(lang, key))), changed: Default::default() }
+        let mut talk = demo(lang, key);
+        talk.live = std::env::var("DOTCREW_LIVE").ok();
+        Open { talk: Arc::new(Mutex::new(talk)), changed: Default::default() }
     }
 
     pub fn talk(&self) -> std::sync::MutexGuard<'_, Talk> {
@@ -144,6 +150,7 @@ fn follow(path: &Path, codex: bool, from: Option<u64>, to: &Weak<Mutex<Talk>>, c
     let mut reader = Reader::new(len().saturating_sub(span), codex);
     let mut seen = None;
     let mut first = true;
+    let mut live = crate::send::Live::of(&path.to_string_lossy()).filter(|_| !codex && !careful);
     let mut keep = if from.is_some() { usize::MAX } else { AT_MOST };
     loop {
         let stamp = *changed.lock().unwrap();
@@ -197,8 +204,28 @@ fn follow(path: &Path, codex: bool, from: Option<u64>, to: &Weak<Mutex<Talk>>, c
             }
         }
         drop(talk);
-        std::thread::sleep(PAUSE);
+        // Words that are being written come more often than whole paragraphs.
+        for _ in 0..LOOKS {
+            std::thread::sleep(PAUSE / LOOKS);
+            let (Some(live), Some(talk)) = (&mut live, to.upgrade()) else { continue };
+            let words = live.look();
+            let mut talk = talk.lock().unwrap();
+            let words = words.filter(|w| !is_there(&talk.pieces, w));
+            if words != talk.live {
+                talk.live = words;
+                ctx.request_repaint();
+            }
+        }
     }
+}
+
+/// Whether the transcript already has what was being written.
+fn is_there(pieces: &[Piece], words: &str) -> bool {
+    let texts = pieces.iter().rev().take(6).filter_map(|p| match &p.what {
+        What::Agents(text) => Some(text),
+        _ => None,
+    });
+    texts.take(2).any(|t| t.trim_start().starts_with(words.trim()))
 }
 
 struct Reader {
@@ -413,7 +440,10 @@ impl Reader {
 
     fn person(&self, content: &Value, origin: Option<&Value>, found: &mut Vec<What>) {
         // What other programs and agents say has a mark of its own. Ours are the person's words.
-        if origin.is_some_and(|o| text(o, "/kind") != "human" && !is(o, "asUser")) {
+        // A command that was sent from here has our name, but not that mark.
+        let is_theirs = |o: &Value| text(o, "/kind") == "human" || is(o, "asUser");
+        let ours = origin.is_some_and(|o| text(o, "/kind") == "plugin" && text(o, "/name") == "dotcrew" && !is(o, "asUser"));
+        if origin.is_some_and(|o| !is_theirs(o)) && !ours {
             return;
         }
         let parts = content.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -426,6 +456,9 @@ impl Reader {
         if let Some(command) = between(&words, "command-name") {
             let more = between(&words, "command-args").unwrap_or_default();
             return found.push(What::Mine(short(format!("{command} {more}").trim()), 0));
+        }
+        if ours {
+            return;
         }
         if let Some(command) = between(&words, "bash-input") {
             return found.push(What::Mine(short(&format!("! {command}")), 0));
@@ -486,6 +519,13 @@ pub fn all_words(path: &Path, codex: bool) -> Vec<Said> {
     Story::new(codex).read(path, &mut |_, _| {})
 }
 
+/// The whole talk with everything that is shown of it, for saving it. Reads the whole file.
+pub fn whole(path: &Path, codex: bool) -> Vec<Piece> {
+    let mut reader = Reader::new(0, codex);
+    reader.read(path);
+    reader.pieces
+}
+
 /// Reads what was said from the start of a file, and later what was added.
 pub struct Story(Reader);
 
@@ -537,17 +577,19 @@ pub fn sum_up(deeds: &[Deed], ko: bool) -> String {
     let looked = count(|k| *k == Kind::Look);
     let commands = count(|k| *k == Kind::Command);
     let web = count(|k| *k == Kind::Web);
+    let pages = count(|k| *k == Kind::Page);
     let helpers = count(|k| *k == Kind::Helper);
     let mut files: Vec<&str> = deeds.iter().filter(|d| d.kind == Kind::Change).map(|d| d.about.as_str()).collect();
     files.sort_unstable();
     files.dedup();
     let steps = count(|k| *k == Kind::Plan);
-    let rest = deeds.len() - steps - looked - commands - web - helpers - count(|k| *k == Kind::Change);
+    let rest = deeds.len() - steps - looked - commands - web - pages - helpers - count(|k| *k == Kind::Change);
     let words = [
         (looked, "#번 살펴봄", "look", "looks"),
         (files.len(), "파일 #개 고침", "file changed", "files changed"),
         (commands, "명령 #번", "command", "commands"),
         (web, "웹 #번", "web lookup", "web lookups"),
+        (pages, "페이지 #개 엶", "page opened", "pages opened"),
         (helpers, "도우미 #번", "helper call", "helper calls"),
         (steps, "할 일 정리 #번", "to-do update", "to-do updates"),
         (rest, "다른 도구 #번", "other tool", "other tools"),
@@ -663,6 +705,21 @@ mod tests {
             mine("고쳐줘"), mine("hi"), mine("/model opus"), mine("그리고 이것도"), What::Mine("look".into(), 1), What::Agents("Done.".into()),
             What::Note(Note::SummedUp), What::Error("API Error".into()), What::Note(Note::Stopped),
         ]);
+    }
+
+    #[test]
+    fn a_command_that_was_sent_from_here_is_shown() {
+        let ours = json!({"kind": "plugin", "name": "dotcrew"});
+        let line = |origin: &Value, words: &str| json!({"type": "user", "origin": origin, "message": {"role": "user", "content": words}});
+        let command = "<command-message>greet</command-message>\n<command-name>/greet</command-name>\n<command-args>Bob</command-args>";
+        let other = json!({"kind": "plugin", "name": "other"});
+        assert_eq!(read("command", false, &[line(&ours, command), line(&ours, "not theirs"), line(&other, command)]), [mine("/greet Bob")]);
+    }
+
+    #[test]
+    fn what_is_being_written_makes_room_for_the_transcript() {
+        let piece = |text: &str| Piece { id: 1, when: None, what: What::Agents(text.into()) };
+        assert!(is_there(&[piece("All of it.")], "All of ") && !is_there(&[piece("All")], "All of it") && !is_there(&[], "a"));
     }
 
     #[test]

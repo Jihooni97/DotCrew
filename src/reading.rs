@@ -180,10 +180,10 @@ fn letter_at(galley: &egui::Galley, at: Vec2) -> Option<usize> {
     None
 }
 
-/// One line of words. A click on a link opens the web page.
+/// One line of words. A click on a link opens the web page, beside the chat or in the browser of the person.
 pub fn line_of_words(ui: &mut egui::Ui, spans: &[Span], size: f32, color: Color32) {
     if let Some(link) = line(ui, spans, size, color) {
-        if !crate::side::takes_page(link) {
+        if ui.input(|i| i.modifiers.command) || !crate::side::takes_page(link) {
             crate::services::open_page(link);
         }
     }
@@ -208,7 +208,10 @@ fn line<'a>(ui: &mut egui::Ui, spans: &[Span<'a>], size: f32, color: Color32) ->
     let link = under.map(|s| s.link).filter(|l| !l.is_empty())?;
     // The name can say anything, so the person sees the address before the click.
     let clicked = label.clicked();
-    label.on_hover_text_at_pointer(link);
+    match crate::side::hint(link) {
+        "" => label.on_hover_text_at_pointer(link),
+        hint => label.on_hover_text_at_pointer(format!("{link}\n{hint}")),
+    };
     if !is_web(link) {
         return None;
     }

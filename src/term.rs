@@ -175,17 +175,27 @@ fn config() -> Config {
 
 /// The shell of the person, as a terminal starts it.
 #[cfg(unix)]
-fn shell(_folder: &str) -> (tty::Shell, Option<PathBuf>, bool) {
+fn shell(folder: &str, first: Option<&str>) -> (tty::Shell, Option<PathBuf>, bool) {
     let own = std::env::var("SHELL").ok().map(PathBuf::from).filter(|s| s.is_absolute() && s.exists());
-    (tty::Shell::new(own.map_or_else(|| "/bin/zsh".into(), |s| s.to_string_lossy().into()), vec!["-l".into()]), Some(folder_or_home(_folder)), false)
+    let own: String = own.map_or_else(|| "/bin/zsh".into(), |s| s.to_string_lossy().into());
+    let mut args = vec!["-l".to_string()];
+    if let Some(first) = first {
+        args.extend(["-i".into(), "-c".into(), format!("{first}; exec {} -l", crate::services::quoted(&own))]);
+    }
+    (tty::Shell::new(own, args), Some(folder_or_home(folder)), false)
 }
 
 #[cfg(windows)]
-fn shell(folder: &str) -> (tty::Shell, Option<PathBuf>, bool) {
+fn shell(folder: &str, first: Option<&str>) -> (tty::Shell, Option<PathBuf>, bool) {
     if let Some((distro, path)) = crate::wsl::place_of(folder) {
         return (tty::Shell::new("wsl.exe".into(), vec!["-d".into(), distro, "--cd".into(), path]), None, true);
     }
-    (tty::Shell::new("powershell.exe".into(), vec!["-NoLogo".into()]), Some(folder_or_home(folder)), false)
+    let mut args = vec!["-NoLogo".to_string()];
+    if let Some(first) = first {
+        // PowerShell would take claude.ps1, which it does not run as Windows comes. The one for cmd always runs.
+        args.extend(["-NoExit".into(), "-Command".into(), format!("cmd /c {first}")]);
+    }
+    (tty::Shell::new("powershell.exe".into(), args), Some(folder_or_home(folder)), false)
 }
 
 /// The folder of a project can be gone, and the Claude app has none.
@@ -195,8 +205,9 @@ fn folder_or_home(folder: &str) -> PathBuf {
 }
 
 impl Shell {
-    pub fn start(folder: &str, size: Size, lang: Lang, ctx: egui::Context) -> std::io::Result<Shell> {
-        let (shell, working_directory, is_inside) = shell(folder);
+    /// `first` runs before the person can type. Afterwards the shell is there as always.
+    pub fn start(folder: &str, first: Option<&str>, size: Size, lang: Lang, ctx: egui::Context) -> std::io::Result<Shell> {
+        let (shell, working_directory, is_inside) = shell(folder, first);
         let mut env: std::collections::HashMap<String, String> = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "DotCrew"), ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))]
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .into();
@@ -222,14 +233,18 @@ impl Shell {
         let events = EventLoop::new(term.clone(), Ears(heard.clone()), pty, true, false)?;
         let _ = heard.to.set(events.channel());
         events.spawn();
-        Ok(Shell {
+        let shell = Shell {
             term,
             heard,
             pid,
             #[cfg(unix)]
             line,
             is_inside,
-        })
+        };
+        if let Some(first) = first.filter(|_| is_inside) {
+            shell.say(format!("{first}\r"));
+        }
+        Ok(shell)
     }
 
     /// Nothing runs in it: this text is on the screen.
@@ -753,13 +768,49 @@ mod tests {
         assert_eq!(mouse_bytes(0, 1, 400, true, m, TermMode::NONE), None);
     }
 
+    /// What runs first counts as busy, and leaves a shell behind.
+    #[test]
+    fn a_shell_begins_with_a_command() {
+        let folder = std::env::temp_dir().join(format!("dotcrew-first-{} it's", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let size = Size { columns: 100, lines: 30, cell: (8, 16) };
+        let first = if cfg!(windows) { "ping -n 4 127.0.0.1" } else { "sleep 3" };
+        let shell = Shell::start(&folder.to_string_lossy(), Some(first), size, Lang::En, Default::default()).unwrap();
+        let wait = |what: &str, busy: bool| {
+            let from = Instant::now();
+            // What a shell itself starts at first is over soon.
+            let mut calm = 0;
+            while calm < 8 {
+                assert!(from.elapsed() < Duration::from_secs(60), "{what}: {}", shell.text());
+                calm = if shell.is_busy() == busy { calm + 1 } else { 0 };
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait("the command does not run", true);
+        wait("the command does not end", false);
+        assert!(!shell.has_ended());
+        let (hello, answer) = if cfg!(windows) { ("echo ('is' + 'there')\r", "isthere") } else { ("echo is''there\r", "isthere") };
+        let from = Instant::now();
+        let mut asked = Instant::now() - Duration::from_secs(60);
+        while !shell.text().contains(answer) {
+            assert!(from.elapsed() < Duration::from_secs(60), "no shell: {}", shell.text());
+            if asked.elapsed() > Duration::from_secs(8) {
+                shell.type_in(hello);
+                asked = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(shell);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// The real shell of this computer.
     #[test]
     fn a_real_shell_answers_and_ends() {
         let folder = std::env::temp_dir().join(format!("dotcrew-shell-{}-한글", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let size = Size { columns: 100, lines: 30, cell: (8, 16) };
-        let shell = Shell::start(&folder.to_string_lossy(), size, Lang::Ko, Default::default()).unwrap();
+        let shell = Shell::start(&folder.to_string_lossy(), None, size, Lang::Ko, Default::default()).unwrap();
         let wait = |what: &str, secs: u64, ok: &dyn Fn() -> bool| {
             let from = Instant::now();
             while !ok() {

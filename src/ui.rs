@@ -13,7 +13,7 @@ use crate::notify;
 use crate::past::{Finding, Past};
 use crate::room::{self, Decor, Guest, Place, Season};
 use crate::search::Wanted;
-use crate::send::{self, Outbox, Why};
+use crate::send::{self, Why};
 use crate::services;
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Tell};
 use crate::signed::Offer;
@@ -36,6 +36,40 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let r = out.response.rect;
     ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
     out.inner
+}
+
+/// The widest that a page gets. In a wider window it stands in the middle, or what belongs together would be far apart.
+pub const PAGE: f32 = 1000.0;
+
+/// The place for something that is this wide at most: in the middle, with this much room at the left and the right.
+fn middle(room: egui::Rect, [left, right]: [f32; 2], most: f32) -> egui::Rect {
+    let free = (room.width() - left - right).max(0.0);
+    let wide = free.min(most);
+    egui::Rect::from_min_size(room.min + Vec2::new(left + ((free - wide) / 2.0).floor(), 0.0), Vec2::new(wide, room.height()))
+}
+
+/// Draws in the middle of the room that there is.
+pub fn column<R>(ui: &mut egui::Ui, sides: [f32; 2], most: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let place = middle(ui.available_rect_before_wrap(), sides, most);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+        ui.set_width(place.width());
+        add(ui)
+    })
+    .inner
+}
+
+/// Columns of the same width with clear space between them, so that nobody takes the end of one for the start of the next.
+pub fn beside<R>(ui: &mut egui::Ui, many: usize, add: impl FnOnce(&mut [egui::Ui]) -> R) -> R {
+    let own = ui.spacing().item_spacing.x;
+    let gap = if ui.available_width() < 800.0 { 24.0 } else { 40.0 };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.columns(many, |cols| {
+            cols.iter_mut().for_each(|c| c.spacing_mut().item_spacing.x = own);
+            add(cols)
+        })
+    })
+    .inner
 }
 
 pub fn section_title(ui: &mut egui::Ui, text: &str) {
@@ -62,13 +96,16 @@ pub fn check(ui: &mut egui::Ui, on: &mut bool, label: impl Into<RichText>) -> eg
 
 pub fn progress_bar(ui: &mut egui::Ui, frac: f32, color: Color32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let count = (rect.width() / (height + 2.0)).floor().max(1.0) as usize;
+    let count = ((rect.width() + 2.0) / (height + 2.0)).floor().max(1.0) as usize;
+    // A little wider than high, so that the last one ends where the line above ends.
+    let scale = ui.ctx().pixels_per_point();
+    let at = |i: usize| (i as f32 * (rect.width() + 2.0) / count as f32 * scale).round() / scale;
     // Even a little shows as one pixel.
     let lit = if frac > 0.0 { ((frac.min(1.0) * count as f32).round() as usize).max(1) } else { 0 };
     // And it looks full only when it is.
     let lit = if frac < 1.0 && count > 1 { lit.min(count - 1) } else { lit };
     for i in 0..count {
-        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * (height + 2.0), 0.0), Vec2::splat(height));
+        let r = egui::Rect::from_min_size(rect.min + Vec2::new(at(i), 0.0), Vec2::new(at(i + 1) - at(i) - 2.0, height));
         ui.painter().rect_filled(r, 1.0, if i < lit { color } else { hues().track });
     }
 }
@@ -182,6 +219,42 @@ pub fn load_color(pct: f64) -> Color32 {
 }
 
 impl eframe::App for DeckApp {
+    /// Tries of the program type without a person: DOTCREW_KEYS="3 say hello|4 Enter|9 Escape|12 cmd+Enter", in seconds.
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let Ok(plan) = std::env::var("DOTCREW_KEYS") else { return };
+        ctx.request_repaint_after(Duration::from_millis(100));
+        let done = DONE.load(std::sync::atomic::Ordering::Relaxed);
+        let Some((at, what)) = plan.split('|').nth(done).and_then(|step| step.split_once(' ')) else { return };
+        if self.started.elapsed().as_secs_f32() < at.parse().unwrap_or(0.0) {
+            return;
+        }
+        if let Some(c) = &self.chat {
+            let (key, status) = (&c.key, self.snapshot().sessions.iter().find(|s| s.key == c.key).map(|s| (s.status, s.stopped)));
+            eprintln!("{at}s {what}: {status:?}, here {}, draft {:?}, sent {:?}, back {:?}, line {:?}", self.outbox.is_here(key), self.outbox.drafts.get(key), self.outbox.sent.get(key).map(|m| (m.step, &m.text)), self.outbox.returned.get(key), self.lines.get(key).map(|l| (&l.items, &l.halt)));
+        }
+        DONE.store(done + 1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(text) = what.strip_prefix("say ") {
+            return input.events.push(egui::Event::Text(text.into()));
+        }
+        eprintln!("   side: {}. begun {}, leaving {:?}", self.side.about(), self.begun.len(), self.side.leaving);
+        if let Some((x, y)) = what.strip_prefix("click ").and_then(|at| at.split_once(',')) {
+            let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+            input.events.push(egui::Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+            return;
+        }
+        let (name, modifiers) = what.strip_prefix("cmd+").map_or((what, egui::Modifiers::NONE), |name| (name, egui::Modifiers::COMMAND));
+        if let Some(key) = egui::Key::from_name(name) {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+            }
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.background_tick(ctx);
     }
@@ -209,6 +282,7 @@ impl eframe::App for DeckApp {
             }));
         }
 
+        self.keys(&ctx, &snap);
         egui::Panel::left("rail")
             .exact_size(84.0)
             .resizable(false)
@@ -216,7 +290,8 @@ impl eframe::App for DeckApp {
             .frame(Frame::NONE.fill(hues().bg).inner_margin(Margin::symmetric(10, 16)))
             .show(ui, |ui| self.rail(ui, &snap));
 
-        const SIDES: Margin = Margin { left: 24, right: 24, top: 10, bottom: 16 };
+        const SIDE: f32 = 24.0;
+        const BELOW: i8 = 16;
         // Above the title when there is no room above it.
         const ALONE: i8 = 18;
         egui::CentralPanel::default().frame(Frame::NONE.fill(hues().bg)).show(ui, |ui| {
@@ -231,8 +306,8 @@ impl eframe::App for DeckApp {
                     if room {
                         self.room(ui, &snap);
                     }
-                    let top = if room { SIDES.top } else { ALONE };
-                    Frame::NONE.inner_margin(Margin { top, ..SIDES }).show(ui, |ui| {
+                    let top = if room { 10 } else { ALONE };
+                    Frame::NONE.inner_margin(Margin { left: 0, right: 0, top, bottom: BELOW }).show(ui, |ui| column(ui, [SIDE; 2], PAGE, |ui| {
                         self.guide_card(ui, &snap);
                         self.top_bar(ui, &snap, accounts);
                         ui.add_space(4.0);
@@ -243,26 +318,29 @@ impl eframe::App for DeckApp {
                             self.grown_line(ui);
                         }
                         self.sessions_tab(ui, &snap);
-                    });
+                    }));
                 });
                 return;
             }
-            Frame::NONE.inner_margin(Margin { top: ALONE, ..SIDES }).show(ui, |ui| {
-                self.top_bar(ui, &snap, accounts);
-                ui.add_space(4.0);
-                self.update_line(ui);
+            Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: ALONE, bottom: BELOW }).show(ui, |ui| {
+                column(ui, [SIDE; 2], PAGE, |ui| {
+                    self.top_bar(ui, &snap, accounts);
+                    ui.add_space(4.0);
+                    self.update_line(ui);
+                });
+                // As wide as the window, so that it can be scrolled next to the page as well.
                 let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 // Pictures can show the lower part of a page.
                 if let Some(y) = std::env::var("DOTCREW_SCROLL").ok().filter(|_| cfg!(debug_assertions)).and_then(|y| y.parse().ok()) {
                     area = area.vertical_scroll_offset(y);
                 }
-                area.show(ui, |ui| match self.tab {
+                area.show(ui, |ui| column(ui, [SIDE; 2], PAGE, |ui| match self.tab {
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
                     Tab::Stats => self.stats_tab(ui, &snap),
                     Tab::Tools => self.tools_tab(ui, &metrics),
                     Tab::Settings => self.settings_tab(ui, &snap),
                     Tab::Sessions => {}
-                });
+                }));
             });
         });
 
@@ -310,9 +388,14 @@ impl DeckApp {
         let first = usize::from(guide.is_some());
         let sessions = snap.sessions.iter().map(|s| Guest { figure: self.figure_of(&s.project_name), place: place(s) });
         let guests: Vec<Guest> = guide.into_iter().chain(sessions).collect();
-        // Whole screen pixels, and less of them in a low window.
+        // Whole screen pixels: small ones in a low window, larger ones where the room would look empty.
         let scale = ui.ctx().pixels_per_point();
-        let cell = (if ui.ctx().content_rect().height() < 620.0 { 4.0 } else { 5.0 } * scale).round() / scale;
+        let cell = (match (ui.available_width(), ui.ctx().content_rect().height()) {
+            (_, high) if high < 620.0 => 4.0,
+            (wide, high) if wide >= 1700.0 && high >= 1000.0 => 7.0,
+            (wide, high) if wide >= 1300.0 && high >= 840.0 => 6.0,
+            _ => 5.0,
+        } * scale).round() / scale;
         let wide = (ui.available_width() / cell).ceil().max(1.0) as usize;
         let tick = if menubar::may_move() { (ui.input(|i| i.time) * room::PACE) as u64 } else { 0 };
         let size = Vec2::new(wide as f32, room::HIGH as f32) * cell;
@@ -591,7 +674,7 @@ impl DeckApp {
                 if resp.clicked() {
                     // From a talk back to everyone.
                     if sel && tab == Tab::Sessions {
-                        self.chat = None;
+                        self.leave_chat();
                     }
                     self.tab = tab;
                 }
@@ -1264,14 +1347,15 @@ impl DeckApp {
                 let hint = tr(lang, "최근 30분 활동", "Activity in the last 30 minutes");
                 activity_pixels(ui, &s.pulse, hues().accent, hint);
                 ui.add_space(4.0);
-                ui.label(RichText::new(hint).size(13.0).color(hues().faint));
+                ui.add(egui::Label::new(RichText::new(hint).size(13.0).color(hues().faint)).truncate());
             });
             if let Some(full) = s.full {
                 ui.horizontal(|ui| {
                     pixel_bar(ui, full.percent.into(), if full.is_nearly_full() { hues().warn } else { hues().accent });
                     ui.add_space(4.0);
                     let hint = if full.sums_up { tr(lang, "다 차면 앞 내용이 요약돼요", "What was said before gets summed up when it is full") } else { "" };
-                    ui.label(RichText::new([full.text(ko).as_str(), hint].join(if hint.is_empty() { "" } else { ". " })).size(13.0).color(hues().faint));
+                    let text = [full.text(ko).as_str(), hint].join(if hint.is_empty() { "" } else { ". " });
+                    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(hues().faint)).truncate());
                 });
             }
             let changed = s.changed.list(&s.project_path);
@@ -1385,7 +1469,7 @@ impl DeckApp {
                 self.outbox.drafts.insert(s.key.clone(), draft.clone());
             }
         }
-        let trouble = Outbox::trouble(&draft);
+        let trouble = self.outbox.trouble(&s.key, &draft);
         let ready = trouble.is_none() && here && !self.lines.is_full(&s.key);
         let mut send = by_key;
         ui.horizontal(|ui| {
@@ -1461,11 +1545,15 @@ impl DeckApp {
             Some(found) => {
                 const SHOWN: usize = 60;
                 let wanted = Wanted::new(&finding.words);
-                let mut go = None;
+                let (mut go, mut goes_on) = (None, None);
                 for (p, hits) in found.iter().take(SHOWN) {
                     let open = snap.sessions.iter().find(|s| s.open && s.key == p.key);
-                    if self.past_row(ui, p, open, &mut finding.said) {
+                    let mut here = false;
+                    if self.past_row(ui, p, open, &mut finding.said, &mut here) {
                         go = Some((p, None));
+                    }
+                    if here {
+                        goes_on = Some(p);
                     }
                     let shown = if finding.wide.contains(&p.key) { hits.len() } else { HITS };
                     for hit in hits.iter().take(shown) {
@@ -1489,7 +1577,9 @@ impl DeckApp {
                 if finding.reads() && !wanted.is_empty() {
                     ui.label(RichText::new(tr(lang, "나눈 말을 더 읽고 있어요", "Still reading what was said")).size(13.0).color(hues().faint));
                 }
-                if let Some((p, hit)) = go {
+                if let Some(p) = goes_on {
+                    self.go_on_beside(&p.session(), &p.command());
+                } else if let Some((p, hit)) = go {
                     let s = snap.sessions.iter().find(|s| s.key == p.key).cloned().unwrap_or_else(|| p.session());
                     match hit {
                         Some(h) => self.open_chat_at(&s, Goal { id: h.id, down: h.down, wanted, call: None }),
@@ -1509,7 +1599,7 @@ impl DeckApp {
         }
     }
 
-    fn past_row(&mut self, ui: &mut egui::Ui, p: &Past, open: Option<&Session>, said: &mut Option<(String, String)>) -> bool {
+    fn past_row(&mut self, ui: &mut egui::Ui, p: &Past, open: Option<&Session>, said: &mut Option<(String, String)>, here: &mut bool) -> bool {
         let lang = self.settings.language;
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", p.project, p.title)));
@@ -1528,7 +1618,10 @@ impl DeckApp {
             }
         } else if p.is_there() {
             let tip = format!("{}\n{}", p.folder, p.command());
-            if row.button(self.t("이어서 하기", "Go on")).on_hover_text(tip).clicked() {
+            let goes_on = row.button(self.t("이어서 하기", "Go on")).on_hover_text(tip).clicked();
+            if goes_on && self.runs_beside(&p.folder) {
+                *here = true;
+            } else if goes_on {
                 let text = match services::run_in_terminal(&p.folder, &p.command()) {
                     Ok(()) => self.t("터미널을 열었어요", "Opened a terminal").to_string(),
                     Err(e) => format!("{} {e}", self.t("터미널을 열지 못했어요:", "Could not open a terminal:")),
@@ -1601,6 +1694,22 @@ fn hit_row(ui: &mut egui::Ui, p: &Past, hit: &crate::search::Hit, wanted: &Wante
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_stands_in_the_middle_of_a_wide_window() {
+        let at = |wide: f32, sides| {
+            let r = middle(egui::Rect::from_min_size(egui::pos2(84.0, 10.0), Vec2::new(wide, 500.0)), sides, PAGE);
+            (r.left() - 84.0, r.width())
+        };
+        // No room to waste: from one side to the other.
+        assert_eq!(at(676.0, [24.0; 2]), (24.0, 628.0));
+        assert_eq!(at(1048.0, [24.0; 2]), (24.0, PAGE));
+        // As much free on the left as on the right, however wide the window is.
+        assert_eq!(at(1428.0, [24.0; 2]), (214.0, PAGE));
+        assert_eq!(at(3000.0, [24.0; 2]), (1000.0, PAGE));
+        assert_eq!(at(1210.0, [0.0, 10.0]), (100.0, PAGE));
+        assert_eq!(at(20.0, [24.0; 2]).1, 0.0);
+    }
 
     #[test]
     fn unknown_prices_are_not_hidden() {

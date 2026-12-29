@@ -53,6 +53,8 @@ pub enum Kind {
     Look,
     Change,
     Web,
+    /// Shows a page beside the chat.
+    Page,
     Plan,
     Helper,
     Wait,
@@ -68,6 +70,10 @@ impl Kind {
         if let Some(rest) = tool.strip_prefix("mcp__") {
             if rest.ends_with("__update_plan") {
                 return Kind::Plan;
+            }
+            // Our own tool, see `send`.
+            if rest == "dotcrew__open_page" {
+                return Kind::Page;
             }
             return Kind::Connector(rest.split("__").next().unwrap_or(rest).replace('_', " "));
         }
@@ -94,6 +100,7 @@ impl Kind {
             Kind::Look => ("살펴봄", "Look"),
             Kind::Change => ("고침", "Change"),
             Kind::Web => ("웹", "Web"),
+            Kind::Page => ("페이지", "Page"),
             Kind::Plan => ("할 일", "To-dos"),
             Kind::Helper => ("도우미", "Helper"),
             Kind::Wait => ("기다림", "Wait"),
@@ -110,6 +117,7 @@ impl Kind {
             Kind::Look => ("코드 살펴보는 중", "Looking through the code"),
             Kind::Change => ("코드 고치는 중", "Changing the code"),
             Kind::Web => ("웹에서 찾아보는 중", "Looking it up on the web"),
+            Kind::Page => ("옆에 페이지 여는 중", "Opening a page beside the chat"),
             Kind::Plan => ("할 일 정리하는 중", "Sorting out its to-dos"),
             Kind::Helper => ("도우미와 나눠서 하는 중", "Sharing the work with helpers"),
             Kind::Wait => ("결과 기다리는 중", "Waiting for a result"),
@@ -128,6 +136,7 @@ impl Kind {
             Kind::Command => ("이 명령, 돌려도 될까요?", "May I run this command?"),
             Kind::Change => ("이 파일, 고쳐도 될까요?", "May I change this file?"),
             Kind::Web => ("웹에서 찾아봐도 될까요?", "May I look this up on the web?"),
+            Kind::Page => ("이 페이지, 옆에 열어도 될까요?", "May I open this page beside the chat?"),
             Kind::Question => ("물어볼 게 있어요", "I have a question"),
             Kind::Review => ("계획을 봐 주세요", "Please look at my plan"),
             Kind::Connector(name) | Kind::Other(name) => {

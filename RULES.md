@@ -246,7 +246,10 @@ quiet, not that it hangs, because nobody can know that from outside.
 ## The chat (`src/talk.rs`, `src/chat.rs`)
 
 - A click on a session opens it. The transcript is the only source: nothing is started or kept for the chat, and the
-  session goes on where it was opened. So words appear when the agent has written them down, a paragraph at a time.
+  session goes on where it was opened.
+- The transcript gets a paragraph when it is complete. While a chat is open, `Live` says so in `<session>.watch` every 4 s,
+  and the mod writes the words that are being written into `<session>.live`, four times a second at most. Nobody looks:
+  nothing is written. Once the transcript has them, they are shown from there.
 - Transcripts can have hundreds of megabytes, mostly results of tools. The last 2 MB are read, and up to 32 MB until
   there are 12 texts. "Show what was before" goes on until there are 24 more, however far back they are. At most 600
   pieces stay in memory until then. What was open stays open, also when a stretch of work now begins further back.
@@ -261,8 +264,14 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Up to 12 texts of 300 letters can be kept for later. They are in `store.json`. A click sends one the same way as the
   field does, and only when a text could be sent; if something is in the field, it is added there instead. There are none
   at first. `DOTCREW_SAYINGS=a|b` has samples for pictures.
-- "New chat" opens a terminal with `claude` in a folder that had a session before. The first session that then says
-  in `<session>.here` that it is in this folder is taken for the new one. Without the mod it is the first new one in the list.
+- "New chat" starts `claude` in a terminal beside the chat, in a folder that had a session before or in any other. The first session
+  that then says in `<session>.here` that it is in this folder is taken for the new one. Without the mod it is the first new one in
+  the list. As soon as it takes words, its terminal folds away, unless the person had something open there. Until then it is in
+  sight, because Claude Code can ask whether it may trust the folder.
+- "Go on" does the same with `claude --resume`, and with `codex resume` in the list of past sessions.
+- A new chat that was left before its first words keeps a row at the top of the list, or nobody could reach its terminal.
+- These sessions end with DotCrew. The question before quitting and updating says so, and that "Go on" starts them again. With
+  "Run new chats inside DotCrew" off, a terminal window of its own opens, and the session outlives DotCrew.
 - Codex, Cowork and sessions inside of WSL can only be read.
 - Only addresses that begin with `http://` or `https://` open with a click, because an agent can write anything. The
   pointer shows the address first. That of a file is shown in the same way, but opens nothing.
@@ -273,7 +282,7 @@ quiet, not that it hangs, because nobody can know that from outside.
 - The time and the button for copying stand under the last words of a turn. It copies them as the agent wrote them, with
   their marks. Each box of program text copies itself.
 - `DOTCREW_CHAT=<session>` shows a chat in the pictures of a debug build, with `+` everything is open, and `new` is the
-  choice of a folder. `DOTCREW_NO_TERMINAL=1` keeps a debug build on the Mac from opening one.
+  choice of a folder, `started` a chat before its first words. `DOTCREW_NO_TERMINAL=1` keeps a debug build on the Mac from opening one.
 
 - The steps of the agent (`src/todo.rs`) come from its own calls: `TodoWrite`, `TaskCreate` and `TaskUpdate` of Claude Code,
   `update_plan` of the Claude app and of Codex. They stand below "Thinking it over" while it works, and only if they belong
@@ -285,7 +294,15 @@ quiet, not that it hangs, because nobody can know that from outside.
   least 360 points; without room for three columns the list goes away, and "Back to the list" takes its place.
 - The terminal runs the person's own shell: `$SHELL -l` on a Mac, PowerShell on Windows, the shell of the Linux for a folder
   inside of WSL. `alacritty_terminal` does the emulation. Nothing is typed there that the person has not typed.
-- Folding it away or closing the window ends nothing. "End" asks once more if something runs, and so do quitting and
+  The agent of a new chat is part of the command that starts the shell (`-c`, `-Command`), and the shell stays when it ends. On
+  Windows it goes through `cmd /c`, because PowerShell would take `claude.ps1`, which it may not run.
+- The button above the chat opens a menu as long as nothing stands here: a terminal, the browser, or both above each other.
+  Later it folds all of it away and back, and the plus after the tabs has the menu.
+- A tab can be pulled (`src/panes.rs`): into the middle of a pane or among its tabs it joins them, at an edge it divides the pane.
+  What the mark shows is exactly what comes of it. Each pane keeps 200 by 150 points. If the window gets too small for all of
+  them, there is one pane with all tabs until there is room again. Escape lets go of a tab. The arrangement ends with the app.
+- The page goes away while a menu is open or a tab is pulled, because it would cover both.
+- Folding it away or closing the window ends nothing. The cross of a tab asks once more if something runs, and so do quitting and
   updating, because all of it ends with the app. On a Mac a job in the background of a shell does not count.
 - What a program prints cannot reach the clipboard or read it. A paste loses its control characters, so that it can neither
   end itself nor press keys.
@@ -295,9 +312,18 @@ quiet, not that it hangs, because nobody can know that from outside.
   nothing. What wants a window of its own opens in the person's browser. A Mac shows pages without encryption only from
   this computer and its own network.
 - An address on this computer is first asked whether anybody answers, and again every 2 s until somebody does.
-- A click on a link of the chat or the terminal opens here if it leads to this computer, and in the person's browser otherwise.
+- A click on a link of the chat opens here, unless the person has turned that off in the settings; with Cmd or Ctrl held it opens in
+  their own browser. A link of the terminal, or any link with the setting off, opens here only if it leads to this computer.
+- An agent shows a page here with the tool `open_page` of the mod, after Claude Code's own question for permission. The mod
+  writes `<session>.page` into `words`, and `<session>.opened` answers with the title. An agent cannot click, type or read there.
+- The phone in the row of the browser makes the page 390 points wide.
 - At most three pages stay loaded. The page lies above everything that DotCrew draws, so it goes away under a question.
 - `DOTCREW_SIDE=shell`, `web` or an address shows it in the pictures of a debug build, `DOTCREW_LEAVE=1` the question.
+
+## Saving a chat (`src/keep.rs`)
+
+- "Save chat" under "Details" writes the whole transcript as Markdown to the place that the person picks in the system's dialog.
+  Of commands and changed files it holds only the one line that the chat shows too, not their contents.
 
 ## The next task (`src/send.rs`)
 
@@ -312,8 +338,20 @@ quiet, not that it hangs, because nobody can know that from outside.
   and DotCrew throws away what is left from an earlier run.
 - Nothing is sent that the person has not sent or queued with a click, Enter in the chat, or Command (Ctrl) and Enter in the list,
   and only one text at a time for a session.
-- Text that starts with "/" stays here, because Claude Code refuses it. After Esc it takes nothing until the person has
-  said something in the terminal.
+- After Esc in the terminal it takes nothing until the person has said something there. A turn that was ended from DotCrew
+  has no such effect.
+- `<session>.here` has a second line with what the mod can do (`stop now live commands`). A session that still has an older
+  one gets no buttons for that, and a hint to run `/reload-plugins`.
+- **Stop**: `<session>.stop` ends the turn that runs (`$.turn.abort`). The transcript says nothing about that, so the mod
+  writes the time into `<session>.stopped`, and `Transcript::stopped_at` ends the turn in the list. Esc has to be pressed
+  twice, because before it only led back to the list.
+- **Tell it now**: `"now": true` goes into the turn that runs, after the tools that are at work (`wait: false`). Enter still
+  queues, and Command (Ctrl) and Enter tells it now. The queue does not wait for a turn after such words.
+- **Commands**: only those that the mod has listed in `<session>.commands`. Of the ones of Claude Code itself these are the
+  few that only start work. `/usage`, `/model` and others open a window in the terminal, and the session then takes nothing
+  until somebody closes it there. `/clear` would give the session another name.
+- **Files** go along as paths in the text, because a session takes nothing but text. A pasted picture is kept in the folder
+  `pasted` for 14 days. Claude Code may ask before it reads a file outside of the project.
 - Scripts (`claude -p`, the Agent SDK) take no words. In the Claude app and VS Code there is no terminal either, but
   `CLAUDE_CODE_ENTRYPOINT` names them. `CLAUDE_CODE_SESSION_ATTENDED` is only there for hooks, not for a mod.
 - Tried with Claude Code 2.1.358 in a terminal, and started as the Claude app does it, with a stand-in for the model. `scripts/windows/send.js` tries it on
@@ -342,6 +380,14 @@ quiet, not that it hangs, because nobody can know that from outside.
   that no tokens are used without the person.
 - It moves in `background_tick`, so also with the window closed or covered. Both were tried with the real Claude Code.
 - `DOTCREW_LINE=runs`, `paused`, `failed`, `limit` or `waits` fills it in the pictures of a debug build, together with `DOTCREW_SEND=1`.
+
+## Keys
+
+- Command (Ctrl on Windows) and N begins a new chat, K searches, 1 to 9 open the chats in the order of their list. On
+  Windows they are left to a terminal that has the keys.
+
+- `DOTCREW_KEYS="4 say hello|5 Enter|9 Escape"` types in a debug build, so that the program can be tried together with the
+  real Claude Code. The window has to be in sight, because a covered one draws nothing.
 
 ## First steps (`src/guide.rs`)
 
@@ -492,6 +538,17 @@ feet and eight colors. The project's name picks them.
 
 What a session does shows in the pose: an arm up asks something, tipped over stopped by an error, sitting
 works or is done, closed eyes rest.
+
+## Windows of any size (`src/ui.rs`)
+
+- A page gets at most 1000 points wide (`PAGE`) and then stands in the middle, its title as well. A talk and the field
+  below it get at most 800 (`TALK`). Only the room and the line below the head of a chat go from one side to the other.
+- Two columns have 24 points between them, 40 in a wide window (`beside`).
+- In the settings a click anywhere in a row switches it, and the row lights up under the pointer. The control stands at
+  the height of the middle of the words.
+- The pixels of the room get larger with the window: 4 points in a low one, up to 7 in a very large one.
+- The numbers of the week stand next to the picture of the day where they fit, or else below it.
+- In a list of chats that is narrow, the name has a line of its own, and the state begins the next one.
 
 ## The room and the list (`src/room.rs`, `src/ui.rs`)
 

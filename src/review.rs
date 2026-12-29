@@ -7,7 +7,7 @@ use crate::edits::{Asked, Edit, Edits, File};
 use crate::monitor::{Agent, Session};
 use crate::settings::{tr, Lang};
 use crate::theme::*;
-use crate::ui::{bold, quiet_button};
+use crate::ui::{bold, column, quiet_button, PAGE};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -307,15 +307,14 @@ impl DeckApp {
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
             ui.add_space(1.0);
-            let width = ui.available_width() - 10.0;
+            let width = (ui.available_width() - 10.0).min(PAGE);
             if review.heights.0 != f.name {
                 review.full.clear();
             }
             if review.heights.0 != f.name || review.heights.1 != f.edits.len() || review.heights.2 != width {
                 review.heights = (f.name.clone(), f.edits.len(), width, HashMap::new());
             }
-            egui::ScrollArea::vertical().id_salt(("changes", &f.name)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(width);
+            egui::ScrollArea::vertical().id_salt(("changes", &f.name)).auto_shrink([false, false]).show(ui, |ui| column(ui, [0.0, 10.0], PAGE, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(12.0);
                 for (i, (e, asked)) in f.edits.iter().enumerate() {
@@ -339,7 +338,7 @@ impl DeckApp {
                         ui.ctx().request_repaint();
                     }
                 }
-            });
+            }));
         });
         if show.is_some() || review.chosen.is_none() {
             // Before anything was clicked the newest one is on the right, and it stays there.
