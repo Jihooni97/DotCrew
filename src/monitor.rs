@@ -559,7 +559,9 @@ impl Monitor {
             let Some(agent) = agent_of(p) else { continue };
             // Our own question about the login is no session.
             let asks_login = p.cmd().iter().any(|a| a == "auth" || a == "login");
-            if let (Some(folder), false) = (p.cwd(), asks_login) {
+            // Nor is the Codex that puts words into a queue for us.
+            let helps_us = p.parent().is_some_and(|p| p.as_u32() == std::process::id()) && p.cmd().iter().any(|a| a == "app-server");
+            if let (Some(folder), false) = (p.cwd(), asks_login || helps_us) {
                 agents.insert(*pid, (agent, folder_key("", &folder.to_string_lossy())));
             }
         }

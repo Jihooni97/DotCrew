@@ -74,9 +74,13 @@ jobs:
           restore-keys: windows-debug-
       - run: cargo build --locked
       - name: Type into the terminal and the browser beside a chat
-        timeout-minutes: 8
+        timeout-minutes: 10
         shell: pwsh
         run: scripts/windows/side.ps1 target/debug/dotcrew.exe
+      - name: Words from a chat reach the real Codex
+        if: success() || failure()
+        timeout-minutes: 6
+        run: node scripts/windows/codex-say.js target/debug/dotcrew.exe
       - name: Take pictures of every page with made-up sessions
         if: success() || failure()
         shell: pwsh
