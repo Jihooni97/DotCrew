@@ -161,6 +161,11 @@ pub fn show_file(file: &std::path::Path) {
     let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();
 }
 
+/// Opens a file with the program that the person has for such files. Only for kinds that cannot run (see facts.rs).
+pub fn open_file(file: &std::path::Path) {
+    let _ = Command::new("/usr/bin/open").arg(file).spawn();
+}
+
 /// Open a web page in the browser.
 pub fn open_page(url: &str) {
     let _ = Command::new("/usr/bin/open").arg(url).spawn();

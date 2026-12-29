@@ -276,6 +276,12 @@ pub fn show_file(file: &Path) {
     let _ = Command::new(folder("SystemRoot").join("explorer.exe")).raw_arg(format!("/select,\"{}\"", file.display())).spawn();
 }
 
+/// Opens a file with the program that the person has for such files. Only for kinds that cannot run (see facts.rs).
+pub fn open_file(file: &Path) {
+    // SAFETY: only called with whole paths of files that lie on this computer.
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(file.to_string_lossy().replace('/', "\\")), None, None, SW_SHOWNORMAL) };
+}
+
 /// Open a web page in the browser, or a page of the Windows settings.
 pub fn open_page(url: &str) {
     // SAFETY: only called with addresses that are part of this program, and with those of web pages (see reading.rs).

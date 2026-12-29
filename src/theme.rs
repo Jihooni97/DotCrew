@@ -215,6 +215,11 @@ pub const WORKING: Color32 = rgb(0xFFD35C);
 pub const SLEEPING: Color32 = rgb(0x6E93FF);
 pub const WAITING: Color32 = rgb(0xFF5A3C);
 
+/// The blue of what rests, on the ground of the window.
+pub fn asleep() -> Color32 {
+    if is_dark() { SLEEPING } else { rgb(0x3457D5) }
+}
+
 /// Hangul needs a system font: these ship with every Mac, or with Windows. The color emoji are for project
 /// icons. Names, files and the place inside of the file.
 #[cfg(not(windows))]
