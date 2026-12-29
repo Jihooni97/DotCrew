@@ -129,6 +129,8 @@ struct Room {
     /// A session is at work in the page.
     hand: bool,
     used: Instant,
+    /// Before the info came with its button: the tab that was in front, and whether the side was there at all.
+    before: Option<(Tab, bool)>,
 }
 
 impl Room {
@@ -155,6 +157,7 @@ impl Room {
             refused: HashSet::new(),
             hand: false,
             used: Instant::now(),
+            before: None,
         }
     }
 
@@ -169,7 +172,7 @@ impl Room {
 
     /// What is new gets its tab next to this one.
     fn open(&mut self, what: Open, near: Option<Tab>) {
-        (self.shown, self.folds) = (true, false);
+        (self.shown, self.folds, self.before) = (true, false, None);
         match what {
             Open::Shell => self.one_more(near),
             Open::Page => self.show_page(near),
@@ -189,6 +192,24 @@ impl Room {
                 self.turn_to(on);
             }
             Open::Single => self.panes = Panes::single(self.panes.all(), self.tab),
+        }
+    }
+
+    /// The button for the infos: shows them, and afterwards everything is as it was.
+    fn turn_info(&mut self) {
+        if self.shown && self.sees(Tab::Info) {
+            let before = self.before.take();
+            self.close(Tab::Info, true);
+            if let Some((tab, was_shown)) = before {
+                if self.panes.all().contains(&tab) {
+                    self.turn_to(tab);
+                }
+                self.shown &= was_shown;
+            }
+        } else {
+            let before = (!self.is_empty()).then_some((self.tab, self.shown));
+            self.open(Open::Info, None);
+            self.before = before;
         }
     }
 
@@ -576,7 +597,7 @@ impl Side {
     /// Folds away what is open beside this chat, or shows it again. `false` if nothing is.
     fn toggle(&mut self, place: &str) -> bool {
         let Some(room) = self.rooms.get_mut(place).filter(|r| !r.is_empty()) else { return false };
-        (room.shown, room.folds) = (!room.shown, false);
+        (room.shown, room.folds, room.before) = (!room.shown, false, None);
         room.turn_to(room.tab);
         true
     }
@@ -912,6 +933,18 @@ impl DeckApp {
         demo_menu(ui.ctx(), &resp);
         if let Some(what) = choose(&resp, egui::RectAlign::BOTTOM_END, (false, false), 0, false, self.settings.language) {
             self.side.open(place, what);
+        }
+    }
+
+    /// The button next to it, for the infos alone.
+    pub fn info_button(&mut self, ui: &mut Ui, place: &str) {
+        let on = self.side.shows_facts(place);
+        let tip = match on {
+            true => self.t("정보 접기", "Fold the infos away"),
+            false => self.t("정보 펼치기: 모델과 토큰, 프로젝트 열기, 뒤에서 하는 일, 만든 파일, 기억하는 것", "Show the infos: model and tokens, opening the project, work in the background, new files, and what it keeps in mind"),
+        };
+        if icons::icon_button(ui, Icon::Info, 18.0, if on { hues().accent } else { hues().dim }, on, tip).clicked() {
+            self.side.rooms.entry(place.into()).or_insert_with(Room::new).turn_info();
         }
     }
 
@@ -1374,7 +1407,7 @@ impl DeckApp {
             room.pulled = demo_pull().map(|_| Tab::Shell(1));
             room.ends = std::env::var_os("DOTCREW_ENDS").map(|_| 1);
         }
-        if what == "info" {
+        if matches!(&*what, "info" | "notes" | "note") {
             room.open(Open::Info, None);
         }
         if web::is_web(&what) {
@@ -1536,6 +1569,41 @@ mod tests {
         room.open(Open::Info, None);
         room.close(Tab::Info, false);
         assert!(room.is_empty() && !room.shown);
+    }
+
+    #[test]
+    fn the_button_for_the_infos_leaves_no_trace() {
+        // Alone it takes the side along.
+        let mut room = Room::new();
+        room.turn_info();
+        assert!(room.shown && room.sees(Tab::Info));
+        room.turn_info();
+        assert!(room.is_empty() && !room.shown);
+        // The tab from before comes back.
+        room.open(Open::Page, None);
+        room.open(Open::Shell, None);
+        room.turn_to(Tab::Page);
+        room.turn_info();
+        room.turn_info();
+        assert!(room.shown && room.tab == Tab::Page && !room.has_info && room.sees(Tab::Page));
+        // What was folded away folds away again.
+        room.shown = false;
+        room.turn_info();
+        assert!(room.shown && room.sees(Tab::Info));
+        room.turn_info();
+        assert!(!room.shown && !room.is_empty());
+        // But not something that was opened since then.
+        room.turn_info();
+        room.open(Open::Shell, None);
+        assert!(!room.sees(Tab::Info));
+        room.turn_info();
+        room.turn_info();
+        assert!(room.shown && !room.has_info);
+        // Behind another tab, it comes to the front.
+        room.open(Open::Info, None);
+        room.turn_to(Tab::Page);
+        room.turn_info();
+        assert!(room.sees(Tab::Info));
     }
 
     #[test]

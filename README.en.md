@@ -53,13 +53,14 @@
   making. A link in the chat or a `localhost` address in the terminal opens there with a click. Pull the tabs to divide
   the space as you like.
 - **What goes on behind a chat**: the info tab shows the work of Claude Code in the background, with its time and whether
-  it failed, the files that the chat has made, and the rules that the agent always reads. A click opens them.
+  it failed, the files that the chat has made, the rules that the agent always reads, and the notes that Claude keeps about
+  the project. Read all of it right there. The i above the chat shows and folds the tab.
 - **Claude uses that page**: it reads, clicks and types there on the sites that you allow, for that chat and until
   DotCrew quits. It also sees what a page shows because you have logged in. It does not fill in passwords, card numbers
   or codes.
 - **What to say next**: once Claude is done, the empty field suggests it, and Tab takes it. Each uses a few tokens, and
   a switch in the settings turns it off.
-- **Four sets of colors**: Fireside, Ink, Night sky, and Paper, which is light. The settings change the window and the
+- **Four sets of colors**: Fireside, Ink, Night sky, and Paper, which is light. "Look" in the settings changes the window and the
   card at once.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
   Finished work brings things into it: a plant, a shelf with books, a cat.
@@ -67,7 +68,7 @@
   you, as one picture. One notice in the evening tells about the day, on Sunday about the week, and you can save
   the picture without the project names.
 
-![A chat with the steps of the agent on the left, and a terminal with a development server on the right](docs/images/side-en.png)
+![A chat on the left, with the step that the agent is at above the field, and a terminal with a development server on the right](docs/images/side-en.png)
 
 ![The week as a picture: the figures that worked by the fire, the numbers of the week, and what got done on each day](docs/images/week-en.png)
 
@@ -173,7 +174,7 @@ there are words for it in DotCrew's folder, and takes them.
   well, the next goes out. The window can be closed, but DotCrew has to run. What you have typed in the terminal stays.
 - The queue halts after an error, when you stop the agent, when more than 90% of a limit is used, and when DotCrew was
   closed. "Go on" starts it again. The limit is only known if Claude's limits are turned on in the settings.
-- With "Go on by itself once a limit is free" below the tasks, a queue that a limit has halted goes on when that limit
+- With "Go on by itself once a limit is free" in the unfolded tasks, a queue that a limit has halted goes on when that limit
   starts anew. DotCrew and the session have to stay open, and a computer that sleeps goes on after it wakes up. After an
   error, or if you have stopped it, the queue still waits for you.
 - If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes

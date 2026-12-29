@@ -1030,6 +1030,16 @@ pub fn fmt_waited(since: DateTime<Utc>, ko: bool) -> String {
     format!("{}{}", span(seconds_since(since), ko), if ko { "째" } else { "" })
 }
 
+/// What the samples have used.
+#[cfg(debug_assertions)]
+pub fn demo_usage() -> (Usage, Usage) {
+    let of = |fresh, again, output, usd| Tally { fresh, again, output, usd, ..Default::default() };
+    let models = vec![("claude-opus-5-6".into(), of(4_300_000, 30_800_000, 900_000, 52.1)), ("claude-sonnet-5-6".into(), of(1_600_000, 10_300_000, 300_000, 9.3))];
+    let claude = Usage { today: of(400_000, 2_600_000, 100_000, 4.82), week: of(5_900_000, 41_100_000, 1_200_000, 61.4), models };
+    let week = of(2_100_000, 13_100_000, 400_000, 14.2);
+    (claude, Usage { today: of(180_000, 980_000, 40_000, 1.1), week, models: vec![("gpt-6.3-astra".into(), week)] })
+}
+
 /// Sample sessions for design work: run a debug build with DOTCREW_DEMO=1.
 #[cfg(any(test, debug_assertions))]
 pub fn demo_sessions(ko: bool) -> Vec<Session> {

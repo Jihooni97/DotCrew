@@ -960,7 +960,7 @@ impl Outbox {
     /// connected yet.
     #[cfg(debug_assertions)]
     pub fn demo(which: usize, keys: &[String], ko: bool) -> Outbox {
-        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), Here { folder: String::new(), able: "stop now live commands next".into() })).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
+        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), Here { folder: String::new(), able: "stop now live commands next".into() })).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), folder: std::env::temp_dir().join("dotcrew-samples"), ..Default::default() };
         let text = if ko { "좋아. 이제 환불 화면에도 같은 테스트를 추가하고, 다 통과하면 바뀐 점을 짧게 정리해 줘." } else { "Good. Now add the same tests for the refund page, and when they all pass, sum up briefly what has changed." };
         for key in keys {
             match which {

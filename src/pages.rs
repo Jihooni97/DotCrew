@@ -7,7 +7,7 @@ use crate::crew;
 use crate::guide;
 use crate::day::{self, Day};
 use crate::budget;
-use crate::limits::{Asked, Limits};
+use crate::limits::{Asked, Limits, Window};
 use crate::hotkey::Shortcut;
 use crate::monitor::{fmt_tokens, span, Agent, Snapshot, Usage};
 use crate::notify;
@@ -17,7 +17,7 @@ use crate::services::{self, Metrics};
 use crate::settings::{here, opener_name, tr, KeepAwake as KeepAwakeMode, Lang, ListStyle, Settings, Tell, SOUNDS};
 use crate::theme::*;
 use crate::transcript::Tally;
-use crate::ui::{amounts, beside, bold, card, check, cost_text, load_color, model_name, progress_bar, section_title};
+use crate::ui::{beside, bold, card, check, choice, cost_text, load_color, model_name, progress_bar, quiet_button, section_title};
 use crate::updates::Check;
 use chrono::{Local, TimeZone};
 use egui::{Align, Align2, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Vec2};
@@ -60,30 +60,202 @@ fn wait(minutes: i64, ko: bool) -> String {
 }
 
 /// Room for two agents next to each other, and the widest that the box of one gets.
-const BESIDE: f32 = 780.0;
-const WIDEST: f32 = 620.0;
-
 /// The name of a part inside of a box.
 fn part_title(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).font(bold(14.0)).color(hues().dim));
 }
 
-/// Between two parts of a box.
-fn part_line(ui: &mut egui::Ui) {
-    ui.add_space(6.0);
+/// Between two rows, with this much room above and below.
+fn thin_line(ui: &mut egui::Ui, room: f32) {
+    let own = ui.spacing().item_spacing.y;
+    ui.add_space((room - own).max(0.0));
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, hues().border));
-    ui.add_space(6.0);
+    ui.add_space((room - own).max(0.0));
+}
+
+/// Draws into a place of a row, from its left end and at half its height.
+fn in_cell(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    // Not a scope: that would move what comes next in the row to the end of what is drawn here.
+    add(&mut ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center))));
+}
+
+/// The columns below "Used": the agent, today, the week, and a button.
+struct Cols {
+    is_wide: bool,
+    name: f32,
+    each: f32,
+}
+
+const BUTTON: f32 = 80.0;
+
+impl Cols {
+    fn of(room: f32) -> Cols {
+        let is_wide = room >= WIDE;
+        let name = if is_wide { 210.0 } else { 130.0 };
+        Cols { is_wide, name, each: ((room - name - BUTTON) / 2.0).max(0.0) }
+    }
+
+    fn row(&self, ui: &mut egui::Ui, high: f32, name: impl FnOnce(&mut egui::Ui), values: [&dyn Fn(&mut egui::Ui); 2], button: impl FnOnce(&mut egui::Ui)) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::hover());
+        let at = |x: f32, wide: f32| egui::Rect::from_min_size(rect.min + Vec2::new(x, 0.0), Vec2::new(wide, high));
+        in_cell(ui, at(0.0, self.name - 10.0), name);
+        for (i, value) in values.into_iter().enumerate() {
+            in_cell(ui, at(self.name + i as f32 * self.each, self.each - 10.0), |ui| value(ui));
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(at(rect.width() - BUTTON, BUTTON)).layout(Layout::right_to_left(Align::Center)), button);
+    }
+}
+
+/// From this width on, a limit has one line.
+const WIDE: f32 = 800.0;
+/// An older report says so in its row. Claude is asked at least every half an hour.
+const OLD: i64 = 40 * 60;
+
+/// The fullest limit first. One that has started anew stands at the end, because nobody knows yet how full it is.
+fn by_use<T>(all: &mut [(T, &Window, i64)], now: i64) {
+    all.sort_by(|(_, a, _), (_, b, _)| {
+        let known = |w: &Window| w.left(now).is_some();
+        known(b).cmp(&known(a)).then(b.used.total_cmp(&a.used))
+    });
+}
+
+fn limit_row(ui: &mut egui::Ui, lang: Lang, name: &str, w: &Window, at: i64, pace: &budget::Pace, now: i64) {
+    let ko = lang == Lang::Ko;
+    let age = span((now - at).max(0) as f64, ko);
+    let age = if ko { format!("{age} 전 기준") } else { format!("As of {age} ago") };
+    let left = w.left(now);
+    let anew = match left.map(|left| wait(left, ko)) {
+        Some(left) if ko => format!("{left} 뒤 다시 시작"),
+        Some(left) => format!("Starts anew in {left}"),
+        None => tr(lang, "새로 시작됐어요. 다음 답이 오면 나와요", "Started anew. Shows up with the next answer").into(),
+    };
+    let guess = left.and_then(|_| budget::forecast(if name == "Codex" { "Codex" } else { "Claude" }, w, pace, now, &chrono::Local, lang));
+    let who = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.x = 9.0;
+        ui.label(RichText::new(name).font(bold(15.0)));
+        ui.label(RichText::new(w.name(lang)).size(14.0).color(hues().dim)).on_hover_text(&age);
+    };
+    let share = |ui: &mut egui::Ui| {
+        let color = if w.used >= 90.0 { hues().err } else { hues().text };
+        let text = if left.is_some() { format!("{:.0}%", w.used) } else { "–".into() };
+        ui.label(RichText::new(text).font(bold(21.0)).color(if left.is_some() { color } else { hues().faint }));
+    };
+    let bar = |ui: &mut egui::Ui| progress_bar(ui, if left.is_some() { (w.used / 100.0) as f32 } else { 0.0 }, load_color(w.used), 11.0);
+    let words = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let mut say = |text: &str, color| _ = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
+        say(&anew, hues().text);
+        if let Some(guess) = &guess {
+            say(guess, hues().warn);
+        }
+        if now - at > OLD {
+            say(&age, hues().faint);
+        }
+    };
+    if ui.available_width() < WIDE {
+        ui.horizontal(|ui| {
+            who(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), share);
+        });
+        ui.add_space(3.0);
+        bar(ui);
+        ui.add_space(5.0);
+        ui.scope(words);
+        return;
+    }
+    let room = ui.available_width();
+    let last = if ko { 236.0 } else { 290.0 };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let cell = |ui: &mut egui::Ui, wide: f32, add: &dyn Fn(&mut egui::Ui)| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, 30.0), Sense::hover());
+            in_cell(ui, rect, add);
+        };
+        cell(ui, 210.0, &who);
+        cell(ui, 82.0, &share);
+        cell(ui, room - 210.0 - 82.0 - 20.0 - last, &bar);
+        ui.add_space(20.0);
+        ui.vertical(|ui| {
+            ui.set_width(last);
+            // A single line stands at the height of the bar.
+            if guess.is_none() && now - at <= OLD {
+                ui.add_space(6.0);
+            }
+            words(ui);
+        });
+    });
+}
+
+/// The kinds of tokens, and beside them the models of the week.
+fn used_details(ui: &mut egui::Ui, lang: Lang, usage: &Usage, indent: f32) {
+    let t = |ko: &'static str, en: &'static str| tr(lang, ko, en);
+    let head = |ui: &mut egui::Ui, text: &str| _ = ui.label(RichText::new(text).size(13.0).color(hues().faint));
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(indent);
+        ui.vertical(|ui| {
+            ui.set_width(270.0);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            amounts_row(ui, t("토큰", "Tokens"), [t("오늘", "Today"), t("7일", "7 days")], hues().faint);
+            for (part, of) in [
+                (t("새로 읽음", "Newly read"), (|t| t.fresh + t.kept) as fn(&Tally) -> u64),
+                (t("캐시에서 다시 읽음", "Read from the cache"), |t| t.again),
+                (t("답변", "Answers"), |t| t.output),
+            ] {
+                amounts_row(ui, part, [&fmt_tokens(of(&usage.today)), &fmt_tokens(of(&usage.week))], hues().dim);
+            }
+        });
+        ui.add_space(40.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            head(ui, t("모델별 (7일)", "By model (7 days)"));
+            let all = usage.models.iter().filter(|m| m.1.tokens() > 0);
+            let most = all.clone().next().map_or(1, |m| m.1.tokens()).max(1);
+            for (model, tally) in all.take(6) {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 21.0), Sense::hover());
+                let at = |x: f32, wide: f32| egui::Rect::from_min_size(rect.min + Vec2::new(x, 0.0), Vec2::new(wide, rect.height()));
+                let (name, last) = (if indent > 0.0 { 120.0 } else { 92.0 }, 140.0);
+                in_cell(ui, at(0.0, name - 8.0), |ui| _ = ui.add(egui::Label::new(RichText::new(model_name(model)).size(13.0)).truncate()));
+                in_cell(ui, at(name, (rect.width() - name - last - 10.0).max(10.0)), |ui| progress_bar(ui, tally.tokens() as f32 / most as f32, hues().accent, 8.0));
+                let amounts = format!("{} · {}", fmt_tokens(tally.tokens()), cost_text(tally, lang));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at(rect.width() - last, last)).layout(Layout::right_to_left(Align::Center)), |ui| ui.add(egui::Label::new(RichText::new(amounts).size(13.0).color(hues().dim)).truncate()));
+            }
+        });
+    });
 }
 
 /// What something is, and how much of it today and in the week, each in its column.
-fn amounts_row(ui: &mut egui::Ui, high: f32, what: &str, values: [&str; 2], (font, color): (FontId, egui::Color32)) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::hover());
-    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, what, FontId::proportional(13.0), hues().dim);
-    for (value, x) in values.into_iter().zip([rect.right() - rect.width() * 0.32, rect.right()]) {
+fn amounts_row(ui: &mut egui::Ui, what: &str, values: [&str; 2], color: egui::Color32) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 19.0), Sense::hover());
+    let font = FontId::proportional(13.0);
+    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, what, font.clone(), color);
+    for (value, x) in values.into_iter().zip([rect.right() - 72.0, rect.right()]) {
         ui.painter().text(egui::pos2(x, rect.center().y), Align2::RIGHT_CENTER, value, font.clone(), color);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{what} {} {}", values[0], values[1])));
+}
+
+/// Settings that belong together. A thin line stands between their rows.
+fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    part_title(ui, title);
+    ui.data_mut(|d| d.insert_temp(first_row(), true));
+    add(ui);
+    ui.add_space(20.0);
+}
+
+fn first_row() -> egui::Id {
+    egui::Id::unique("first row of a group")
+}
+
+/// Settings that only matter because of the one above them.
+fn under(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    Frame::NONE.inner_margin(Margin { left: 18, right: 0, top: 0, bottom: 0 }).show(ui, add);
+}
+
+/// What the person has to know about the row above.
+fn note(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    ui.label(RichText::new(text).size(13.0).color(color));
 }
 
 /// One settings row: title + hint on the left, control on the right.
@@ -93,11 +265,18 @@ fn row(ui: &mut egui::Ui, title: &str, sub: &str, add: impl FnOnce(&mut egui::Ui
 
 /// Something to switch on or off. A click anywhere in the row does it, and the row lights up under the pointer.
 fn switch(ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str) -> bool {
+    told(ui, value, title, sub, "")
+}
+
+/// A switch with more about it under the pointer.
+fn told(ui: &mut egui::Ui, value: &mut bool, title: &str, sub: &str, tip: &str) -> bool {
     let (ticked, row) = row_beside(ui, 40.0, title, sub, Sense::click(), |ui| {
         // Without words next to it the box ends where the row ends.
         ui.spacing_mut().icon_spacing = 0.0;
+        ui.add_space(-5.0);
         check(ui, value, "").changed()
     });
+    let row = if tip.is_empty() { row } else { row.on_hover_text(tip) };
     if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         *value = !*value;
         return true;
@@ -114,6 +293,14 @@ fn row_beside(ui: &mut egui::Ui, room: f32, title: &str, sub: &str, sense: Sense
     let sub = (!sub.is_empty()).then(|| words(sub, 13.0, hues().faint));
     let high = title.size().y + sub.as_ref().map_or(0.0, |s| APART + s.size().y);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, high.max(28.0) + 6.0), sense);
+    let is_first = ui.data_mut(|d| {
+        let was = d.get_temp(first_row()).unwrap_or(true);
+        d.insert_temp(first_row(), false);
+        was
+    });
+    if !is_first {
+        ui.painter().hline(rect.x_range(), rect.top() - ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, hues().border));
+    }
     if sense.senses_click() && resp.hovered() {
         ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
     }
@@ -198,153 +385,162 @@ fn small_chat(p: &egui::Painter, page: egui::Rect, hues: &Hues) {
     line(24.0, 47.0, wide * 0.3, 3.0, hues.faint);
 }
 
+const SETTINGS_SIDE: f32 = 24.0;
+
+/// What the settings are about. One of them at a time is on the page.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Look,
+    List,
+    Chat,
+    Tell,
+    App,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Look, Kind::List, Kind::Chat, Kind::Tell, Kind::App];
+
+    fn name(self, lang: Lang) -> &'static str {
+        match self {
+            Kind::Look => tr(lang, "모양", "Look"),
+            Kind::List => tr(lang, "세션 목록", "Session list"),
+            Kind::Chat => tr(lang, "대화와 답하기", "Chats"),
+            Kind::Tell => tr(lang, "알림", "Notifications"),
+            Kind::App => tr(lang, "앱", "App"),
+        }
+    }
+
+    /// The first one, or in pictures the one of `DOTCREW_KIND`.
+    pub fn at_first() -> Kind {
+        let wanted = std::env::var("DOTCREW_KIND").ok().filter(|_| cfg!(debug_assertions));
+        Kind::ALL.into_iter().find(|k| wanted.as_deref() == Some(&format!("{k:?}").to_lowercase())).unwrap_or(Kind::Look)
+    }
+}
+
 impl DeckApp {
-    /// Every agent has a box of its own. Two of them stand next to each other once there is room for both.
+    /// Every limit in one list, the fullest first, and below that what was used.
     pub fn usage_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot, accounts: Accounts) {
-        const GAP: f32 = 14.0;
         let lang = self.settings.language;
+        let ko = lang == Lang::Ko;
         let agents = [
             (Agent::Claude, "Claude Code", accounts.claude, &snap.stats.claude, "claude auth login", "https://code.claude.com/docs/en/setup"),
             (Agent::Codex, "Codex", accounts.codex, &snap.stats.codex, "codex login", "https://developers.openai.com/codex/cli"),
         ];
         let agents: Vec<_> = agents.into_iter().filter(|a| a.0 != Agent::Codex || self.settings.watch_codex).collect();
-        let room = ui.available_width();
-        let beside = if room >= BESIDE && agents.len() > 1 { 2 } else { 1 };
-        // Wider ones would pull apart what belongs together.
-        let most = if room < BESIDE { room } else { WIDEST };
-        let wide = ((room - GAP * (beside - 1) as f32) / beside as f32).min(most).floor();
         ui.add_space(8.0);
-        for (i, row) in agents.chunks(beside).enumerate() {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                // All of a row are as high as the highest one was when it was drawn last.
-                let id = egui::Id::unique(("usage", i));
-                let before: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
-                let mut high = 0.0_f32;
-                for (agent, name, login, usage, command, page) in row {
-                    Frame::NONE.fill(hues().card).corner_radius(12.0).inner_margin(Margin::symmetric(20, 18)).show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.set_width(wide - 40.0);
-                            ui.label(RichText::new(*name).font(bold(18.0)));
-                            ui.add_space(8.0);
-                            self.usage_of(ui, snap, *agent, name, *login, usage, command, page);
-                            let own = ui.min_rect().height();
-                            high = high.max(own);
-                            ui.add_space((before - own).max(0.0));
-                        });
-                    });
-                }
-                if high != before {
-                    ui.data_mut(|d| d.insert_temp(id, high));
-                    ui.ctx().request_repaint();
-                }
-            });
-            ui.add_space(GAP - ui.spacing().item_spacing.y);
+        // What the person has to do comes first.
+        for (_, name, login, usage, command, page) in &agents {
+            if *login == Login::Out {
+                let title = if ko { format!("{name}에 로그인해 주세요") } else { format!("Please log in to {name}") };
+                let hint = tr(lang, "터미널에서 이 명령을 실행하면 돼요. 끝나면 이 안내는 저절로 사라져요", "Run this in a terminal. This note goes away by itself afterwards");
+                account_help(ui, lang, &title, hint, Help::Command(command));
+                ui.add_space(14.0);
+            } else if *login == Login::Missing && usage.week.tokens() == 0 {
+                let title = if ko { format!("{name} 명령이 {}에 없어요", here("이 Mac", "이 PC")) } else { format!("The {name} command is not on this {}", here("Mac", "PC")) };
+                let hint = tr(lang, "설치해서 쓰면 사용량이 여기에 쌓여요", "Install it, and what you use adds up here");
+                account_help(ui, lang, &title, hint, Help::Page(page));
+                ui.add_space(14.0);
+            }
         }
-        let note = if lang == Lang::Ko {
+        // Nothing about an agent that is not even there.
+        let agents: Vec<_> = agents.into_iter().filter(|a| a.2 != Login::Missing || a.3.week.tokens() > 0).collect();
+        self.limits_part(ui, snap, &agents.iter().map(|a| (a.0, a.1, a.2)).collect::<Vec<_>>());
+        if agents.is_empty() {
+            return;
+        }
+        ui.add_space(22.0);
+        self.used_part(ui, &agents.iter().map(|a| (a.1, a.3)).collect::<Vec<_>>());
+        ui.add_space(12.0);
+        let note = if ko {
             format!("금액은 {CHECKED_ON}에 확인한 API 공식 가격으로 셈한 참고값이에요. 구독 요금제는 이렇게 청구되지 않아요.")
         } else {
             format!("Amounts use the official API prices as of {CHECKED_ON}. Subscriptions are not billed this way.")
         };
-        ui.label(RichText::new(note).size(13.0).color(hues().faint));
+        ui.add(egui::Label::new(RichText::new(note).size(13.0).color(hues().faint)).wrap());
     }
 
-    /// What is in the box of one agent.
-    #[allow(clippy::too_many_arguments)]
-    fn usage_of(&mut self, ui: &mut egui::Ui, snap: &Snapshot, agent: Agent, name: &str, login: Login, usage: &Usage, command: &'static str, page: &'static str) {
+    /// The limits of all agents, or how to see them.
+    fn limits_part(&mut self, ui: &mut egui::Ui, snap: &Snapshot, agents: &[(Agent, &str, Login)]) {
         let lang = self.settings.language;
-        let used = usage.week.tokens() > 0;
-        if login == Login::Out {
-            let title = if lang == Lang::Ko { format!("{name}에 로그인해 주세요") } else { format!("Please log in to {name}") };
-            let hint = tr(lang, "터미널에서 이 명령을 실행하면 돼요. 끝나면 이 안내는 저절로 사라져요", "Run this in a terminal. This note goes away by itself afterwards");
-            account_help(ui, lang, &title, hint, Help::Command(command));
-            ui.add_space(8.0);
-        } else if login == Login::Missing && !used {
-            let title = if lang == Lang::Ko { format!("{name} 명령이 {}에 없어요", here("이 Mac", "이 PC")) } else { format!("The {name} command is not on this {}", here("Mac", "PC")) };
-            let hint = tr(lang, "설치해서 쓰면 사용량이 여기에 쌓여요", "Install it, and what you use adds up here");
-            account_help(ui, lang, &title, hint, Help::Page(page));
-            return;
-        }
-        let limits = if agent == Agent::Claude { &snap.claude_limits } else { &snap.codex_limits };
-        self.limits_part(ui, agent, login, limits.as_ref(), &snap.pace);
-        if !used {
-            ui.label(RichText::new(tr(lang, "최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(hues().dim));
-            return;
-        }
-        part_line(ui);
-        let (day, week) = (&usage.today, &usage.week);
-        let plain = |size: f32, color| (FontId::proportional(size), color);
-        amounts_row(ui, 20.0, "", [tr(lang, "오늘", "Today"), tr(lang, "최근 7일", "Last 7 days")], plain(13.0, hues().dim));
-        amounts_row(ui, 28.0, tr(lang, "토큰", "Tokens"), [&fmt_tokens(day.tokens()), &fmt_tokens(week.tokens())], (bold(20.0), hues().text));
-        amounts_row(ui, 22.0, tr(lang, "금액", "Cost"), [&cost_text(day, lang), &cost_text(week, lang)], plain(14.0, hues().accent));
-        ui.add_space(4.0);
-        for (part, of) in [
-            (tr(lang, "새로 읽음", "Newly read"), (|t| t.fresh + t.kept) as fn(&Tally) -> u64),
-            (tr(lang, "캐시에서 다시 읽음", "Read from the cache"), |t| t.again),
-            (tr(lang, "답변", "Answers"), |t| t.output),
-        ] {
-            amounts_row(ui, 20.0, part, [&fmt_tokens(of(day)), &fmt_tokens(of(week))], plain(13.0, hues().dim));
-        }
-        part_line(ui);
-        part_title(ui, tr(lang, "모델별 (7일)", "By model (7 days)"));
-        let most = usage.models.first().map_or(1, |m| m.1.tokens()).max(1);
-        for (model, t) in usage.models.iter().filter(|m| m.1.tokens() > 0).take(6) {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(amounts(t, lang)).size(13.0).color(hues().dim));
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(model_name(model)).size(14.0)).truncate()));
-                });
-            });
-            progress_bar(ui, t.tokens() as f32 / most as f32, hues().accent, 8.0);
-            ui.add_space(4.0);
-        }
-    }
-
-    /// The limits of one agent, or how to see them.
-    fn limits_part(&mut self, ui: &mut egui::Ui, agent: Agent, login: Login, limits: Option<&Limits>, pace: &budget::Pace) {
-        let lang = self.settings.language;
-        let ko = lang == Lang::Ko;
         let now = chrono::Utc::now().timestamp();
-        if agent == Agent::Claude && !self.settings.claude_limits {
+        let mut all = vec![];
+        let mut unknown = None;
+        for (agent, name, login) in agents {
+            let limits = match agent {
+                Agent::Claude if !self.settings.claude_limits => continue,
+                Agent::Claude => &snap.claude_limits,
+                Agent::Codex => &snap.codex_limits,
+            };
+            match limits {
+                Some(l) => all.extend(l.windows.iter().map(|w| (*name, w, l.at))),
+                None if *agent == Agent::Claude => unknown = Some(*login),
+                None => {}
+            }
+        }
+        by_use(&mut all, now);
+        if all.is_empty() && unknown.is_none() {
             return;
         }
-        let Some(l) = limits else {
-            if agent == Agent::Claude {
-                self.no_limits_yet(ui, login);
-                ui.add_space(8.0);
-            }
-            return;
-        };
         ui.horizontal(|ui| {
-            part_title(ui, tr(lang, "쓴 한도", "Limits used"));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let age = span((now - l.at).max(0) as f64, ko);
-                ui.label(RichText::new(if ko { format!("{age} 전 기준") } else { format!("as of {age} ago") }).size(13.0).color(hues().faint));
-            });
+            part_title(ui, tr(lang, "한도", "Limits"));
+            if all.len() > 1 {
+                ui.label(RichText::new(tr(lang, "많이 쓴 것부터", "The fullest first")).size(13.0).color(hues().faint));
+            }
         });
-        for w in &l.windows {
-            let left = w.left(now);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(w.name(lang)).size(14.0));
-                if let Some(left) = left {
-                    ui.label(RichText::new(format!("{:.0}%", w.used)).font(bold(16.0)));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let left = wait(left, ko);
-                        ui.label(RichText::new(if ko { format!("{left} 뒤 다시 시작") } else { format!("starts anew in {left}") }).size(13.0).color(hues().dim));
-                    });
-                }
-            });
-            if left.is_none() {
-                ui.add(egui::Label::new(RichText::new(tr(lang, "새로 시작됐어요. 다음 답이 오면 나와요", "Started anew. Shows up with the next answer")).size(13.0).color(hues().dim)).wrap());
-            } else {
-                progress_bar(ui, (w.used / 100.0) as f32, load_color(w.used), 10.0);
-            }
-            if let Some(guess) = budget::forecast(if agent == Agent::Claude { "Claude" } else { "Codex" }, w, pace, now, &chrono::Local, lang) {
-                ui.add(egui::Label::new(RichText::new(guess).size(13.0).color(hues().warn)).wrap());
-            }
-            ui.add_space(6.0);
+        for (name, w, at) in all {
+            thin_line(ui, 13.0);
+            limit_row(ui, lang, name, w, at, &snap.pace, now);
         }
+        if let Some(login) = unknown {
+            thin_line(ui, 10.0);
+            self.no_limits_yet(ui, login);
+        }
+    }
+
+    /// What was used today and in the week, a row for each agent. What it is made of unfolds below the row.
+    fn used_part(&mut self, ui: &mut egui::Ui, agents: &[(&str, &Usage)]) {
+        let lang = self.settings.language;
+        let t = |ko: &'static str, en: &'static str| tr(lang, ko, en);
+        let cols = Cols::of(ui.available_width());
+        let small = |text: &str| RichText::new(text).font(bold(14.0)).color(hues().dim);
+        cols.row(ui, 22.0, |ui| _ = ui.label(small(t("쓴 양", "Used"))), [&|ui| _ = ui.label(small(t("오늘", "Today"))), &|ui| _ = ui.label(small(t("최근 7일", "Last 7 days")))], |_| {});
+        ui.add_space(9.0);
+        for (i, (name, usage)) in agents.iter().enumerate() {
+            thin_line(ui, if i == 0 { 5.0 } else { 9.0 });
+            let title = RichText::new(*name).font(bold(15.0));
+            if usage.week.tokens() == 0 {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(28.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(cols.name, 28.0), Sense::hover());
+                    in_cell(ui, rect, |ui| _ = ui.label(title));
+                    ui.add(egui::Label::new(RichText::new(t("최근 7일 동안 쓴 기록이 없어요", "Not used in the last 7 days")).color(hues().dim)).truncate());
+                });
+                continue;
+            }
+            let of = |ui: &mut egui::Ui, tally: &Tally| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(RichText::new(fmt_tokens(tally.tokens())).font(bold(17.0)));
+                ui.add(egui::Label::new(RichText::new(cost_text(tally, lang)).size(14.0).color(hues().accent)).truncate());
+            };
+            let is_open = self.settings.usage_open.iter().any(|n| n == name);
+            let mut turned = false;
+            cols.row(ui, 28.0, |ui| _ = ui.label(title), [&|ui| of(ui, &usage.today), &|ui| of(ui, &usage.week)], |ui| {
+                turned = quiet_button(ui, if is_open { t("접기", "Fold") } else { t("자세히", "Details") });
+            });
+            if turned {
+                match is_open {
+                    true => self.settings.usage_open.retain(|n| n != name),
+                    false => self.settings.usage_open.push(name.to_string()),
+                }
+                self.save_settings();
+            }
+            if is_open {
+                ui.add_space(6.0);
+                used_details(ui, lang, usage, if cols.is_wide { cols.name } else { 0.0 });
+                ui.add_space(6.0);
+            }
+        }
+        thin_line(ui, 8.0);
     }
 
     /// Why there are no limits of Claude, and what helps.
@@ -628,11 +824,12 @@ impl DeckApp {
         beside(ui, 2, |cols| {
             card(&mut cols[0], |ui| {
                 ui.horizontal(|ui| {
-                    ui.set_min_height(24.0);
+                    ui.set_min_height(26.0);
                     section_title(ui, tr(lang, "클립보드 히스토리", "Clipboard history"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let on = self.settings.clipboard_enabled;
-                        if ui.toggle_value(&mut self.settings.clipboard_enabled, if on { "ON" } else { "OFF" }).changed() {
+                        if quiet_button(ui, if on { tr(lang, "끄기", "Turn off") } else { tr(lang, "켜기", "Turn on") }) {
+                            self.settings.clipboard_enabled = !on;
                             save = true;
                         }
                     });
@@ -731,8 +928,8 @@ impl DeckApp {
         };
         let is_busy = check == Check::Asking || self.install.lock().unwrap().is_busy();
         let is_open = self.update_open || *self.install.lock().unwrap() != crate::install::Step::Rest;
-        let (mut look, mut open) = (false, false);
-        card(ui, |ui| {
+        let (mut look, mut open, mut changed) = (false, false, false);
+        group(ui, tr(lang, "버전", "Version"), |ui| {
             row(ui, concat!("DotCrew ", env!("CARGO_PKG_VERSION")), &sub, |ui| {
                 ui.add_enabled_ui(!is_busy, |ui| match &found {
                     // Its button stands right above.
@@ -745,7 +942,15 @@ impl DeckApp {
                 });
                 false
             });
+            changed = switch(ui, &mut self.settings.look_for_updates, tr(lang, "새 버전 알려 주기", "Tell me about new versions"), tr(
+                lang,
+                "GitHub에 물어보기만 하고, 기록이나 사용량은 보내지 않아요",
+                "Only asks GitHub, and sends nothing about your work",
+            ));
         });
+        if changed {
+            self.save_settings();
+        }
         if look {
             self.look_for_update();
         }
@@ -759,8 +964,7 @@ impl DeckApp {
         let lang = self.settings.language;
         let now = self.settings.theme;
         let mut picked = None;
-        card(ui, |ui| {
-            section_title(ui, tr(lang, "색상 테마", "Colors"));
+        group(ui, tr(lang, "색상 테마", "Colors"), |ui| {
             ui.label(RichText::new(tr(lang, here("창과 메뉴 막대 카드의 색이 바뀝니다", "창과 작업 표시줄 카드의 색이 바뀝니다"), here("Changes the window and the menu bar card", "Changes the window and the taskbar card"))).color(hues().faint).size(13.0));
             ui.add_space(6.0);
             const GAP: f32 = 8.0;
@@ -830,12 +1034,11 @@ impl DeckApp {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(75));
         let mut lights = self.settings.lights;
         let mut picked = None;
-        card(ui, |ui| {
-            section_title(ui, tr(lang, "픽셀", "Pixel"));
+        group(ui, tr(lang, "픽셀", "Pixel"), |ui| {
             ui.label(RichText::new(tr(lang, here("메뉴 막대, Dock 아이콘, 로고가 고른 픽셀로 바뀝니다", "작업 표시줄 아이콘과 로고가 고른 픽셀로 바뀝니다"), here("Changes the menu bar, the Dock icon and the logo", "Changes the taskbar icons and the logo"))).color(hues().faint).size(13.0));
             ui.add_space(6.0);
-            // Two even rows of six, or one of twelve where they fit.
-            let many = if ui.available_width() >= 960.0 { 12 } else { 6 };
+            // Even rows, also in a narrow window.
+            let many = if ui.available_width() >= 480.0 { 6 } else { 4 };
             let width = ((ui.available_width() - (many - 1) as f32 * 6.0) / many as f32).floor();
             egui::Grid::new("pixels").spacing([6.0, 6.0]).show(ui, |ui| {
                 for (i, (p, tex)) in tiles.into_iter().enumerate() {
@@ -859,21 +1062,23 @@ impl DeckApp {
                     }
                 }
             });
-            ui.add_space(8.0);
+        });
+        group(ui, tr(lang, here("메뉴 막대 표시", "작업 표시줄 표시"), here("Menu bar style", "Taskbar style")), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(lang, here("메뉴 막대 표시", "작업 표시줄 표시"), here("Menu bar style", "Taskbar style"))).size(13.0).color(hues().dim));
                 for (color, name) in [
                     (WORKING, tr(lang, "작업 중", "Working")),
                     (SLEEPING, tr(lang, "잠자는 중", "Sleeping")),
                     (WAITING, tr(lang, "내 차례", "Your turn")),
                 ] {
-                    ui.add_space(10.0);
                     let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(9.0), egui::Sense::hover());
                     ui.painter().rect_filled(r, 2, color);
                     ui.label(RichText::new(name).size(13.0).color(hues().faint));
+                    ui.add_space(10.0);
                 }
             });
             ui.add_space(4.0);
+            // In a narrow window the words show under the pointer.
+            let has_words = ui.available_width() >= 590.0;
             egui::Grid::new("lights").spacing([22.0, 8.0]).show(ui, |ui| {
                 let last = (Lights::Glitter, tr(lang, "항상 색, 작업하면 반짝임", "Own colors, glitters at work"), glitter);
                 for (l, name, samples) in styles.into_iter().chain([last]) {
@@ -884,8 +1089,10 @@ impl DeckApp {
                             if waiting > 0 {
                                 ui.label(RichText::new(waiting.to_string()).size(13.0));
                             }
-                            ui.label(RichText::new(label).size(13.0).color(hues().faint));
-                        });
+                            if has_words {
+                                ui.label(RichText::new(label).size(13.0).color(hues().faint));
+                            }
+                        }).response.on_hover_text(label);
                     }
                     ui.end_row();
                 }
@@ -904,7 +1111,32 @@ impl DeckApp {
         }
     }
 
+    /// The kinds of settings at the left, and those of the chosen kind next to them. Only these scroll.
     pub fn settings_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        self.check_settings(ui);
+        let whole = ui.available_rect_before_wrap();
+        let (list, gap) = if whole.width() < 560.0 { (118.0, 18.0) } else { (156.0, 34.0) };
+        let page = crate::ui::middle(whole, [SETTINGS_SIDE; 2], crate::ui::PAGE);
+        let at = egui::Rect::from_min_size(page.min + Vec2::new(0.0, 14.0), Vec2::new(list, page.height() - 14.0));
+        self.settings_list(&mut ui.new_child(egui::UiBuilder::new().max_rect(at).layout(Layout::top_down(Align::Min))));
+        // Up to the edge of the window, so that it can be scrolled next to the page as well.
+        let room = egui::Rect::from_min_max(egui::pos2(at.right() + gap, whole.top()), whole.max);
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)));
+        // Each kind begins at its top.
+        let mut area = egui::ScrollArea::vertical().id_salt(("settings", self.kind)).auto_shrink([false, false]);
+        if let Some(y) = std::env::var("DOTCREW_SCROLL").ok().filter(|_| cfg!(debug_assertions)).and_then(|y| y.parse().ok()) {
+            area = area.vertical_scroll_offset(y);
+        }
+        area.show(ui, |ui| {
+            // The rows light up a little beyond their ends.
+            Frame::NONE.inner_margin(Margin { left: 8, right: 0, top: 14, bottom: 8 }).show(ui, |ui| {
+                ui.set_width((page.right() - at.right() - gap - 8.0).min(640.0));
+                self.settings_of(ui, snap);
+            });
+        });
+    }
+
+    fn check_settings(&mut self, ui: &egui::Ui) {
         // The person may switch notifications on or off in System Settings while this page is open.
         let now = ui.input(|i| i.time);
         if now >= self.next_access_check {
@@ -927,293 +1159,63 @@ impl DeckApp {
                 }
             }
         }
-        let send_before = self.settings.send_tasks;
-        let send_error = self.send_error_text();
-        let lang = self.settings.language;
-        let mut changed = false;
-        self.version_row(ui);
-        ui.add_space(10.0);
-        self.theme_picker(ui);
-        ui.add_space(10.0);
-        self.pixel_picker(ui);
-        ui.add_space(10.0);
         self.check_link(ui);
-        let limits_before = self.settings.claude_limits;
-        let trouble = self.link_trouble();
-        let ask_error = self.ask_error_text();
-        let asks_before = self.settings.answer_here;
-        let codex_before = self.settings.answer_codex;
-        let codex_error = self.codex_error.as_ref().map(|e| format!("{} {e}", self.t("Codex 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Codex. They are as before:")));
-        let codex_waits = codex_before && !self.codex_trusted;
-        let has_codex = codex_before || codex_link::is_there();
-        let login_before = self.settings.launch_at_login;
-        let openers = self.openers.clone();
-        let key_taken = self.keys.is_taken();
-        let hush = self.store.hush;
-        let mut set_hush = None;
-        let mut show_guide = false;
-        let projects = projects(&self.settings, snap);
-        let s = &mut self.settings;
-        beside(ui, 2, |cols| {
-            card(&mut cols[0], |ui| {
-                section_title(ui, tr(lang, "세션 목록", "Session list"));
-                changed |= switch(ui, &mut s.show_room, tr(lang, "난롯가 방 보기", "Show the room"), tr(lang, "목록 위에서 다들 무엇을 하는지 보여 줘요", "Shows above the list what everyone does"));
-                changed |= switch(ui, &mut s.seasons, tr(lang, "계절 꾸미기", "Seasons"), tr(lang, "난롯가 방 창밖에 눈이 오고 꽃잎이 날려요. 성탄절 무렵엔 트리도 놓여요", "Snow, petals and leaves outside the window of the room, and a tree around Christmas"));
-                changed |= switch(ui, &mut s.grows, tr(lang, "함께 크는 방", "The room grows"), tr(lang, "끝낸 일이 쌓이면 방에 화분, 선반, 고양이가 생겨요", "Finished work brings plants, a shelf and a cat into the room"));
-                changed |= switch(ui, &mut s.keep_finished, tr(lang, "확인할 때까지 표시해 두기", "Mark until I have looked"), tr(lang, "새로 끝난 일은 열어 볼 때까지 목록에 남아 있어요", "Finished work stays in the list until you open it"));
-                changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), tr(lang, "켜 두었지만 한동안 일이 없던 세션", "Still open, but without work for a while"));
-                changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), tr(lang, "끄면 Claude Code만 보고 셉니다", "Off: only Claude Code is watched and counted"));
-                if self.has_wsl {
-                    changed |= switch(ui, &mut s.watch_wsl, tr(lang, "WSL 안의 세션도 보기", "Watch sessions in WSL too"), tr(lang, "잠든 Linux는 깨우지 않아요", "A Linux that sleeps is not woken up"));
-                }
-                changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
-                if let Some(e) = &trouble {
-                    ui.label(RichText::new(e).size(13.0).color(hues().err));
-                }
-                changed |= row(ui, tr(lang, "순서", "Order"), "", |ui| {
-                    let a = ui.selectable_value(&mut s.list_style, ListStyle::Flat, tr(lang, "최근 순서", "Newest first")).changed();
-                    let b = ui.selectable_value(&mut s.list_style, ListStyle::Grouped, tr(lang, "프로젝트끼리", "By project")).changed();
-                    a || b
-                });
-                changed |= switch(ui, &mut s.open_chat, tr(lang, "알림과 카드에서 대화 열기", "Open the chat from notifications and the card"), tr(
-                    lang,
-                    "끄면 프로젝트나 터미널을 열어요. 여기서 답할 수 없는 질문은 언제나 물어본 곳으로 가요",
-                    "Off: they open the project or the terminal. Questions that cannot be answered here always lead to where they were asked",
-                ));
-                changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), tr(lang, here("이 Mac에 있는 앱만 나와요", "이 PC에 있는 앱만 나와요"), here("Only apps on this Mac are listed", "Only apps on this PC are listed")), |ui| {
-                    let mut c = false;
-                    egui::ComboBox::from_id_salt("opener").selected_text(opener_name(&s.opener)).show_ui(ui, |ui| {
-                        for (id, name) in &openers {
-                            c |= ui.selectable_value(&mut s.opener, id.to_string(), *name).changed();
-                        }
-                    });
-                    c
-                });
-            });
-            cols[0].add_space(10.0);
-            card(&mut cols[0], |ui| {
-                section_title(ui, tr(lang, "내 차례일 때", "When it is my turn"));
-                changed |= switch(ui, &mut s.go_to_terminal, tr(lang, "기다리는 터미널로 가기", "Go to the waiting terminal"), tr(
-                    lang,
-                    here("누르면 물어보는 바로 그 탭이 앞으로 와요 (Terminal, iTerm). 다른 앱은 앱만 앞으로 와요. macOS가 한 번 허락을 물어요", "누르면 물어보는 창이 앞으로 와요. 끄면 프로젝트를 열어요"),
-                    here("A click brings the very tab to the front (Terminal, iTerm), or else its app. macOS asks once whether it may", "A click brings its window to the front. Off: it opens the project"),
-                ));
-                changed |= row(ui, tr(lang, "카드 여는 단축키", "Key for the card"), tr(lang, "어디서나 카드를 열어요. 한 번 더 누르면 기다리는 세션으로 가요", "Opens the card from anywhere. Press it again to go to whoever waits"), |ui| {
-                    let mut c = false;
-                    egui::ComboBox::from_id_salt("shortcut").selected_text(s.shortcut.name(lang)).show_ui(ui, |ui| {
-                        for k in Shortcut::ALL {
-                            c |= ui.selectable_value(&mut s.shortcut, k, k.name(lang)).changed();
-                        }
-                    });
-                    c
-                });
-                if key_taken {
-                    ui.label(RichText::new(guide::key_taken(lang)).size(13.0).color(hues().warn));
-                }
-                changed |= switch(ui, &mut s.answer_here, guide::answer_here_name(lang), tr(
-                    lang,
-                    "Claude Code가 허락을 묻거나, 질문을 하거나, 계획을 보여주면 카드와 창에서 답해요. 터미널에서도 그대로 답할 수 있어요",
-                    "Answer Claude Code's permission requests, questions and plans on the card and in the window. The terminal goes on asking as well",
-                ));
-                if s.answer_here {
-                    ui.label(RichText::new(guide::answer_here_warning(lang)).size(13.0).color(hues().warn));
-                }
-                if let Some(e) = &ask_error {
-                    ui.label(RichText::new(e).size(13.0).color(hues().err));
-                }
-                if has_codex && s.watch_codex {
-                    ui.add_space(8.0);
-                    changed |= switch(ui, &mut s.answer_codex, tr(lang, "Codex도 여기서 허락하기", "Allow for Codex here as well"), tr(
-                        lang,
-                        "다른 일을 하는 동안 Codex가 허락을 물으면 카드와 창에서 답해요. Codex 창을 보고 있거나 그 창으로 돌아가면 원래대로 거기서 물어요",
-                        "While you do something else, answer Codex's permission requests on the card and in the window. When you look at Codex or go back to it, it asks there as before",
-                    ));
-                }
-                if codex_waits && s.watch_codex {
-                    ui.label(RichText::new(tr(
-                        lang,
-                        "한 가지가 남았어요. Codex를 새로 열고, Review hooks에서 DotCrew 훅을 믿는다고(Trust) 해 주세요. ChatGPT 앱에서는 설정의 Hooks에 있어요. 그 전에는 원래대로 Codex에서 물어요.",
-                        "One step is left: start Codex again and trust the DotCrew hook under \"Review hooks\". In the ChatGPT app it is in the settings under Hooks. Until then Codex asks as before.",
-                    )).size(13.0).color(hues().warn));
-                }
-                if s.answer_codex && s.watch_codex {
-                    ui.label(RichText::new(tr(
-                        lang,
-                        "~/.codex/hooks.json에 훅 하나를 넣고, 끄면 빼요. Codex가 스스로 검토하게 해 두었다면 사람에게 묻지 않으니 여기에도 안 나와요.",
-                        "Adds one hook to ~/.codex/hooks.json and removes it when you switch this off. If Codex reviews requests by itself, it asks nobody, and nothing shows up here either.",
-                    )).size(13.0).color(hues().faint));
-                }
-                if let Some(e) = &codex_error {
-                    ui.label(RichText::new(e).size(13.0).color(hues().err));
-                }
-                ui.add_space(8.0);
-                changed |= switch(ui, &mut s.send_tasks, crate::guide::send_tasks_name(lang), tr(
-                    lang,
-                    "세션을 눌러 대화를 열고 할 말을 적으면 그 Claude Code 세션이 시작해요. 일하는 중이면 끝난 다음에 시작해요",
-                    "Click a Claude Code session and write to it. It begins at once, or when the current work is done",
-                ));
-                if s.send_tasks {
-                    ui.label(RichText::new(tr(
-                        lang,
-                        "이미 열려 있는 세션은 그 세션에 /reload-plugins를 한 번 입력하거나 다시 열어 주세요. 터미널과 Claude 앱 모두 같아요. Claude Code 2.1.287부터 돼요.",
-                        "In sessions that are open already, in a terminal or in the Claude app, enter /reload-plugins once, or open them again. Needs Claude Code 2.1.287 or newer.",
-                    )).size(13.0).color(hues().warn));
-                    ui.label(RichText::new(crate::guide::send_tasks_warning(lang)).size(13.0).color(hues().faint));
-                }
-                if let Some(e) = &send_error {
-                    ui.label(RichText::new(e).size(13.0).color(hues().err));
-                }
-                ui.add_space(8.0);
-                changed |= switch(ui, &mut s.chats_beside, tr(lang, "새 대화를 DotCrew 안에서 열기", "Run new chats inside DotCrew"), tr(
-                    lang,
-                    "대화 옆 터미널에서 켜져요. DotCrew를 종료하거나 업데이트하면 함께 꺼지고, 이어서 하기로 다시 열어요. 끄면 쓰던 터미널 창이 열려요",
-                    "They run in the terminal beside the chat. They stop when DotCrew quits or updates, and Go on opens them again. Switch it off to use a terminal window of its own",
-                ));
-                ui.add_space(8.0);
-                if s.send_tasks {
-                    changed |= switch(ui, &mut s.guesses, tr(lang, "다음에 할 말 제안하기", "Suggest what to say next"), tr(
-                        lang,
-                        "Claude가 일을 마치면 빈 칸에 다음에 할 만한 말이 흐리게 떠요. Tab을 누르면 들어가요. 대화를 보고 있을 때만 만들고, 한 번에 토큰을 조금 써요",
-                        "Once Claude is done, the empty field shows dimly what you could say next, and Tab takes it. Only made while you look at the chat. Each uses a few tokens",
-                    ));
-                    ui.add_space(8.0);
-                }
-                changed |= switch(ui, &mut s.links_beside, tr(lang, "대화의 링크를 옆에 열기", "Open links beside the chat"), tr(
-                    lang,
-                    here("대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. ⌘를 누른 채 누르면 쓰던 브라우저에서 열려요", "대화에 나온 웹 링크가 옆 칸의 브라우저에서 열려요. Ctrl을 누른 채 누르면 쓰던 브라우저에서 열려요"),
-                    here("Links in a chat open in the browser beside it. Hold ⌘ to open one in your own browser", "Links in a chat open in the browser beside it. Hold Ctrl to open one in your own browser"),
-                ));
-            });
-            cols[0].add_space(10.0);
-            card(&mut cols[0], |ui| {
-                section_title(ui, tr(lang, "앱", "App"));
-                changed |= row(ui, tr(lang, "언어", "Language"), "", |ui| {
-                    let a = ui.selectable_value(&mut s.language, Lang::En, "English").changed();
-                    let b = ui.selectable_value(&mut s.language, Lang::Ko, "한국어").changed();
-                    a || b
-                });
-                changed |= switch(ui, &mut s.show_in_menu_bar, tr(lang, here("메뉴 막대에 두기", "작업 표시줄에 두기"), here("Keep in the menu bar", "Keep in the taskbar")), tr(
-                    lang,
-                    here("창을 닫거나 ⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "창을 닫아도 시계 옆 아이콘으로 계속 지켜봐요. 안 보이면 ^ 안에 있으니 밖으로 끌어다 놓으세요. 끌 때는 오른쪽 클릭하고 종료를 눌러요"),
-                    here("Goes on watching after you close the window or press ⌘Q. To quit, click the menu bar icon, then Quit", "Goes on watching next to the clock after you close the window. If the icon is not there, drag it out from behind the ^. To quit, right-click it, then Quit"),
-                ));
-                changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
-                changed |= switch(ui, &mut s.look_for_updates, tr(lang, "새 버전 알려 주기", "Tell me about new versions"), tr(
-                    lang,
-                    "하루에 한 번 GitHub에 어떤 버전이 있는지 물어봐요. 기록이나 사용량은 보내지 않아요",
-                    "Asks GitHub once a day which versions there are. Sends nothing about your work",
-                ));
-                changed |= row(ui, tr(lang, here("Mac 재우지 않기", "PC 재우지 않기"), here("Keep the Mac awake", "Keep the PC awake")), "", |ui| {
-                    let mut c = false;
-                    let label = |m: KeepAwakeMode| match m {
-                        KeepAwakeMode::Off => tr(lang, "안 함", "Never"),
-                        KeepAwakeMode::DuringSessions => tr(lang, "작업하는 동안", "While agents work"),
-                        KeepAwakeMode::Always => tr(lang, "항상", "Always"),
-                    };
-                    egui::ComboBox::from_id_salt("awake").selected_text(label(s.keep_awake)).show_ui(ui, |ui| {
-                        for m in [KeepAwakeMode::Off, KeepAwakeMode::DuringSessions, KeepAwakeMode::Always] {
-                            c |= ui.selectable_value(&mut s.keep_awake, m, label(m)).changed();
-                        }
-                    });
-                    c
-                });
-            });
+    }
 
-            card(&mut cols[1], |ui| {
-                section_title(ui, tr(lang, "알림", "Notifications"));
-                if notify::blocked() {
-                    ui.label(RichText::new(tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"))).color(hues().warn));
-                    if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
-                        notify::open_system_settings();
-                    }
-                    ui.add_space(6.0);
-                }
-                changed |= switch(ui, &mut s.tell_turn, tr(lang, "내 차례가 되면", "When it is my turn"), tr(lang, "허락이나 답을 기다릴 때", "It waits for a permission or an answer"));
-                changed |= switch(ui, &mut s.tell_failed, tr(lang, "에러로 멈추면", "When an error stops it"), "");
-                changed |= switch(ui, &mut s.tell_done, tr(lang, "일을 마치면", "When it is done"), tr(lang, "내가 직접 멈춘 일은 알리지 않아요", "Not for work that you stopped yourself"));
-                if s.tell_done {
-                    changed |= row(ui, tr(lang, "이만큼 걸린 일만", "Only if it took"), "", |ui| {
-                        let mut c = false;
-                        for (secs, name) in [(120, tr(lang, "2분 넘게", "2 min")), (30, tr(lang, "30초 넘게", "30 s")), (0, tr(lang, "모두", "Any"))] {
-                            c |= ui.selectable_value(&mut s.done_after_secs, secs, name).changed();
-                        }
-                        c
-                    });
-                }
-                changed |= switch(ui, &mut s.tell_still, tr(lang, "오래 조용하면", "When it has been silent for long"), tr(lang, "일하는 중인데 10분 넘게 소식이 없을 때. 긴 테스트처럼 계속 돌아가는 일은 빼요", "At work, but no news for 10 minutes. Not for long tests that are still running"));
-                changed |= switch(ui, &mut s.tell_full, tr(lang, "대화가 거의 차면", "When a conversation is nearly full"), tr(lang, "차면 에이전트가 앞 내용을 요약해요. 세션마다 한 번만 알려요", "The agent then sums up what was said before. Told once for each session"));
-                changed |= switch(ui, &mut s.tell_limits, tr(lang, "한도가 얼마 안 남으면", "When a limit is nearly used up"), tr(lang, "80%와 95%를 썼을 때, 그리고 다시 풀렸을 때", "At 80% and 95%, and when you can go on"));
-                changed |= switch(ui, &mut s.tell_day, tr(lang, "저녁에 하루 돌아보기", "Look back at the day in the evening"), tr(lang, "오늘 끝낸 일과 나를 기다린 시간을 한 번 알려 줘요", "Tells once what got done and how long they waited for you"));
-                if s.tell_day {
-                    changed |= row(ui, tr(lang, "알려 줄 시각", "At"), "", |ui| ui.add(egui::DragValue::new(&mut s.day_hour).range(15..=23).suffix(tr(lang, "시", ":00"))).changed());
-                    changed |= switch(ui, &mut s.tell_week, tr(lang, "일요일엔 한 주 돌아보기", "On Sunday, look back at the week"), tr(lang, "하루 대신 지난 7일을 알려 줘요", "Tells about the last 7 days in place of the day"));
-                }
-                for (id, title, value) in [
-                    ("sound_turn", tr(lang, "내 차례 소리", "Sound for my turn"), &mut s.sound_turn),
-                    ("sound_done", tr(lang, "완료 소리", "Sound for done"), &mut s.sound_done),
-                ] {
-                    changed |= row(ui, title, "", |ui| {
-                        let mut c = false;
-                        let name = |id: &str| SOUNDS.iter().find(|x| x.0 == id).map_or("", |x| tr(lang, x.1, x.2));
-                        if ui.small_button("▶").on_hover_text(tr(lang, "들어 보기", "Listen")).clicked() {
-                            services::play_sound(value);
-                        }
-                        egui::ComboBox::from_id_salt(id).selected_text(name(value)).show_ui(ui, |ui| {
-                            for (sound, _, _) in SOUNDS {
-                                c |= ui.selectable_value(value, sound.to_string(), name(sound)).changed();
-                            }
-                        });
-                        c
-                    });
-                }
-                let (title, about) = if hush.is_on() { (hush.text(lang), "") } else { (tr(lang, "잠깐 조용히", "Quiet for now").into(), tr(lang, "회의할 때. 끝나면 쌓인 내 차례를 한 번에 알려 줘요", "For a meeting. Then one notification says what waits for you")) };
-                row(ui, &title, about, |ui| {
-                    if ui.button(if hush.is_on() { tr(lang, "풀기", "End") } else { tr(lang, "1시간", "1 hour") }).clicked() {
-                        set_hush = Some(!hush.is_on());
-                    }
-                    false
-                });
-                changed |= switch(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), tr(lang, here("정한 시간에는 알리지 않아요. macOS 집중 모드는 저절로 지켜져요", "정한 시간에는 알리지 않아요"), here("No notifications in these hours. macOS Focus works by itself", "No notifications in these hours")));
-                if s.quiet_on {
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        changed |= ui.add(egui::DragValue::new(&mut s.quiet_from).range(0..=23).suffix(tr(lang, "시부터", ":00"))).changed();
-                        ui.label(tr(lang, "", "to"));
-                        changed |= ui.add(egui::DragValue::new(&mut s.quiet_to).range(0..=23).suffix(tr(lang, "시까지", ":00"))).changed();
-                    });
-                    if s.quiet_from == s.quiet_to {
-                        ui.label(RichText::new(tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time")).color(hues().warn).size(13.0));
-                    }
-                }
-            });
-            cols[1].add_space(10.0);
-            card(&mut cols[1], |ui| {
-                section_title(ui, tr(lang, "프로젝트별 알림", "Notifications by project"));
-                ui.label(RichText::new(tr(lang, here("목록과 메뉴 막대에는 그대로 보여요", "목록과 시계 옆 아이콘에는 그대로 보여요"), here("Shown in the list and the menu bar either way", "Shown in the list and next to the clock either way"))).color(hues().faint).size(13.0));
-                ui.add_space(4.0);
-                for name in &projects {
-                    let mut tell = s.tell(name);
-                    if row(ui, name, "", |ui| tell_choice(ui, name, &mut tell, lang)) {
-                        s.tell_projects.insert(name.clone(), tell);
-                        changed = true;
-                    }
-                }
-                changed |= row(ui, tr(lang, "그 밖의 프로젝트", "All other projects"), tr(lang, "따로 고르지 않은 프로젝트와 새 프로젝트", "New ones, and those you have not chosen for"), |ui| tell_choice(ui, "", &mut s.tell_others, lang));
-            });
-            cols[1].add_space(10.0);
-            card(&mut cols[1], |ui| {
-                section_title(ui, tr(lang, "정보", "About"));
-                ui.label(RichText::new(concat!("DotCrew ", env!("CARGO_PKG_VERSION"))).font(bold(14.0)));
-                let about = tr(
-                    lang,
-                    here("에이전트가 이 Mac에 남기는 기록을 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록을 읽고, 어디로도 보내지 않아요."),
-                    here("Reads what the agents write down on this Mac, and sends nothing anywhere.", "Reads what the agents write down on this PC, and sends nothing anywhere."),
-                );
-                ui.label(RichText::new(about).color(hues().dim).size(13.0));
-                // In a line of its own, or it would be as wide as the column.
-                ui.horizontal(|ui| show_guide = ui.button(tr(lang, "처음 안내 다시 보기", "Show me around again")).clicked());
-            });
-        });
+    /// Whether something in there does not work or waits for the person.
+    fn needs_care(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Look => false,
+            Kind::List => self.link_error.is_some(),
+            Kind::Chat => self.ask_error.is_some() || self.send_error.is_some() || self.codex_error.is_some() || self.keys.is_taken() || self.settings.answer_codex && self.settings.watch_codex && !self.codex_trusted,
+            Kind::Tell => notify::blocked(),
+            Kind::App => self.update().is_some(),
+        }
+    }
+
+    fn settings_list(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for kind in Kind::ALL {
+            let name = kind.name(self.settings.language);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+            let is_here = kind == self.kind;
+            if is_here || resp.hovered() || resp.has_focus() {
+                ui.painter().rect_filled(rect, 8.0, if is_here { hues().selected } else { hues().card_hi });
+            }
+            let (font, color) = if is_here { (bold(14.0), hues().text) } else { (FontId::proportional(14.0), hues().dim) };
+            ui.painter().text(rect.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, font, color);
+            if self.needs_care(kind) {
+                let dot = egui::Rect::from_center_size(rect.right_center() - Vec2::new(12.0, 0.0), Vec2::splat(7.0));
+                ui.painter().rect_filled(dot, 1.0, hues().warn);
+            }
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_here, name));
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.kind = kind;
+            }
+        }
+    }
+
+    fn settings_of(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let limits_before = self.settings.claude_limits;
+        let asks_before = self.settings.answer_here;
+        let send_before = self.settings.send_tasks;
+        let codex_before = self.settings.answer_codex;
+        let login_before = self.settings.launch_at_login;
+        let changed;
+        match self.kind {
+            Kind::Look => {
+                self.theme_picker(ui);
+                self.pixel_picker(ui);
+                changed = self.room_settings(ui);
+            }
+            Kind::List => changed = self.list_settings(ui),
+            Kind::Chat => changed = self.chat_settings(ui),
+            Kind::Tell => changed = self.tell_settings(ui, snap),
+            Kind::App => {
+                self.version_row(ui);
+                changed = self.app_settings(ui);
+            }
+        }
         if limits_before && !self.settings.claude_limits {
             self.unlink();
         }
@@ -1233,12 +1235,6 @@ impl DeckApp {
             self.settings.send_tasks = send_before;
             self.set_send_tasks(send_tasks);
         }
-        if let Some(on) = set_hush {
-            self.set_hush(on);
-        }
-        if show_guide {
-            self.show_guide();
-        }
         if self.settings.launch_at_login != login_before {
             services::set_launch_at_login(self.settings.launch_at_login);
         }
@@ -1246,11 +1242,352 @@ impl DeckApp {
             self.save_settings();
         }
     }
+
+    fn room_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let lang = self.settings.language;
+        let s = &mut self.settings;
+        let mut changed = false;
+        group(ui, tr(lang, "난롯가 방", "The room"), |ui| {
+            changed |= switch(ui, &mut s.show_room, tr(lang, "목록 위에 방 보기", "Show it above the list"), "");
+            if s.show_room {
+
+                under(ui, |ui| {
+                    changed |= switch(ui, &mut s.seasons, tr(lang, "계절 꾸미기", "Seasons"), tr(lang, "창밖에 눈이 오고 꽃잎이 날려요", "Snow, petals and leaves outside the window"));
+                    changed |= switch(ui, &mut s.grows, tr(lang, "함께 크는 방", "The room grows"), tr(lang, "일을 끝낼수록 화분, 선반, 고양이가 생겨요", "Finished work brings plants, a shelf and a cat"));
+                });
+            }
+        });
+        changed
+    }
+
+    fn list_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let lang = self.settings.language;
+        let trouble = self.link_trouble();
+        let openers = self.openers.clone();
+        let has_wsl = self.has_wsl;
+        let s = &mut self.settings;
+        let mut changed = false;
+        group(ui, tr(lang, "무엇을 볼까요", "What to show"), |ui| {
+            changed |= switch(ui, &mut s.watch_codex, tr(lang, "Codex도 함께 보기", "Watch Codex too"), "");
+            if has_wsl {
+                changed |= switch(ui, &mut s.watch_wsl, tr(lang, "WSL 안의 세션도 보기", "Watch sessions in WSL too"), tr(lang, "잠든 Linux는 깨우지 않아요", "A Linux that sleeps is not woken up"));
+            }
+            changed |= switch(ui, &mut s.show_resting, tr(lang, "쉬는 세션도 보기", "Show resting sessions"), "");
+            changed |= switch(ui, &mut s.keep_finished, tr(lang, "끝난 일은 확인할 때까지 표시", "Mark finished work until I have looked"), "");
+            changed |= switch(ui, &mut s.claude_limits, tr(lang, "Claude 한도 보기", "Show Claude's limits"), tr(lang, "Claude Code에 가끔 물어봐요. 토큰은 쓰지 않아요", "Asks Claude Code now and then. Uses no tokens"));
+            if let Some(e) = &trouble {
+                note(ui, e, hues().err);
+            }
+        });
+        group(ui, tr(lang, "순서와 열기", "Order and opening"), |ui| {
+            changed |= row(ui, tr(lang, "순서", "Order"), "", |ui| {
+                let b = choice(ui, &mut s.list_style, ListStyle::Grouped, tr(lang, "프로젝트끼리", "By project"));
+                let a = choice(ui, &mut s.list_style, ListStyle::Flat, tr(lang, "최근 순서", "Newest first"));
+                a || b
+            });
+            changed |= row(ui, tr(lang, "프로젝트를 열 앱", "Open projects in"), "", |ui| {
+                let mut c = false;
+                egui::ComboBox::from_id_salt("opener").selected_text(opener_name(&s.opener)).show_ui(ui, |ui| {
+                    for (id, name) in &openers {
+                        c |= ui.selectable_value(&mut s.opener, id.to_string(), *name).changed();
+                    }
+                });
+                c
+            });
+        });
+        changed
+    }
+
+    fn chat_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let lang = self.settings.language;
+        let ask_error = self.ask_error_text();
+        let send_error = self.send_error_text();
+        let codex_error = self.codex_error.as_ref().map(|e| format!("{} {e}", self.t("Codex 설정을 바꾸지 못했어요. 그대로 두었어요:", "Could not change the settings of Codex. They are as before:")));
+        let codex_waits = self.settings.answer_codex && !self.codex_trusted;
+        let has_codex = self.settings.answer_codex || codex_link::is_there();
+        let key_taken = self.keys.is_taken();
+        let s = &mut self.settings;
+        let mut changed = false;
+        group(ui, tr(lang, "내 차례일 때", "When it is my turn"), |ui| {
+            changed |= switch(ui, &mut s.answer_here, guide::answer_here_name(lang), tr(lang, "Claude Code의 허락, 질문, 계획에 카드와 창에서 답해요", "Permissions, questions and plans of Claude Code"));
+            if s.answer_here {
+                note(ui, guide::answer_here_warning(lang), hues().warn);
+            }
+            if let Some(e) = &ask_error {
+                note(ui, e, hues().err);
+            }
+            if has_codex && s.watch_codex {
+                changed |= told(
+                    ui,
+                    &mut s.answer_codex,
+                    tr(lang, "Codex도 여기서 허락하기", "Allow for Codex here as well"),
+                    tr(lang, "다른 일을 하는 동안 물으면 여기에 떠요", "When it asks while you do something else"),
+                    tr(lang, "Codex 창을 보고 있거나 그 창으로 돌아가면 원래대로 거기서 물어요", "When you look at Codex or go back to it, it asks there as before"),
+                );
+            }
+            if codex_waits && s.watch_codex {
+                note(ui, tr(
+                    lang,
+                    "한 가지가 남았어요. Codex를 새로 열고, Review hooks에서 DotCrew 훅을 믿는다고(Trust) 해 주세요. ChatGPT 앱에서는 설정의 Hooks에 있어요. 그 전에는 원래대로 Codex에서 물어요.",
+                    "One step is left: start Codex again and trust the DotCrew hook under \"Review hooks\". In the ChatGPT app it is in the settings under Hooks. Until then Codex asks as before.",
+                ), hues().warn);
+            }
+            if s.answer_codex && s.watch_codex {
+                note(ui, tr(
+                    lang,
+                    "~/.codex/hooks.json에 훅 하나를 넣고, 끄면 빼요. Codex가 스스로 검토하게 해 두었다면 사람에게 묻지 않으니 여기에도 안 나와요.",
+                    "Adds one hook to ~/.codex/hooks.json and removes it when you switch this off. If Codex reviews requests by itself, it asks nobody, and nothing shows up here either.",
+                ), hues().faint);
+            }
+            if let Some(e) = &codex_error {
+                note(ui, e, hues().err);
+            }
+            changed |= told(
+                ui,
+                &mut s.open_chat,
+                tr(lang, "알림과 카드에서 대화 열기", "Open the chat from notifications and the card"),
+                tr(lang, "끄면 프로젝트나 터미널을 열어요", "Off: they open the project or the terminal"),
+                tr(lang, "여기서 답할 수 없는 질문은 언제나 물어본 곳으로 가요", "Questions that cannot be answered here always lead to where they were asked"),
+            );
+            changed |= told(
+                ui,
+                &mut s.go_to_terminal,
+                tr(lang, "기다리는 터미널로 가기", "Go to the waiting terminal"),
+                tr(lang, "끄면 프로젝트를 열어요", "Off: it opens the project"),
+                tr(
+                    lang,
+                    here("Terminal과 iTerm은 물어보는 바로 그 탭이, 다른 앱은 앱만 앞으로 와요. macOS가 한 번 허락을 물어요", "물어보는 창이 앞으로 와요"),
+                    here("Terminal and iTerm show the very tab that asks, others just come to the front. macOS asks once whether it may", "The window that asks comes to the front"),
+                ),
+            );
+            changed |= row(ui, tr(lang, "카드 여는 단축키", "Key for the card"), tr(lang, "한 번 더 누르면 기다리는 세션으로 가요", "Press it again to go to whoever waits"), |ui| {
+                let mut c = false;
+                egui::ComboBox::from_id_salt("shortcut").selected_text(s.shortcut.name(lang)).show_ui(ui, |ui| {
+                    for k in Shortcut::ALL {
+                        c |= ui.selectable_value(&mut s.shortcut, k, k.name(lang)).changed();
+                    }
+                });
+                c
+            });
+            if key_taken {
+                note(ui, guide::key_taken(lang), hues().warn);
+            }
+        });
+        group(ui, tr(lang, "할 말 보내기", "Sending"), |ui| {
+            changed |= switch(ui, &mut s.send_tasks, crate::guide::send_tasks_name(lang), tr(lang, "대화를 열고 적으면 그 Claude Code 세션이 시작해요", "Open a chat, and that Claude Code session does what you write"));
+            if s.send_tasks {
+                note(ui, tr(
+                    lang,
+                    "이미 열려 있는 세션은 그 세션에 /reload-plugins를 한 번 입력하거나 다시 열어 주세요. Claude Code 2.1.287부터 돼요.",
+                    "In sessions that are open already, enter /reload-plugins once, or open them again. Needs Claude Code 2.1.287 or newer.",
+                ), hues().warn);
+                note(ui, crate::guide::send_tasks_warning(lang), hues().faint);
+            }
+            if let Some(e) = &send_error {
+                note(ui, e, hues().err);
+            }
+            if s.send_tasks {
+                under(ui, |ui| {
+                    changed |= told(
+                        ui,
+                        &mut s.guesses,
+                        tr(lang, "다음에 할 말 제안하기", "Suggest what to say next"),
+                        tr(lang, "빈 칸에 흐리게 떠요. 한 번에 토큰을 조금 써요", "Shows dimly in the empty field. Each uses a few tokens"),
+                        tr(lang, "Tab을 누르면 들어가요. 대화를 보고 있을 때만 만들어요", "Tab takes it. Only made while you look at the chat"),
+                    );
+                });
+            }
+        });
+        group(ui, tr(lang, "대화 화면", "The chat"), |ui| {
+            changed |= told(
+                ui,
+                &mut s.chats_beside,
+                tr(lang, "새 대화를 DotCrew 안에서 열기", "Run new chats inside DotCrew"),
+                tr(lang, "DotCrew를 종료하면 함께 꺼지고, 이어서 하기로 다시 열어요", "They stop when DotCrew quits, and Go on opens them again"),
+                tr(lang, "대화 옆 터미널에서 켜져요. 업데이트할 때도 함께 꺼져요. 이 설정을 끄면 쓰던 터미널 창이 열려요", "They run in the terminal beside the chat, and also stop for an update. Switch this off to use a terminal window of its own"),
+            );
+            changed |= switch(ui, &mut s.links_beside, tr(lang, "대화의 링크를 옆에 열기", "Open links beside the chat"), tr(
+                lang,
+                here("⌘를 누른 채 누르면 쓰던 브라우저로 열려요", "Ctrl을 누른 채 누르면 쓰던 브라우저로 열려요"),
+                here("Hold ⌘ to open one in your own browser", "Hold Ctrl to open one in your own browser"),
+            ));
+        });
+        changed
+    }
+
+    fn app_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let lang = self.settings.language;
+        let s = &mut self.settings;
+        let (mut changed, mut show_guide) = (false, false);
+        group(ui, tr(lang, "켜고 끄기", "Starting and quitting"), |ui| {
+            changed |= switch(ui, &mut s.launch_at_login, tr(lang, "로그인하면 바로 시작", "Start at login"), "");
+            changed |= told(
+                ui,
+                &mut s.show_in_menu_bar,
+                tr(lang, here("메뉴 막대에 두기", "작업 표시줄에 두기"), here("Keep in the menu bar", "Keep in the taskbar")),
+                tr(lang, "창을 닫아도 계속 지켜봐요", "Goes on watching after you close the window"),
+                tr(
+                    lang,
+                    here("⌘Q를 눌러도 계속 지켜봐요. 끌 때는 메뉴 막대 아이콘을 누르고 종료를 눌러요", "시계 옆 아이콘이 안 보이면 ^ 안에 있으니 밖으로 끌어다 놓으세요. 끌 때는 오른쪽 클릭하고 종료를 눌러요"),
+                    here("Also after ⌘Q. To quit, click the menu bar icon, then Quit", "If the icon is not next to the clock, drag it out from behind the ^. To quit, right-click it, then Quit"),
+                ),
+            );
+            changed |= row(ui, tr(lang, here("Mac 재우지 않기", "PC 재우지 않기"), here("Keep the Mac awake", "Keep the PC awake")), "", |ui| {
+                let mut c = false;
+                let label = |m: KeepAwakeMode| match m {
+                    KeepAwakeMode::Off => tr(lang, "안 함", "Never"),
+                    KeepAwakeMode::DuringSessions => tr(lang, "작업하는 동안", "While agents work"),
+                    KeepAwakeMode::Always => tr(lang, "항상", "Always"),
+                };
+                egui::ComboBox::from_id_salt("awake").selected_text(label(s.keep_awake)).show_ui(ui, |ui| {
+                    for m in [KeepAwakeMode::Off, KeepAwakeMode::DuringSessions, KeepAwakeMode::Always] {
+                        c |= ui.selectable_value(&mut s.keep_awake, m, label(m)).changed();
+                    }
+                });
+                c
+            });
+        });
+        group(ui, tr(lang, "언어와 안내", "Language and help"), |ui| {
+            changed |= row(ui, tr(lang, "언어", "Language"), "", |ui| {
+                let a = choice(ui, &mut s.language, Lang::En, "English");
+                let b = choice(ui, &mut s.language, Lang::Ko, "한국어");
+                a || b
+            });
+            row(ui, tr(lang, "처음 안내", "First steps"), "", |ui| {
+                show_guide = quiet_button(ui, tr(lang, "다시 보기", "Show me again"));
+                false
+            });
+            ui.add_space(10.0);
+            note(ui, tr(
+                lang,
+                here("에이전트가 이 Mac에 남기는 기록을 읽고, 어디로도 보내지 않아요.", "에이전트가 이 PC에 남기는 기록을 읽고, 어디로도 보내지 않아요."),
+                here("Reads what the agents write down on this Mac, and sends nothing anywhere.", "Reads what the agents write down on this PC, and sends nothing anywhere."),
+            ), hues().faint);
+        });
+        if show_guide {
+            self.show_guide();
+        }
+        changed
+    }
+
+    fn tell_settings(&mut self, ui: &mut egui::Ui, snap: &Snapshot) -> bool {
+        let lang = self.settings.language;
+        let hush = self.store.hush;
+        let mut set_hush = None;
+        let projects = projects(&self.settings, snap);
+        let s = &mut self.settings;
+        let mut changed = false;
+        if notify::blocked() {
+            ui.label(RichText::new(tr(lang, here("macOS에서 DotCrew 알림이 꺼져 있어요", "Windows에서 DotCrew 알림이 꺼져 있어요"), here("DotCrew notifications are turned off in macOS", "DotCrew notifications are turned off in Windows"))).color(hues().warn));
+            if ui.button(tr(lang, here("시스템 설정에서 켜기", "Windows 설정에서 켜기"), here("Turn on in System Settings", "Turn on in the Windows settings"))).clicked() {
+                notify::open_system_settings();
+            }
+            ui.add_space(14.0);
+        }
+        group(ui, tr(lang, "언제 알릴까요", "When to tell me"), |ui| {
+            changed |= switch(ui, &mut s.tell_turn, tr(lang, "내 차례가 되면", "When it is my turn"), "");
+            changed |= switch(ui, &mut s.tell_failed, tr(lang, "에러로 멈추면", "When an error stops it"), "");
+            changed |= told(ui, &mut s.tell_done, tr(lang, "일을 마치면", "When it is done"), "", tr(lang, "내가 직접 멈춘 일은 알리지 않아요", "Not for work that you stopped yourself"));
+            if s.tell_done {
+
+                under(ui, |ui| {
+                    changed |= row(ui, tr(lang, "이만큼 걸린 일만", "Only if it took"), "", |ui| {
+                        let mut c = false;
+                        for (secs, name) in [(120, tr(lang, "2분 넘게", "2 min")), (30, tr(lang, "30초 넘게", "30 s")), (0, tr(lang, "모두", "Any"))] {
+                            c |= choice(ui, &mut s.done_after_secs, secs, name);
+                        }
+                        c
+                    });
+                });
+            }
+            changed |= told(ui, &mut s.tell_still, tr(lang, "10분 넘게 조용하면", "When it has been silent for 10 minutes"), "", tr(lang, "일하는 중인데 소식이 없을 때. 긴 테스트처럼 계속 돌아가는 일은 빼요", "At work, but no news. Not for long tests that are still running"));
+            changed |= told(ui, &mut s.tell_full, tr(lang, "대화가 거의 차면", "When a conversation is nearly full"), "", tr(lang, "차면 에이전트가 앞 내용을 요약해요. 세션마다 한 번만 알려요", "The agent then sums up what was said before. Told once for each session"));
+            changed |= switch(ui, &mut s.tell_limits, tr(lang, "한도가 얼마 안 남으면", "When a limit is nearly used up"), tr(lang, "80%와 95%를 썼을 때, 그리고 다시 풀렸을 때", "At 80% and 95%, and when you can go on"));
+        });
+        group(ui, tr(lang, "하루 돌아보기", "Looking back"), |ui| {
+            changed |= switch(ui, &mut s.tell_day, tr(lang, "저녁에 하루 돌아보기", "Look back at the day in the evening"), tr(lang, "오늘 끝낸 일과 나를 기다린 시간", "What got done, and how long they waited for you"));
+            if s.tell_day {
+
+                under(ui, |ui| {
+                    changed |= row(ui, tr(lang, "알려 줄 시각", "At"), "", |ui| ui.add(egui::DragValue::new(&mut s.day_hour).range(15..=23).suffix(tr(lang, "시", ":00"))).changed());
+                    changed |= switch(ui, &mut s.tell_week, tr(lang, "일요일엔 한 주 돌아보기", "On Sunday, look back at the week"), "");
+                });
+            }
+        });
+        group(ui, tr(lang, "소리", "Sounds"), |ui| {
+            for (id, title, value) in [
+                ("sound_turn", tr(lang, "내 차례", "My turn"), &mut s.sound_turn),
+                ("sound_done", tr(lang, "완료", "Done"), &mut s.sound_done),
+            ] {
+                changed |= row(ui, title, "", |ui| {
+                    let mut c = false;
+                    let name = |id: &str| SOUNDS.iter().find(|x| x.0 == id).map_or("", |x| tr(lang, x.1, x.2));
+                    if quiet_button(ui, tr(lang, "들어 보기", "Listen")) {
+                        services::play_sound(value);
+                    }
+                    egui::ComboBox::from_id_salt(id).selected_text(name(value)).show_ui(ui, |ui| {
+                        for (sound, _, _) in SOUNDS {
+                            c |= ui.selectable_value(value, sound.to_string(), name(sound)).changed();
+                        }
+                    });
+                    c
+                });
+            }
+        });
+        group(ui, tr(lang, "조용히", "Quiet"), |ui| {
+            let (title, about) = if hush.is_on() { (hush.text(lang), "") } else { (tr(lang, "잠깐 조용히", "Quiet for now").into(), tr(lang, "끝나면 쌓인 내 차례를 한 번에 알려 줘요", "Then one notification says what waits for you")) };
+            row(ui, &title, about, |ui| {
+                if quiet_button(ui, if hush.is_on() { tr(lang, "풀기", "End") } else { tr(lang, "1시간", "1 hour") }) {
+                    set_hush = Some(!hush.is_on());
+                }
+                false
+            });
+            changed |= told(ui, &mut s.quiet_on, tr(lang, "밤에는 조용히", "Quiet at night"), "", here(tr(lang, "macOS 집중 모드는 저절로 지켜져요", "macOS Focus works by itself"), ""));
+            if s.quiet_on {
+
+                under(ui, |ui| {
+                    changed |= row(ui, tr(lang, "조용한 시간", "Quiet hours"), "", |ui| {
+                        // From the right.
+                        let to = ui.add(egui::DragValue::new(&mut s.quiet_to).range(0..=23).suffix(tr(lang, "시까지", ":00"))).changed();
+                        ui.label(tr(lang, "", "to"));
+                        let from = ui.add(egui::DragValue::new(&mut s.quiet_from).range(0..=23).suffix(tr(lang, "시부터", ":00"))).changed();
+                        from || to
+                    });
+                    if s.quiet_from == s.quiet_to {
+                        note(ui, tr(lang, "두 시각이 같으면 조용한 시간이 없어요", "The same hour twice means no quiet time"), hues().warn);
+                    }
+                });
+            }
+        });
+        group(ui, tr(lang, "프로젝트별 알림", "By project"), |ui| {
+            for name in &projects {
+                let mut tell = s.tell(name);
+                if row(ui, name, "", |ui| tell_choice(ui, name, &mut tell, lang)) {
+                    s.tell_projects.insert(name.clone(), tell);
+                    changed = true;
+                }
+            }
+            changed |= row(ui, tr(lang, "그 밖의 프로젝트", "All other projects"), "", |ui| tell_choice(ui, "", &mut s.tell_others, lang));
+        });
+        if let Some(on) = set_hush {
+            self.set_hush(on);
+        }
+        changed
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fullest_limit_comes_first_and_one_that_started_anew_last() {
+        let limit = |used, resets_at| Window { minutes: 300, used, resets_at };
+        let (a, b, c) = (limit(41.0, 200), limit(93.0, 200), limit(99.0, 50));
+        let mut all = [("a", &a, 0), ("c", &c, 0), ("b", &b, 0)];
+        by_use(&mut all, 100);
+        assert_eq!(all.map(|(name, ..)| name), ["b", "a", "c"]);
+    }
     use egui::{pos2, Event, PointerButton, Pos2, Rect};
 
     #[test]

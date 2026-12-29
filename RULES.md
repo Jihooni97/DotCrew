@@ -91,7 +91,7 @@ Known limits:
   writes the next request. Such a session stays in the list as long as its process runs, for seven days at most.
 - Only turns that took longer than the chosen time for notifications count, not those that the person stopped,
   and nothing from before the version that has brought this.
-- "Mark until I have looked" in the settings turns it off.
+- "Mark finished work until I have looked" in the settings turns it off.
 
 ## Past sessions (`src/past.rs`, `src/search.rs`)
 
@@ -260,6 +260,13 @@ quiet, not that it hangs, because nobody can know that from outside.
 - What lies between two texts becomes one line, such as "3 looks, 1 file changed". It opens to every call, and to the lines of
   a change (60 at most).
 - Questions and plans become part of the chat once they are answered. Until then the box with the answers has them.
+- The head has only the changed files, the i and the side. Everything else about the session is in the info tab.
+- The list of the chats has the same groups as the list of the sessions. A row has the time at its right, and says "Error"
+  where that is the reason for "Your turn".
+- The steps of the agent and the queue stand in one box with the field, and do not scroll away. Folded, each is one line: the
+  step at work with its number, and the next task. What the person unfolds stays so for all chats (`dock_open`). A queue that
+  has halted because of a problem says why even when folded, and its box has the colour of the fire.
+- The hint below the field shows once something is written there, and at once if it is about a problem.
 - Words that were sent stand below the chat until the transcript has them.
 - Up to 12 texts of 300 letters can be kept for later. They are in `store.json`. A click sends one the same way as the
   field does, and only when a text could be sent; if something is in the field, it is added there instead. There are none
@@ -334,18 +341,26 @@ quiet, not that it hangs, because nobody can know that from outside.
 
 ## The info tab (`src/facts.rs`)
 
-- It shows three things about the chat on the screen: what runs in the background, the files it has made, and the files with rules
+- Its first part is the session itself: task, model, tokens and activity, the button that leads to the project or the terminal, and
+  "Save chat". Below that it shows three things about the chat on the screen: what runs in the background, the files it has made, and the files with rules
   and notes that its agent reads. It only shows. A task belongs to the agent, so there is no button to stop one.
 - Claude Code notes in the transcript when something begins in the background (`backgroundTaskId`, `async_launched`, a monitor) and
   when it ends (`<task-notification>`, `TaskStop`). The same end is noted up to three times; the first one counts. Such a note only
   counts where Claude Code writes it, not in the text of somebody who talks about it.
 - What another process of the agent has begun before ended with it, although nothing notes that. It shows as stopped.
 - What failed stands above for half an hour. After that it goes to the others that have ended.
-- Files are those that the agent has sent (`SendUserFile`), and the new ones among the changes of the project. A click opens pictures,
-  documents, sound and video. Everything else could be a program, so a click only shows it in its folder.
+- Files are those that the agent has sent (`SendUserFile`), and the new ones among the changes of the project. A click shows words, program
+  text, PNG and JPEG inside of the tab (`src/peek.rs`). Other documents, sound and video open in the program of the person.
+  Everything else could be a program itself, so it only shows in its folder.
+- Reading a file changes and starts nothing. Of long ones only the beginning shows: 100,000 bytes of words, 2 MB of program text.
+  It is read again after a change.
+- The notes of Claude Code lie next to the transcripts, in `memory`. `MEMORY.md` gives their order, titles and a line about each;
+  only files of that folder count, whatever the list says. Notes that it does not list come after them.
+- The i above a chat opens the tab, and a second click leaves everything as it was before: the tab in front, and whether the side
+  was folded. The parts of the tab fold as well, and that is kept in the settings (`info_folded`).
 - Codex notes nothing about the background, so that part is missing there. Its files with rules are `AGENTS.md`.
 - The transcript is read while the tab is on the screen, and forgotten ten seconds after that. 430 MB took 2.6 seconds.
-- `DOTCREW_SIDE=info` shows it in the pictures of a debug build. `DOTCREW_TRY=<transcript> cargo test -- --ignored --nocapture
+- `DOTCREW_SIDE=info`, `notes` or `note` shows it in the pictures of a debug build. `DOTCREW_TRY=<transcript> cargo test -- --ignored --nocapture
   a_real_transcript` counts what is found in a real one.
 
 ## After a new start (`src/left.rs`)
@@ -501,7 +516,7 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the
   only thing it does over the network itself, apart from the pages that the person opens beside a chat. The request holds nothing about the person or their work, but
   GitHub sees the address of the computer, as with any web page. The settings can turn it off.
-- "Check for updates" at the top of the settings asks at once, also while the daily question is off. What it finds is
+- "Check for updates" in the settings, under App, asks at once, also while the daily question is off. What it finds is
   shown there and not announced by a notification as well.
 - A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
 - Each new version is announced once, not in the quiet hours. The line in the window can be closed; the
@@ -624,23 +639,44 @@ works or is done, closed eyes rest.
 ## Windows of any size (`src/ui.rs`)
 
 - A page gets at most 1000 points wide (`PAGE`) and then stands in the middle, its title as well. A talk and the field
-  below it get at most 800 (`TALK`). Only the room and the line below the head of a chat go from one side to the other.
+  below it get at most 740 (`TALK`). Only the room and the line below the head of a chat go from one side to the other.
 - Two columns have 24 points between them, 40 in a wide window (`beside`).
+- The settings have five kinds in a list at the left (`Kind` in `src/pages.rs`), and one of them is on the page. The list
+  stays while the page scrolls. A mark in the list says that something there does not work, waits for the person, or
+  that a new version is out.
+- A setting has a line below its name only if the name does not say enough. More stands under the pointer. What the
+  person has to know before switching it on, or while it is on, is always on the page.
+- A setting that depends on another is below it, moved in, and only there while the other one is on.
 - In the settings a click anywhere in a row switches it, and the row lights up under the pointer. The control stands at
   the height of the middle of the words.
 - The pixels of the room get larger with the window: 4 points in a low one, up to 7 in a very large one.
 - The numbers of the week stand next to the picture of the day where they fit, or else below it.
 - In a list of chats that is narrow, the name has a line of its own, and the state begins the next one.
 
+## The usage page (`src/pages.rs`)
+
+- The limits of all agents stand in one list, the fullest first, because the page is mostly opened to see whether there is
+  enough left. One that has started anew stands last: nobody knows how full it is until the next answer.
+- A report that is older than 40 minutes says so in its row, a younger one under the pointer.
+- Below 800 points a limit has its bar in a line of its own.
+- What was used has one row for each agent. Kinds of tokens and models unfold below it, and that is kept (`usage_open`).
+- Without a login or the command, what to do stands at the top. The title of this page has no small limits next to it.
+
 ## The room and the list (`src/room.rs`, `src/ui.rs`)
 
 - Everyone in the room is one session. Who asks something or stopped by an error is at the fire, the first
   in the list closest to it. Who works sits at a desk, and who is done or rests is on a rug by the window.
 - If not everyone fits, those who need the person come first, then those who work. The list has them all.
+- The list has a title for each group: who waits for the person, who works, what is finished, who rests. In a row the task
+  stands below the name of the project. Its buttons show while the pointer or the keyboard is there, or it is open.
+- Of several requests one is unfolded, at first the first of them. It stays so until it is answered, also when a new one
+  comes in above it. A request that is folded has no button to allow it: the person has to see all of it before.
+  Whenever another one unfolds, its buttons wait for a moment, as after any change of the list (`CALM`).
+- Where the limits have no room next to the title, their bars go.
 - The fire burns high while somebody waits for the person, and low otherwise.
 - The room is drawn cell by cell, 39 cells high. A cell is 5 points, or 4 in a window less than 620 high.
 - Four pictures a second while the window has the focus, else one. It stands still when the system is set to
-  reduce motion. "Show the room" in the settings turns it off.
+  reduce motion. "Show it above the list" in the settings turns it off.
 - Outside the window it is spring from March, summer from June, autumn from September and winter from
   December, as in the north. From 15 to 26 December there is a tree. "Seasons" in the settings turns this off.
 - Finished work brings things into the room (`src/grown.rs`): a plant at 10 pieces of work, a shelf at 40, a rug
@@ -649,8 +685,7 @@ works or is done, closed eyes rest.
 - A click on a figure in the room opens its project; a click on one in the list changes how it looks.
 - The state never shows as a filled background. Fire red is for "your turn" only: the button, the question
   mark, the number on the left and the time on the card.
-- Sessions that need nothing take one line. A click on the line opens the chat; the plus at its end shows the model,
-  tokens, activity, changed files and helpers.
+- A click on a row opens the chat. "Details" in it shows the model, tokens, activity, changed files and helpers.
 - Next to the title, each agent shows the one limit that is used the most. All of them show under the pointer.
 
 ## Clipboard history (`src/services.rs`)

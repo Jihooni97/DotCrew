@@ -8,7 +8,7 @@ use crate::edits::{Asked, Edit, Edits, File};
 use crate::monitor::{Agent, Session};
 use crate::settings::{tr, Lang};
 use crate::theme::*;
-use crate::ui::{bold, column, quiet_button, PAGE};
+use crate::ui::{back_button, bold, column, quiet_button, PAGE};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, FontId, Frame, Label, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -240,7 +240,7 @@ impl DeckApp {
                     };
                     ui.label(RichText::new(text).font(bold(if lang == Lang::Ko { 20.0 } else { 17.0 })).color(hues().text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if quiet_button(ui, tr(lang, "대화로", "To the chat")) {
+                        if back_button(ui, tr(lang, "대화로", "To the chat")) {
                             next = Some(Next::Back);
                         }
                     });

@@ -8,10 +8,11 @@ use crate::ask::visible;
 use crate::changes::is_work;
 use crate::icons::{self, Icon};
 use crate::monitor::{fmt_ago, Agent, Session};
+use crate::peek::{self, Memory, Note, Peek};
 use crate::settings::{tr, Lang};
 use crate::theme::*;
 use crate::transcript::time;
-use crate::ui::{bold, quiet_button};
+use crate::ui::{back_button, bold, quiet_button, sign_button};
 use crate::{services, wsl};
 use chrono::{DateTime, Utc};
 use egui::{Align2, Color32, FontId, Label, Pos2, Rect, RichText, Sense, Ui, Vec2};
@@ -74,9 +75,17 @@ pub struct Found {
     pub jobs: Vec<Job>,
     pub sent: Vec<Made>,
     pub rules: Vec<(PathBuf, Reach)>,
-    /// The file that lists what the agent remembers, or its folder, and how many notes there are.
-    pub memory: Option<(PathBuf, usize)>,
+    /// What the agent has noted about the project by itself.
+    pub memory: Option<Arc<Memory>>,
     pub ready: bool,
+}
+
+/// What the person looks at in the tab.
+enum View {
+    All,
+    Notes,
+    /// A file, what stands above it, and whether it was opened from the notes.
+    File(Peek, String, bool),
 }
 
 /// The facts of one session. When it is dropped, the thread ends.
@@ -88,16 +97,19 @@ pub struct Facts {
     pub used: Instant,
     all_jobs: bool,
     all_files: bool,
+    view: View,
     /// Which files are still there, and when that was looked up.
     there: (Option<Instant>, HashMap<PathBuf, bool>),
 }
 
 impl Facts {
     pub fn new(s: &Session, _lang: Lang, ctx: &egui::Context) -> Facts {
-        let facts = Facts { key: s.key.clone(), found: Default::default(), pid: Arc::new(Mutex::new(s.pid)), used: Instant::now(), all_jobs: false, all_files: false, there: (None, HashMap::new()) };
+        #[allow(unused_mut)]
+        let mut facts = Facts { key: s.key.clone(), found: Default::default(), pid: Arc::new(Mutex::new(s.pid)), used: Instant::now(), all_jobs: false, all_files: false, view: View::All, there: (None, HashMap::new()) };
         #[cfg(debug_assertions)]
         if s.key.starts_with("demo-") {
             *facts.found.lock().unwrap() = demo(_lang);
+            facts.view = demo_view(_lang);
             return facts;
         }
         let (to, pid) = (Arc::downgrade(&facts.found), facts.pid.clone());
@@ -127,7 +139,7 @@ fn follow(mut all: Collector, pid: &Mutex<Option<u32>>, to: &Weak<Mutex<Found>>,
     // Looking at the files of a Linux again and again would keep it awake.
     let once = wsl::is_inside(&all.key.to_string_lossy());
     let mut process: (Option<u32>, Option<DateTime<Utc>>) = (None, None);
-    let mut notes: Option<(Instant, Vec<(PathBuf, Reach)>, Option<(PathBuf, usize)>)> = None;
+    let mut notes: Option<(Instant, Vec<(PathBuf, Reach)>, Option<Arc<Memory>>)> = None;
     loop {
         let mut new = all.read();
         let pid = *pid.lock().unwrap();
@@ -137,7 +149,7 @@ fn follow(mut all: Collector, pid: &Mutex<Option<u32>>, to: &Weak<Mutex<Found>>,
         }
         if !once && notes.as_ref().is_none_or(|n| n.0.elapsed() > NOTES_EVERY) {
             let home = dirs::home_dir().unwrap_or_default();
-            let (rules, memory) = (rules(&home, &all.project, all.codex), memory(&all.key, all.codex));
+            let (rules, memory) = (rules(&home, &all.project, all.codex), memory(&all.key, all.codex).map(Arc::new));
             new |= notes.as_ref().is_none_or(|n| n.1 != rules || n.2 != memory);
             notes = Some((Instant::now(), rules, memory));
         }
@@ -349,13 +361,8 @@ fn rules(home: &Path, project: &str, codex: bool) -> Vec<(PathBuf, Reach)> {
 }
 
 /// What Claude Code has noted about this project by itself. It lies next to the transcripts.
-fn memory(key: &Path, codex: bool) -> Option<(PathBuf, usize)> {
-    let dir = key.parent().filter(|_| !codex)?.join("memory");
-    let names: Vec<String> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".md")).collect();
-    let list = names.iter().any(|n| n == "MEMORY.md");
-    let count = names.len() - list as usize;
-    // With only the list, the notes are in the list itself.
-    (!names.is_empty()).then(|| (if list { dir.join("MEMORY.md") } else { dir.join(&names[0]) }, count.max(1)))
+fn memory(key: &Path, codex: bool) -> Option<Memory> {
+    peek::memory(&key.parent().filter(|_| !codex)?.join("memory"))
 }
 
 /// Minutes and seconds, and hours with minutes.
@@ -373,7 +380,7 @@ fn took(secs: i64, ko: bool) -> String {
     }
 }
 
-/// A click shows these with the program of the person. Anything else could be a program itself, so it is only shown
+/// A button opens these with the program of the person. Anything else could be a program itself, so it is only shown
 /// in its folder.
 fn is_harmless(path: &Path) -> bool {
     let kind = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -422,147 +429,313 @@ fn row(ui: &mut Ui, icon: Option<(Icon, Color32)>, name: &str, ink: Color32, res
     if leads { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
+fn quiet(ui: &mut Ui, text: &str) {
+    ui.add(Label::new(RichText::new(text).size(13.0).color(hues().dim)).wrap());
+}
+
+fn line(ui: &mut Ui) {
+    ui.add_space(8.0);
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, hues().border));
+    ui.add_space(4.0);
+}
+
+/// The head of a part, with a sign that folds it. Folded, it says how much is inside.
+fn head(ui: &mut Ui, text: &str, is_open: bool, inside: (&str, Color32), tip: &str) -> bool {
+    ui.add_space(3.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(rect.expand2(Vec2::new(6.0, 0.0)), 7.0, hues().card_hi);
+    }
+    let sign = Rect::from_center_size(Pos2::new(rect.right() - 6.0, rect.center().y), Vec2::splat(16.0));
+    icons::paint(ui.painter(), if is_open { Icon::Less } else { Icon::More }, sign, hues().dim);
+    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, text, bold(13.0), hues().dim);
+    if !is_open {
+        ui.painter().text(Pos2::new(sign.left() - 6.0, rect.center().y), Align2::RIGHT_CENTER, inside.0, FontId::proportional(13.0), inside.1);
+    }
+    let about = if is_open { text.to_string() } else { format!("{text}, {}", inside.0) };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, is_open, &about));
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// A note: its title, and one line about it below.
+fn note_row(ui: &mut Ui, note: &Note) -> bool {
+    let has_words = !note.about.is_empty();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), if has_words { 48.0 } else { 32.0 }), Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 7.0, hues().card_hi);
+    }
+    let put = |ui: &Ui, text: &str, font: FontId, color: Color32, y: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+        let words = ui.painter().layout_job(job);
+        ui.painter().galley(Pos2::new(rect.left(), y - words.size().y / 2.0), words, color);
+    };
+    put(ui, &note.title, bold(14.0), hues().text, if has_words { rect.top() + 15.0 } else { rect.center().y });
+    if has_words {
+        put(ui, &note.about, FontId::proportional(13.0), hues().dim, rect.top() + 34.0);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", note.title, note.about)));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = if has_words { resp.on_hover_text(&note.about) } else { resp };
+    resp.clicked()
+}
+
 impl DeckApp {
     /// The tab with all of this, for the chat on the screen.
     pub fn facts_beside(&mut self, ui: &mut Ui) {
-        let (lang, ko) = (self.settings.language, self.ko());
-        let t = |ko, en| tr(lang, ko, en);
-        let quiet = |ui: &mut Ui, text: &str| ui.add(Label::new(RichText::new(text).size(13.0).color(hues().dim)).wrap());
+        let lang = self.settings.language;
         let sides = egui::Margin { left: 18, right: 16, top: 4, bottom: 16 };
         let Some((s, new)) = self.side.about.take() else {
-            egui::Frame::NONE.inner_margin(sides).show(ui, |ui| quiet(ui, t("대화를 시작하면 여기에 보여요", "It shows here once the chat has begun")));
+            egui::Frame::NONE.inner_margin(sides).show(ui, |ui| quiet(ui, tr(lang, "대화를 시작하면 여기에 보여요", "It shows here once the chat has begun")));
             return;
         };
-        let s = &s;
-        let mut facts = self.side.facts.take().filter(|f| f.is_of(s)).unwrap_or_else(|| Facts::new(s, lang, ui.ctx()));
+        let mut facts = self.side.facts.take().filter(|f| f.is_of(&s)).unwrap_or_else(|| Facts::new(&s, lang, ui.ctx()));
         facts.used = Instant::now();
         *facts.pid.lock().unwrap() = s.pid;
         let found = facts.found().clone();
+        let mut view = std::mem::replace(&mut facts.view, View::All);
+        let next = match &mut view {
+            View::All => {
+                let area = egui::ScrollArea::vertical().id_salt(("facts", &s.key)).auto_shrink([false, false]);
+                area.show(ui, |ui| egui::Frame::NONE.inner_margin(sides).show(ui, |ui| self.all_facts(ui, &s, &mut facts, &found, new)).inner).inner
+            }
+            View::Notes => egui::Frame::NONE.inner_margin(sides).show(ui, |ui| self.notes(ui, &found)).inner,
+            View::File(peek, title, from_notes) => egui::Frame::NONE.inner_margin(sides).show(ui, |ui| self.file(ui, &found, peek, title, *from_notes)).inner,
+        };
+        facts.view = next.unwrap_or(view);
+        self.side.facts = Some(facts);
+    }
+
+    /// The head of a part. Gives back whether the part is open.
+    fn part(&mut self, ui: &mut Ui, id: &str, text: &str, inside: (&str, Color32)) -> bool {
+        let is_open = !self.settings.info_folded.iter().any(|f| f == id);
+        let tip = if is_open { self.t("접기", "Fold") } else { self.t("펼치기", "Unfold") };
+        if head(ui, text, is_open, inside, tip) {
+            match is_open {
+                true => self.settings.info_folded.push(id.into()),
+                false => self.settings.info_folded.retain(|f| f != id),
+            }
+            self.save_settings();
+        }
+        is_open
+    }
+
+    fn all_facts(&mut self, ui: &mut Ui, s: &Session, facts: &mut Facts, found: &Found, new: Vec<Made>) -> Option<View> {
+        let (lang, ko) = (self.settings.language, self.ko());
+        let t = |ko, en| tr(lang, ko, en);
+        let count = |n: usize| if ko { format!("{n}개") } else { n.to_string() };
         let now = Utc::now();
-        let head = |ui: &mut Ui, text: &str| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(text).font(bold(13.0)).color(hues().dim));
-            ui.add_space(2.0);
-        };
-        let line = |ui: &mut Ui| {
-            ui.add_space(8.0);
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, hues().border));
+        let mut next = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let model = if s.model.is_empty() { s.origin.clone() } else { crate::ui::model_name(&s.model) };
+        if self.part(ui, "about", t("이 세션", "This session"), (&model, hues().faint)) {
+            self.session_facts(ui, s, (0, 0), true);
+            self.keep_chat(ui, s);
             ui.add_space(4.0);
+        }
+        line(ui);
+        if !found.ready {
+            quiet(ui, t("읽는 중", "Reading"));
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+            return None;
+        }
+        if s.agent == Agent::Claude {
+            // Everything in the background ends with the agent.
+            let state = |j: &Job| if j.state == State::Runs && !s.open { State::Stopped } else { j.state };
+            let is_fresh = |j: &Job| state(j) == State::Failed && j.ended.is_some_and(|e| (now - e).num_seconds() < FRESH);
+            let (above, below): (Vec<&Job>, Vec<&Job>) = found.jobs.iter().partition(|j| state(j) == State::Runs || is_fresh(j));
+            let failed = above.iter().filter(|j| is_fresh(j)).count();
+            let inside = match (failed, above.len()) {
+                (0, 0) => (t("없음", "None").into(), hues().faint),
+                (0, n) => (count(n), hues().faint),
+                (n, _) if ko => (format!("실패 {n}개"), hues().err),
+                (n, _) => (format!("{n} failed"), hues().err),
+            };
+            if self.part(ui, "jobs", t("뒤에서 하는 일", "In the background"), (&inside.0, inside.1)) {
+                if above.is_empty() {
+                    quiet(ui, t("지금은 없어요", "Nothing right now"));
+                }
+                let show = |ui: &mut Ui, j: &Job| {
+                    let ago = |at: Option<DateTime<Utc>>| at.map(|e| fmt_ago(SystemTime::from(e), ko)).unwrap_or_default();
+                    let (color, rest, tone) = match state(j) {
+                        State::Runs => (hues().accent, j.began.map(|b| took((now - b).num_seconds().max(0), ko)).unwrap_or_default(), hues().dim),
+                        State::Done => (asleep(), ago(j.ended), hues().faint),
+                        State::Failed => (hues().err, t("실패", "Failed").into(), hues().err),
+                        State::Stopped => (hues().faint, t("멈춤", "Stopped").into(), hues().faint),
+                    };
+                    let ink = if state(j) == State::Runs { hues().text } else { hues().dim };
+                    let resp = row(ui, Some((Icon::Dot, color)), &j.name, ink, &rest, tone, false);
+                    if !j.detail.is_empty() {
+                        resp.on_hover_text(RichText::new(&j.detail).monospace().size(13.0));
+                    }
+                };
+                above.iter().for_each(|j| show(ui, j));
+                if !below.is_empty() {
+                    let text = if ko { format!("끝난 일 {}개", below.len()) } else { format!("{} ended", below.len()) };
+                    let more = if facts.all_jobs { t("접기", "Show less") } else { t("모두 보기", "Show all") };
+                    if row(ui, Some((Icon::Dot, asleep())), &text, hues().dim, more, hues().dim, true).clicked() {
+                        facts.all_jobs = !facts.all_jobs;
+                    }
+                    if facts.all_jobs {
+                        below.iter().take(50).for_each(|j| show(ui, j));
+                    }
+                }
+                if above.iter().any(|j| state(j) == State::Runs) {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+            }
+            line(ui);
+        }
+        let files = made(&found.sent, new, &s.project_path);
+        if self.part(ui, "files", t("만든 파일", "Files it has made"), (&count(files.len()), hues().faint)) {
+            if files.is_empty() {
+                quiet(ui, t("아직 없어요", "None yet"));
+            }
+            let inside = wsl::is_inside(&s.key);
+            for m in files.iter().take(if facts.all_files { 200 } else { FEW }) {
+                let name = m.path.file_name().map(|n| visible(&n.to_string_lossy())).unwrap_or_default();
+                let is_there = inside || s.key.starts_with("demo-") || facts.is_there(&m.path);
+                let (ink, rest) = match is_there {
+                    true => (hues().text, m.when.map(|w| fmt_ago(SystemTime::from(w), ko)).unwrap_or_default()),
+                    false => (hues().faint, t("지금은 없음", "Gone").into()),
+                };
+                let icon = if is_picture(&m.path) { Icon::Picture } else { Icon::Sheet };
+                let resp = row(ui, Some((icon, if is_there { hues().accent } else { hues().faint })), &name, ink, &rest, hues().faint, is_there && !inside);
+                if resp.on_hover_text(visible(&m.path.to_string_lossy())).clicked() {
+                    match peek::can_show(&m.path) {
+                        true => next = Some(View::File(Peek::new(&m.path, ui.ctx()), name, false)),
+                        false if is_harmless(&m.path) => services::open_file(&m.path),
+                        false => services::show_file(&m.path),
+                    }
+                }
+            }
+            if files.len() > FEW {
+                ui.add_space(6.0);
+                let text = match (facts.all_files, ko) {
+                    (true, _) => t("접기", "Show less").to_string(),
+                    (false, true) => format!("{}개 모두 보기", files.len()),
+                    (false, false) => format!("Show all {}", files.len()),
+                };
+                if quiet_button(ui, &text) {
+                    facts.all_files = !facts.all_files;
+                }
+            }
+        }
+        line(ui);
+        let text = if s.agent == Agent::Codex { t("Codex가 늘 읽는 것", "What Codex always reads") } else { t("Claude가 기억하는 것", "What Claude keeps in mind") };
+        if self.part(ui, "notes", text, (&count(found.rules.len() + found.memory.is_some() as usize), hues().faint)) {
+            if found.rules.is_empty() && found.memory.is_none() {
+                quiet(ui, t("지침 파일이 아직 없어요", "There is no file with rules yet"));
+            }
+            for (path, reach) in &found.rules {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let title = format!("{} {name}", t("지침", "Rules"));
+                let rest = match reach {
+                    Reach::Here => t("이 프로젝트", "This project"),
+                    Reach::Above => t("위 폴더", "A folder above"),
+                    Reach::All => t("모든 프로젝트", "All projects"),
+                };
+                if row(ui, Some((Icon::Sheet, hues().accent)), &title, hues().text, rest, hues().faint, true).on_hover_text(path.to_string_lossy()).clicked() {
+                    next = Some(View::File(Peek::new(path, ui.ctx()), title, false));
+                }
+            }
+            if let Some(memory) = &found.memory {
+                let rest = match (ko, memory.notes.len().max(1)) {
+                    (true, n) => format!("{n}개"),
+                    (false, 1) => "1 note".into(),
+                    (false, n) => format!("{n} notes"),
+                };
+                if row(ui, Some((Icon::Sheet, hues().accent)), t("메모리", "Memory"), hues().text, &rest, hues().faint, true).on_hover_text(t("이 프로젝트에서 스스로 적어 둔 것", "What it has noted about this project by itself")).clicked() {
+                    next = Some(match &memory.list {
+                        // Then the notes are in the list itself.
+                        Some(list) if memory.notes.is_empty() => View::File(Peek::new(list, ui.ctx()), t("메모리", "Memory").into(), false),
+                        _ => View::Notes,
+                    });
+                }
+            }
+        }
+        next
+    }
+
+    /// All notes, each with a line about it.
+    fn notes(&mut self, ui: &mut Ui, found: &Found) -> Option<View> {
+        let mut next = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if back_button(ui, self.t("정보로", "Back to Info")) {
+            next = Some(View::All);
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new(self.t("메모리", "Memory")).font(bold(16.0)).color(hues().text));
+        ui.add_space(3.0);
+        quiet(ui, self.t("Claude가 이 프로젝트에서 스스로 적어 둔 것이에요", "What Claude has noted about this project by itself"));
+        line(ui);
+        let Some(memory) = &found.memory else {
+            quiet(ui, self.t("아직 없어요", "None yet"));
+            return next;
         };
-        egui::ScrollArea::vertical().id_salt(("facts", &s.key)).auto_shrink([false, false]).show(ui, |ui| {
-            egui::Frame::NONE.inner_margin(sides).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if !found.ready {
-                    quiet(ui, t("읽는 중", "Reading"));
-                    ui.ctx().request_repaint_after(Duration::from_millis(200));
-                    return;
+        // The light behind a row is a little wider than its words.
+        let mut place = ui.available_rect_before_wrap();
+        place.min.x -= 8.0;
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        egui::ScrollArea::vertical().id_salt("notes").auto_shrink([false, false]).show(&mut ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 14, top: 0, bottom: 0 }).show(ui, |ui| {
+                for note in &memory.notes {
+                    if note_row(ui, note) {
+                        next = Some(View::File(Peek::new(&note.path, ui.ctx()), note.title.clone(), true));
+                    }
                 }
-                if s.agent == Agent::Claude {
-                    head(ui, t("뒤에서 하는 일", "In the background"));
-                    // Everything in the background ends with the agent.
-                    let state = |j: &Job| if j.state == State::Runs && !s.open { State::Stopped } else { j.state };
-                    let is_fresh = |j: &Job| state(j) == State::Failed && j.ended.is_some_and(|e| (now - e).num_seconds() < FRESH);
-                    let (above, below): (Vec<&Job>, Vec<&Job>) = found.jobs.iter().partition(|j| state(j) == State::Runs || is_fresh(j));
-                    if above.is_empty() {
-                        quiet(ui, t("지금은 없어요", "Nothing right now"));
-                    }
-                    let show = |ui: &mut Ui, j: &Job| {
-                        let ago = |at: Option<DateTime<Utc>>| at.map(|e| fmt_ago(SystemTime::from(e), ko)).unwrap_or_default();
-                        let (color, rest, tone) = match state(j) {
-                            State::Runs => (hues().accent, j.began.map(|b| took((now - b).num_seconds().max(0), ko)).unwrap_or_default(), hues().dim),
-                            State::Done => (asleep(), ago(j.ended), hues().faint),
-                            State::Failed => (hues().err, t("실패", "Failed").into(), hues().err),
-                            State::Stopped => (hues().faint, t("멈춤", "Stopped").into(), hues().faint),
-                        };
-                        let ink = if state(j) == State::Runs { hues().text } else { hues().dim };
-                        let resp = row(ui, Some((Icon::Dot, color)), &j.name, ink, &rest, tone, false);
-                        if !j.detail.is_empty() {
-                            resp.on_hover_text(RichText::new(&j.detail).monospace().size(13.0));
-                        }
-                    };
-                    above.iter().for_each(|j| show(ui, j));
-                    if !below.is_empty() {
-                        let text = if ko { format!("끝난 일 {}개", below.len()) } else { format!("{} ended", below.len()) };
-                        let more = if facts.all_jobs { t("접기", "Show less") } else { t("모두 보기", "Show all") };
-                        if row(ui, Some((Icon::Dot, asleep())), &text, hues().dim, more, hues().dim, true).clicked() {
-                            facts.all_jobs = !facts.all_jobs;
-                        }
-                        if facts.all_jobs {
-                            below.iter().take(50).for_each(|j| show(ui, j));
-                        }
-                    }
-                    if above.iter().any(|j| state(j) == State::Runs) {
-                        ui.ctx().request_repaint_after(Duration::from_secs(1));
-                    }
+                if let Some(list) = &memory.list {
                     line(ui);
-                }
-                head(ui, t("만든 파일", "Files it has made"));
-                let files = made(&found.sent, new, &s.project_path);
-                if files.is_empty() {
-                    quiet(ui, t("아직 없어요", "None yet"));
-                }
-                let inside = wsl::is_inside(&s.key);
-                for m in files.iter().take(if facts.all_files { 200 } else { FEW }) {
-                    let name = m.path.file_name().map(|n| visible(&n.to_string_lossy())).unwrap_or_default();
-                    let is_there = inside || s.key.starts_with("demo-") || facts.is_there(&m.path);
-                    let (ink, rest) = match is_there {
-                        true => (hues().text, m.when.map(|w| fmt_ago(SystemTime::from(w), ko)).unwrap_or_default()),
-                        false => (hues().faint, t("지금은 없음", "Gone").into()),
-                    };
-                    let icon = if is_picture(&m.path) { Icon::Picture } else { Icon::Sheet };
-                    let resp = row(ui, Some((icon, if is_there { hues().accent } else { hues().faint })), &name, ink, &rest, hues().faint, is_there && !inside);
-                    let resp = resp.on_hover_text(visible(&m.path.to_string_lossy()));
-                    if resp.clicked() {
-                        if is_harmless(&m.path) { services::open_file(&m.path) } else { services::show_file(&m.path) }
-                    }
-                }
-                if files.len() > FEW {
-                    ui.add_space(4.0);
-                    let text = match (facts.all_files, ko) {
-                        (true, _) => t("접기", "Show less").to_string(),
-                        (false, true) => format!("{}개 모두 보기", files.len()),
-                        (false, false) => format!("Show all {}", files.len()),
-                    };
-                    if quiet_button(ui, &text) {
-                        facts.all_files = !facts.all_files;
-                    }
-                }
-                line(ui);
-                head(ui, if s.agent == Agent::Codex { t("Codex가 늘 읽는 것", "What Codex always reads") } else { t("Claude가 기억하는 것", "What Claude keeps in mind") });
-                if found.rules.is_empty() && found.memory.is_none() {
-                    quiet(ui, t("지침 파일이 아직 없어요", "There is no file with rules yet"));
-                }
-                for (path, reach) in &found.rules {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let name = format!("{} {name}", t("지침", "Rules"));
-                    let rest = match reach {
-                        Reach::Here => t("이 프로젝트", "This project"),
-                        Reach::Above => t("위 폴더", "A folder above"),
-                        Reach::All => t("모든 프로젝트", "All projects"),
-                    };
-                    if row(ui, Some((Icon::Sheet, hues().accent)), &name, hues().text, rest, hues().faint, true).on_hover_text(path.to_string_lossy()).clicked() {
-                        self.show_text(path);
-                    }
-                }
-                if let Some((path, count)) = &found.memory {
-                    let rest = match (ko, count) {
-                        (true, n) => format!("{n}개"),
-                        (false, 1) => "1 note".into(),
-                        (false, n) => format!("{n} notes"),
-                    };
-                    if row(ui, Some((Icon::Sheet, hues().accent)), t("메모리", "Memory"), hues().text, &rest, hues().faint, true).on_hover_text(t("이 프로젝트에서 스스로 적어 둔 것", "What it has noted about this project by itself")).clicked() {
-                        services::show_file(path);
+                    ui.add_space(6.0);
+                    if quiet_button(ui, self.t("목록 파일 보기", "Show the list itself")) {
+                        next = Some(View::File(Peek::new(list, ui.ctx()), "MEMORY.md".into(), true));
                     }
                 }
             });
         });
-        self.side.facts = Some(facts);
+        next
     }
 
-    /// In the editor of the person, or else in its folder.
-    fn show_text(&self, path: &Path) {
-        if services::is_editor(&self.settings.opener) { services::edit_file(path, &self.settings.opener) } else { services::show_file(path) }
+    fn file(&mut self, ui: &mut Ui, found: &Found, peek: &mut Peek, title: &str, from_notes: bool) -> Option<View> {
+        let mut next = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal(|ui| {
+            let back = if from_notes { self.t("메모리로", "Back to Memory") } else { self.t("정보로", "Back to Info") };
+            if back_button(ui, back) {
+                next = Some(if from_notes { View::Notes } else { View::All });
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let opens = self.edits(&peek.path) || is_harmless(&peek.path);
+                if sign_button(ui, Icon::Open, if opens { self.t("파일로 열기", "Open file") } else { self.t("폴더에서 보기", "Show in folder") }) {
+                    self.show_outside(&peek.path);
+                }
+            });
+        });
+        ui.add_space(12.0);
+        ui.add(Label::new(RichText::new(title).font(bold(16.0)).color(hues().text)).wrap()).on_hover_text(visible(&peek.path.to_string_lossy()));
+        line(ui);
+        ui.add_space(4.0);
+        let name = |link: &str| {
+            let notes = &found.memory.as_ref()?.notes;
+            notes.iter().find(|n| n.path.file_stem().is_some_and(|s| s.to_string_lossy() == link)).map(|n| n.title.clone())
+        };
+        peek.show(ui, self.settings.language, name);
+        next
+    }
+
+    /// Whether something that can be read here goes to the editor of the person. Pictures do not.
+    fn edits(&self, path: &Path) -> bool {
+        services::is_editor(&self.settings.opener) && !is_picture(path)
+    }
+
+    /// What is read here, in the editor or the program of the person, or else in its folder.
+    fn show_outside(&self, path: &Path) {
+        match () {
+            _ if self.edits(path) => services::edit_file(path, &self.settings.opener),
+            _ if is_harmless(path) => services::open_file(path),
+            _ => services::show_file(path),
+        }
     }
 }
 
@@ -579,7 +752,36 @@ fn demo(lang: Lang) -> Found {
     jobs.extend((0..8).map(|i| job(t("시험 돌리기", "Run the tests"), "npm test", 3000 + i * 500, 2900 + i * 500, State::Done)));
     let sent = [("pay-after.png", 20), ("report.md", 300)].map(|(name, secs)| Made { path: Path::new("/demo").join(name), when: at(secs) }).to_vec();
     let rules = vec![(PathBuf::from("/demo/CLAUDE.md"), Reach::Here), (PathBuf::from("/home/.claude/CLAUDE.md"), Reach::All)];
-    Found { jobs, sent, rules, memory: Some(("/demo/MEMORY.md".into(), 12)), ready: true }
+    Found { jobs, sent, rules, memory: Some(Arc::new(demo_memory(lang))), ready: true }
+}
+
+#[cfg(debug_assertions)]
+fn demo_memory(lang: Lang) -> Memory {
+    let note = |name: &str, (ko, en): (&'static str, &'static str), (about, words): (&'static str, &'static str)| Note { path: Path::new("/demo").join(name), title: tr(lang, ko, en).into(), about: tr(lang, about, words).into() };
+    let notes = vec![
+        note("refunds.md", ("환불 규칙", "Rules for refunds"), ("0원은 막고, 부분 환불은 세 번까지", "Not for 0, and in parts up to three times")),
+        note("staging.md", ("스테이징 쓰는 법", "How to use staging"), ("옮기기 전에 먼저 여기서 돌리기", "Run every migration there first")),
+        note("tests.md", ("시험 돌리는 법", "How to run the tests"), ("데이터베이스를 먼저 켜야 통과해요", "They need the database to pass")),
+        note("words.md", ("말투", "How to write"), ("짧고 쉬운 말로, 어려운 말은 풀어서", "Short and simple, without hard words")),
+    ];
+    Memory { list: Some("/demo/MEMORY.md".into()), notes }
+}
+
+/// `DOTCREW_SIDE`: "notes" for all notes, "note" for one of them.
+#[cfg(debug_assertions)]
+fn demo_view(lang: Lang) -> View {
+    match std::env::var("DOTCREW_SIDE").as_deref() {
+        Ok("notes") => View::Notes,
+        Ok("note") => {
+            let words = tr(
+                lang,
+                "환불은 돈이 나가는 일이라 **막는 규칙**이 먼저예요.\n\n- 0원 환불은 `RefundError`로 막기\n- 부분 환불은 세 번까지\n- 낸 돈보다 큰 금액은 막기\n\n## 왜\n2026년 11월에 0원 환불이 그대로 통과된 적이 있어요.\n\n## 확인\n```\nnpm test -- refunds\n```",
+                "A refund gives money away, so the **rules that stop it** come first.\n\n- Stop refunds of 0 with `RefundError`\n- In parts up to three times\n- Never more than was paid\n\n## Why\nIn November 2026 refunds of 0 went through.\n\n## Check\n```\nnpm test -- refunds\n```",
+            );
+            View::File(Peek::demo("/demo/refunds.md", words), tr(lang, "환불 규칙", "Rules for refunds").into(), true)
+        }
+        _ => View::All,
+    }
 }
 
 #[cfg(test)]
@@ -707,7 +909,8 @@ mod tests {
         let found = rules(&home, &project.to_string_lossy(), false);
         assert_eq!(found, [(project.join("CLAUDE.md"), Reach::Here), (home.join("App/CLAUDE.md"), Reach::Above), (home.join(".claude/CLAUDE.md"), Reach::All)]);
         assert_eq!(rules(&home, &project.to_string_lossy(), true), [(project.join("AGENTS.md"), Reach::Here)]);
-        assert_eq!(memory(&key, false), Some((memory_of.join("MEMORY.md"), 2)));
+        let found = memory(&key, false).unwrap();
+        assert_eq!((found.list, found.notes.len()), (Some(memory_of.join("MEMORY.md")), 2));
         assert_eq!(memory(&key, true), None);
         std::fs::remove_dir_all(home).unwrap();
     }

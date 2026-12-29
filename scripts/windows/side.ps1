@@ -292,7 +292,11 @@ try {
     $in = [Side]::Inside($window)
     if (Test-Path "$env:APPDATA\DotCrew\update.json") { throw 'it has asked by itself' }
     Screen 'screen-check-before'
-    [Side]::Press($in[0] + $in[2] - 71, $in[1] + 98)
+    # "App" in the list at the left, then the button.
+    [Side]::Press($in[0] + 160, $in[1] + 234)
+    Start-Sleep 2
+    Screen 'screen-check-app'
+    [Side]::Press($in[0] + 901, $in[1] + 117)
     Until 'a click asks for a new version and finds it' { (Test-Path "$env:APPDATA\DotCrew\update.json") -and (Get-Content "$env:APPDATA\DotCrew\update.json" -Raw).Contains('v99.0.0-windows-trial') }
     Start-Sleep 1
     Screen 'screen-check-found'
@@ -334,7 +338,7 @@ try {
     if ((Test-Path "$project\went-on.txt") -or (Test-Path "$other\went-on.txt")) { throw 'an agent was started without the person' }
     $in = [Side]::Inside($window)
     $left = $in[0] + $in[2] - [int][Math]::Max(300, [Math]::Round(($in[2] - 84) / 2))
-    [Side]::Press($left - 128, $in[1] + 75)
+    [Side]::Press($left - 128, $in[1] + 82)
     function Went($folder, $id) { (Test-Path "$folder\went-on.txt") -and (Get-Content "$folder\went-on.txt" -Raw).Trim() -eq "--resume $id" }
     Until 'one click goes on with both chats, each in its folder and only once' { (Went $project 'side') -and (Went $other 'second') }
     Start-Sleep 12

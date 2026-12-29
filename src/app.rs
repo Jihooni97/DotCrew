@@ -65,6 +65,12 @@ pub struct DeckApp {
     pub cfg: Arc<Mutex<WorkerCfg>>,
     pub refresh_now: Arc<Mutex<bool>>,
     pub tab: Tab,
+    /// Which settings are on the page.
+    pub kind: crate::pages::Kind,
+    /// Of several requests in the list, the one that shows in full, by its name.
+    pub unfolded: Option<String>,
+    /// The file that a chat was last saved in, and which chat.
+    pub keeping: Option<(String, crate::keep::Keeping)>,
     /// Sessions that show more than one line.
     pub details: HashSet<String>,
     /// Sessions whose mark went because the person opened them in the list. They stay in place until they are closed.
@@ -216,7 +222,8 @@ impl DeckApp {
                 settings.save();
             }
         }
-        if !offline && settings.send_tasks {
+        let samples = offline || is_tried_aside();
+        if !samples && settings.send_tasks {
             crate::send::keep();
             if !crate::send::is_on() {
                 settings.send_tasks = false;
@@ -224,11 +231,11 @@ impl DeckApp {
             }
         }
         #[cfg(debug_assertions)]
-        if offline && std::env::var_os("DOTCREW_SEND").is_some() {
+        if samples && std::env::var_os("DOTCREW_SEND").is_some() {
             settings.send_tasks = true;
         }
-        let outbox = if !offline { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
-        let lines = if offline { demo_lines(settings.language == Lang::Ko) } else { crate::line::Lines::load(&store.lines, &store.lines_going_on) };
+        let outbox = if !samples { crate::send::Outbox::new() } else { demo_outbox(settings.language == Lang::Ko) };
+        let lines = if samples { demo_lines(settings.language == Lang::Ko) } else { crate::line::Lines::load(&store.lines, &store.lines_going_on) };
         let cfg = Arc::new(Mutex::new(WorkerCfg {
             show_resting: settings.show_resting,
             watch_codex: settings.watch_codex,
@@ -274,6 +281,9 @@ impl DeckApp {
                 "settings" => Tab::Settings,
                 _ => Tab::Sessions,
             },
+            kind: crate::pages::Kind::at_first(),
+            unfolded: None,
+            keeping: demo_keeping(),
             // Pictures of the sample sessions can show one of them open.
             details: std::env::var("DOTCREW_DETAILS").ok().filter(|_| cfg!(debug_assertions)).into_iter().collect(),
             reading: HashSet::new(),
@@ -452,6 +462,9 @@ impl DeckApp {
         let is_open = |s: &&monitor::Session| Some(s.key.as_str()) == key && s.ask.as_ref().is_some_and(|a| id.is_none_or(|id| a.id == id));
         if snap.sessions.iter().find(is_open).is_none() {
             self.leave_chat();
+        }
+        if let Some(id) = id {
+            self.unfolded = Some(id.into());
         }
     }
 
@@ -706,7 +719,7 @@ impl DeckApp {
             ctx.request_repaint_after(Duration::from_millis(400));
         }
         crate::send::GUESSES.store(self.settings.guesses, std::sync::atomic::Ordering::Relaxed);
-        if self.shot_path.is_none() {
+        if self.shot_path.is_none() && !is_tried_aside() {
             self.outbox.look();
             if self.outbox.is_busy() {
                 ctx.request_repaint_after(Duration::from_millis(400));
@@ -960,6 +973,11 @@ impl DeckApp {
     }
 }
 
+/// A window with DOTCREW_AT whose sample sessions take words. It has a home folder of its own.
+fn is_tried_aside() -> bool {
+    cfg!(debug_assertions) && ["DOTCREW_AT", "DOTCREW_DEMO", "DOTCREW_SEND"].iter().all(|n| std::env::var_os(n).is_some())
+}
+
 /// With DOTCREW_SEND=1 to 5 the sample sessions take words.
 fn demo_outbox(_ko: bool) -> crate::send::Outbox {
     #[cfg(debug_assertions)]
@@ -991,6 +1009,15 @@ fn demo_lines(_ko: bool) -> crate::line::Lines {
         }
     }
     lines
+}
+
+/// With DOTCREW_KEPT=1 a sample chat was just saved.
+fn demo_keeping() -> Option<(String, crate::keep::Keeping)> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("DOTCREW_KEPT").is_some() {
+        return Some(("demo-".into(), crate::keep::Keeping::demo()));
+    }
+    None
 }
 
 /// The search, to look at in a debug build with DOTCREW_FIND=1 or some words.
@@ -1061,6 +1088,7 @@ fn spawn_monitor(
                 }
                 snap.stats.day = if demo == "empty" { vec![] } else { day::demo().0 };
                 if demo != "empty" {
+                    (snap.stats.claude, snap.stats.codex) = monitor::demo_usage();
                     day::demo_week(&mut snap.stats, &mut Default::default());
                 }
                 let login = match demo.to_str() {

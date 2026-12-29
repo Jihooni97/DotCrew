@@ -42,7 +42,7 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 pub const PAGE: f32 = 1000.0;
 
 /// The place for something that is this wide at most: in the middle, with this much room at the left and the right.
-fn middle(room: egui::Rect, [left, right]: [f32; 2], most: f32) -> egui::Rect {
+pub fn middle(room: egui::Rect, [left, right]: [f32; 2], most: f32) -> egui::Rect {
     let free = (room.width() - left - right).max(0.0);
     let wide = free.min(most);
     egui::Rect::from_min_size(room.min + Vec2::new(left + ((free - wide) / 2.0).floor(), 0.0), Vec2::new(wide, room.height()))
@@ -134,9 +134,66 @@ pub fn pixel_steps(ui: &mut egui::Ui, at: usize, of: usize, text: &str) {
     });
 }
 
-/// A button for what matters less, without a frame.
+/// A button for what matters less: smaller than the others, but with a border, so that everybody sees that it can be clicked.
 pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(text).size(13.0).color(hues().dim)).frame(false)).clicked()
+    press(ui, None, text, hues().text).clicked()
+}
+
+/// Goes back to where the person was before.
+pub fn back_button(ui: &mut egui::Ui, text: &str) -> bool {
+    press(ui, Some(Icon::Back), text, hues().text).clicked()
+}
+
+pub fn sign_button(ui: &mut egui::Ui, icon: Icon, text: &str) -> bool {
+    press(ui, Some(icon), text, hues().text).clicked()
+}
+
+/// One of a few things to choose from, next to each other. All have a border, and the chosen one is filled.
+pub fn choice<T: PartialEq>(ui: &mut egui::Ui, now: &mut T, this: T, text: &str) -> bool {
+    let is_on = *now == this;
+    let resp = press_in(ui, None, text, hues().text, if is_on { hues().selected } else { hues().control });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, is_on, text));
+    if resp.clicked() && !is_on {
+        *now = this;
+        return true;
+    }
+    false
+}
+
+fn press(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, ink: Color32) -> egui::Response {
+    press_in(ui, icon, text, ink, hues().control)
+}
+
+fn press_in(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, ink: Color32, fill: Color32) -> egui::Response {
+    let words = ui.painter().layout_no_wrap(text.into(), FontId::proportional(13.0), ink);
+    let sign = if icon.is_some() { 21.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(words.size().x + sign + 20.0, 26.0), Sense::click());
+    let lit = resp.hovered() || resp.has_focus();
+    let border = egui::Stroke::new(1.0, if lit { hues().accent } else { hues().control_border });
+    ui.painter().rect(rect, 7.0, if resp.hovered() { hues().hover } else { fill }, border, egui::StrokeKind::Inside);
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), icon, egui::Rect::from_center_size(egui::Pos2::new(rect.left() + 17.0, rect.center().y), Vec2::splat(16.0)), hues().accent);
+    }
+    ui.painter().galley(egui::Pos2::new(rect.left() + 10.0 + sign, rect.center().y - words.size().y / 2.0), words, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// What the rows below have in common, and how many there are. Returns whether the button at the right was clicked.
+pub fn group_title(ui: &mut egui::Ui, title: &str, count: usize, color: Color32, button: Option<&str>) -> bool {
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(26.0);
+        ui.spacing_mut().item_spacing.x = 7.0;
+        ui.label(RichText::new(title).font(bold(13.0)).color(color));
+        ui.label(RichText::new(count.to_string()).size(13.0).color(hues().faint));
+        button.is_some_and(|text| ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, text)).inner)
+    }).inner
+}
+
+/// The request that is unfolded: the one that was, as long as it waits, or else the first.
+fn unfolded<'a>(was: Option<&str>, asks: &[&'a str]) -> Option<&'a str> {
+    asks.iter().find(|id| Some(**id) == was).or(asks.first()).copied()
 }
 
 /// Whether there is something to open. The samples show the button as well.
@@ -225,6 +282,8 @@ impl DeckApp {
         static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Ok(plan) = std::env::var("DOTCREW_KEYS") else { return };
         ctx.request_repaint_after(Duration::from_millis(100));
+        // A window that is tried aside has no keyboard, but has to look as if.
+        input.focused |= std::env::var_os("DOTCREW_AT").is_some();
         let done = DONE.load(std::sync::atomic::Ordering::Relaxed);
         let Some((at, what)) = plan.split('|').nth(done).and_then(|step| step.split_once(' ')) else { return };
         if self.started.elapsed().as_secs_f32() < at.parse().unwrap_or(0.0) {
@@ -239,6 +298,12 @@ impl DeckApp {
             return input.events.push(egui::Event::Text(text.into()));
         }
         eprintln!("   side: {}. begun {}, leaving {:?}", self.side.about(), self.begun.len(), self.side.leaving);
+        if let Some(at) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) {
+            eprintln!("   keyboard at {:?}", at.rect);
+        }
+        if let Some((x, y)) = what.strip_prefix("point ").and_then(|at| at.split_once(',')) {
+            return input.events.push(egui::Event::PointerMoved(egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0))));
+        }
         if let Some((x, y)) = what.strip_prefix("click ").and_then(|at| at.split_once(',')) {
             let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
             input.events.push(egui::Event::PointerMoved(pos));
@@ -342,6 +407,10 @@ impl eframe::App for DeckApp {
                     ui.add_space(4.0);
                     self.update_line(ui);
                 });
+                if self.tab == Tab::Settings {
+                    self.settings_tab(ui, &snap);
+                    return;
+                }
                 // As wide as the window, so that it can be scrolled next to the page as well.
                 let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 // Pictures can show the lower part of a page.
@@ -352,8 +421,7 @@ impl eframe::App for DeckApp {
                     Tab::Usage => self.usage_tab(ui, &snap, accounts),
                     Tab::Stats => self.stats_tab(ui, &snap),
                     Tab::Tools => self.tools_tab(ui, &metrics),
-                    Tab::Settings => self.settings_tab(ui, &snap),
-                    Tab::Sessions => {}
+                    Tab::Settings | Tab::Sessions => {}
                 }));
             });
         });
@@ -548,6 +616,8 @@ impl DeckApp {
         let (mut go, mut close) = (false, false);
         Frame::NONE.fill(hues().card_hi).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
+                // As high as the buttons, so that the words stand in the middle of them.
+                ui.set_min_height(26.0);
                 ui.label(RichText::new(text).size(14.0).color(hues().text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close = quiet_button(ui, away);
@@ -743,9 +813,13 @@ impl DeckApp {
                     *self.refresh_now.lock().unwrap() = true;
                 }
                 let lang_label = if self.ko() { "EN" } else { "한" };
-                if ui.add(egui::Button::new(RichText::new(lang_label).size(13.0).color(hues().dim)).frame(false)).clicked() {
+                if quiet_button(ui, lang_label) {
                     self.settings.language = if self.ko() { Lang::En } else { Lang::Ko };
                     self.save_settings();
+                }
+                // The usage page itself says all of the following.
+                if self.tab == Tab::Usage {
+                    return;
                 }
                 ui.add_space(6.0);
                 for (login, text) in [
@@ -759,6 +833,8 @@ impl DeckApp {
                 let now = chrono::Utc::now().timestamp();
                 let lang = self.settings.language;
                 let mut any = false;
+                // In a narrow window without the bars, or the title would be below them.
+                let has_bars = ui.available_width() >= 330.0;
                 for (name, limits) in [("Codex", &snap.codex_limits), ("Claude", &snap.claude_limits)] {
                     let Some(l) = limits else { continue };
                     let Some(text) = l.text(now, lang) else { continue };
@@ -771,10 +847,12 @@ impl DeckApp {
                     let shown = ui.scope(|ui| {
                         ui.spacing_mut().item_spacing.x = 7.0;
                         ui.label(RichText::new(format!("{:.0}%", most.used)).size(13.0).color(if most.used >= 70.0 { load_color(most.used) } else { hues().dim }));
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(48.0, 4.0), Sense::hover());
-                        for i in 0..10 {
-                            let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 5.0, 0.0), Vec2::new(3.5, 4.0));
-                            ui.painter().rect_filled(r, 0, if (i as f64) < (most.used / 10.0).ceil() { load_color(most.used) } else { hues().track });
+                        if has_bars {
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(48.0, 4.0), Sense::hover());
+                            for i in 0..10 {
+                                let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * 5.0, 0.0), Vec2::new(3.5, 4.0));
+                                ui.painter().rect_filled(r, 0, if (i as f64) < (most.used / 10.0).ceil() { load_color(most.used) } else { hues().track });
+                            }
                         }
                         ui.label(RichText::new(format!("{name} {}", most.name(lang))).size(13.0).color(hues().dim));
                     });
@@ -793,7 +871,7 @@ impl DeckApp {
     /// Stands where the usage would be; a click shows what to do.
     fn login_link(&mut self, ui: &mut egui::Ui, text: &str) {
         let tip = self.t("해결 방법 보기", "Show what to do");
-        if ui.add(egui::Button::new(RichText::new(text).size(13.0).color(hues().warn)).frame(false)).on_hover_text(tip).clicked() {
+        if press(ui, None, text, hues().warn).on_hover_text(tip).clicked() {
             self.tab = Tab::Usage;
         }
     }
@@ -808,30 +886,45 @@ impl DeckApp {
             self.empty_state(ui, snap);
             return;
         }
-        for s in snap.sessions.iter().filter(|s| s.status.needs_you()) {
-            self.waiting_row(ui, s);
+        let waiting: Vec<&Session> = snap.sessions.iter().filter(|s| s.status.needs_you()).collect();
+        // One request at a time, or they would push everybody else off the page.
+        let asks: Vec<&str> = waiting.iter().filter_map(|s| s.ask.as_ref()).map(|a| a.id.as_str()).collect();
+        let shown = unfolded(self.unfolded.as_deref(), &asks).map(str::to_string);
+        if shown != self.unfolded {
+            // Its buttons stand where others were.
+            self.shared.lock().unwrap().asks.hold();
+            self.unfolded = shown;
         }
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
-        ui.add_space(8.0);
+        if !waiting.is_empty() {
+            group_title(ui, self.t("내 차례", "Your turn"), waiting.len(), hues().fire_text, None);
+        }
+        for (i, s) in waiting.into_iter().enumerate() {
+            self.waiting_row(ui, s, i == 0);
+        }
         for wanted in [Status::Working, Status::Done, Status::Resting] {
             let mut list: Vec<&Session> = snap.sessions.iter().filter(|s| s.status == wanted).collect();
+            if list.is_empty() {
+                continue;
+            }
             // "Grouped" keeps the sessions of one project next to each other, newest project first.
             if self.settings.list_style == ListStyle::Grouped {
                 let order: Vec<String> = list.iter().map(|s| s.project_name.clone()).collect();
                 list.sort_by_key(|s| order.iter().position(|n| *n == s.project_name));
             }
             let new: Vec<Session> = list.iter().filter(|s| s.unseen).map(|s| (*s).clone()).collect();
-            for s in list {
-                self.session_row(ui, s);
-            }
+            let title = match wanted {
+                Status::Working => self.t("일하는 중", "At work"),
+                Status::Resting => self.t("쉬는 중", "Resting"),
+                _ if new.len() == list.len() => self.t("새로 끝났어요", "New results"),
+                _ => self.t("끝났어요", "Finished"),
+            };
             // One is quickly opened; several get a button of their own.
-            if new.len() > 1 {
-                let seen = ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| quiet_button(ui, self.t("모두 확인했어요", "I have seen them all"))).inner).inner;
-                if seen {
-                    self.look_at(&new);
-                }
-                ui.add_space(6.0);
+            let all = (new.len() > 1).then(|| self.t("모두 확인했어요", "I have seen them all"));
+            if group_title(ui, title, list.len(), hues().dim, all) {
+                self.look_at(&new);
+            }
+            for (i, s) in list.into_iter().enumerate() {
+                self.session_row(ui, s, i == 0);
             }
         }
         ui.add_space(16.0);
@@ -860,20 +953,30 @@ impl DeckApp {
         }
     }
 
-    /// A session that needs the person: what it says is the largest.
-    fn waiting_row(&mut self, ui: &mut egui::Ui, s: &Session) {
+    /// A session that needs the person: what it says is the largest. Of several requests only one is unfolded.
+    fn waiting_row(&mut self, ui: &mut egui::Ui, s: &Session, is_first: bool) {
         let failed = s.status == Status::Failed;
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
-        // A click next to the buttons opens the talk.
-        let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("talk", &s.key)).sense(Sense::click()), |ui| Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 13, bottom: 6 }).show(ui, |ui| {
+        let folded = s.ask.as_ref().filter(|a| self.unfolded.as_ref() != Some(&a.id)).map(|a| a.id.clone());
+        let mut unfold = false;
+        if !is_first {
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, hues().border));
+        }
+        // A click next to the buttons opens the talk, or a request that is folded.
+        let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("talk", &s.key)).sense(Sense::click()), |ui| Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: if is_first { 6 } else { 13 }, bottom: 6 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 42.0), Sense::hover());
                 self.figure_button(ui, s, rect, if failed { Pose::Down } else { Pose::Wave });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if can_open(s) || s.host.is_some() {
+                    if folded.is_some() {
+                        unfold = quiet_button(ui, self.t("펼쳐서 답하기", "Open to answer"));
+                    } else if failed && s.host.is_none() {
+                        if quiet_button(ui, self.t("대화 열기", "Open the chat")) {
+                            self.open_chat(s);
+                        }
+                    } else if can_open(s) || s.host.is_some() {
                         let label = match &s.host {
                             Some(host) => host.label(self.ko()),
                             None if s.project_path == services::CLAUDE_APP => self.t("Claude 열기", "Open Claude").into(),
@@ -923,14 +1026,22 @@ impl DeckApp {
                 });
             });
         }));
-        let name = format!("{}, {}", self.t("대화 열기", "Open the chat"), s.project_name);
+        let does = if folded.is_some() { self.t("펼쳐서 답하기", "Open to answer") } else { self.t("대화 열기", "Open the chat") };
+        let name = format!("{does}, {}", s.project_name);
         row.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-        if row.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let clicked = row.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        if let Some(id) = folded {
+            ui.add_space(6.0);
+            if clicked || unfold {
+                self.unfolded = Some(id);
+                self.shared.lock().unwrap().asks.hold();
+                ui.ctx().request_repaint();
+            }
+        } else if clicked {
             self.open_chat(s);
-        }
-        if let Some(ask) = &s.ask {
+        } else if let Some(ask) = &s.ask {
             self.request(ui, ask, 54);
-        } else if failed && if send::is_codex(&s.key) { self.outbox.is_here(&s.key) } else { self.settings.send_tasks } || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
+        } else if failed && self.outbox.is_here(&s.key) || self.outbox.drafts.contains_key(&s.key) || self.outbox.sent.contains_key(&s.key) || self.outbox.returned.contains_key(&s.key) {
             Frame::NONE.inner_margin(Margin { left: 54, right: 0, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
@@ -1243,79 +1354,116 @@ impl DeckApp {
         ui.add_space(6.0);
     }
 
-    /// A session that needs nothing: one line. A click opens the talk with it, and the plus shows more about it.
-    fn session_row(&mut self, ui: &mut egui::Ui, s: &Session) {
+    /// A session that needs nothing. A click opens the talk with it, and the buttons show while the pointer is on the row.
+    fn session_row(&mut self, ui: &mut egui::Ui, s: &Session, is_first: bool) {
         let ko = self.ko();
         let quiet = s.status == Status::Resting;
         let open = self.details.contains(&s.key);
-        let mut answer = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
-        // Then the second line has what it was seen to do last.
+        let mut title = s.title.clone();
+        if !s.helpers.is_empty() {
+            title = format!("{title}{}{} {}", if title.is_empty() { "" } else { " · " }, self.t("도우미", "Helpers"), s.helpers.len());
+        }
+        // What came of it, or what it was seen to do last. The title then moves up, next to the name.
+        let mut below = if s.status == Status::Done { notify::plain_start(&s.last_text, 120) } else { String::new() };
         if s.still_since.is_some() {
-            answer = if s.ask_detail.is_empty() { s.activity.clone() } else { format!("{}: {}", s.activity, s.ask_detail) };
+            below = if s.ask_detail.is_empty() { s.activity.clone() } else { format!("{}: {}", s.activity, s.ask_detail) };
         }
-        let changed = if s.status == Status::Done { s.changed.text(ko) } else { String::new() };
-        let high = if answer.is_empty() && changed.is_empty() { 34.0 } else { 54.0 };
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), high), Sense::click());
-        if resp.hovered() || open {
-            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
-        }
+        let beside = if below.is_empty() { below = title; String::new() } else { title };
         let state = self.state_text(s);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}, {state}", s.project_name, s.title)));
-
-        // From both sides to the middle, where the title takes what is left.
-        let line = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 34.0));
-        let part = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.top()), egui::pos2(to, line.bottom()));
-        let (left, right) = (line.left(), line.right());
-        let figure = egui::Rect::from_center_size(part(left, left + 40.0).center(), Vec2::new(40.0, 20.0));
-        let put = |rect: egui::Rect, text: &str, font: FontId, color: Color32, align: Align2| {
-            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.0));
-            let galley = ui.painter().layout_job(job);
-            let at = align.align_size_within_rect(galley.size(), rect).min;
-            ui.painter().galley(at, galley, color);
-        };
-        let ink = if quiet { hues().dim } else { hues().text };
-        put(part(left + 54.0, left + 184.0), &s.project_name, bold(14.0), ink, Align2::LEFT_CENTER);
-        put(part(right - 122.0, right - 60.0), &fmt_ago(s.modified, ko), FontId::proportional(13.0), hues().faint, Align2::RIGHT_CENTER);
-        put(part(right - 244.0, right - 124.0), &state, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, Align2::LEFT_CENTER);
-        let title = if s.helpers.is_empty() {
-            s.title.clone()
-        } else {
-            format!("{}{} {}", if s.title.is_empty() { String::new() } else { format!("{} · ", s.title) }, self.t("도우미", "Helpers"), s.helpers.len())
+        // The title of the group says that it is done or rests.
+        let news = match s.status {
+            Status::Done => s.changed.text(ko),
+            Status::Resting => String::new(),
+            _ => state.clone(),
         };
         // Only when it matters; the details always have it.
         let full = s.full.filter(|f| f.is_nearly_full() && !quiet).map(|f| f.text(ko)).unwrap_or_default();
-        let wide = if full.is_empty() { 0.0 } else { 92.0 };
-        put(part(right - 256.0 - wide, right - 262.0), &full, FontId::proportional(13.0), hues().warn, Align2::RIGHT_CENTER);
-        put(part(left + 194.0, right - 256.0 - wide), &title, FontId::proportional(13.0), if quiet { hues().faint } else { hues().dim }, Align2::LEFT_CENTER);
-        // What came of it: the start of the answer, and what has changed.
-        let below = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, line.bottom() - 6.0), egui::pos2(to, rect.bottom() - 4.0));
-        if !answer.is_empty() {
-            put(below(left + 54.0, right - if changed.is_empty() { 60.0 } else { 256.0 }), &answer, FontId::proportional(13.0), hues().text, Align2::LEFT_CENTER);
-        }
-        put(below(right - 244.0, right - 60.0), &changed, FontId::proportional(13.0), hues().dim, Align2::LEFT_CENTER);
-        self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
-        if s.unseen {
-            icons::paint(ui.painter(), Icon::New, egui::Rect::from_center_size(egui::pos2(left + 43.0, line.top() + 9.0), Vec2::splat(8.0)), hues().accent);
+
+        let two = !below.is_empty() || !news.is_empty();
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), if two { 52.0 } else { 42.0 }), Sense::click());
+        ui.spacing_mut().item_spacing.y = gap;
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}, {state}", s.project_name, s.title)));
+        // Also for somebody who goes through the page with the keyboard.
+        let within = ui.scope_id().with(("within", &s.key));
+        let is_lit = ui.rect_contains_pointer(rect) || resp.has_focus() || ui.data(|d| d.get_temp(within)).unwrap_or(false);
+        if is_lit || open {
+            ui.painter().rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 8.0, hues().card);
+        } else if !is_first {
+            ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, hues().border));
         }
 
-        let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, line.center().y), Vec2::splat(24.0));
-        if can_open(s) {
-            let tip = self.open_tip(s);
-            // A child of its own, so that the next row does not move up to it.
-            let hit = icon_button(&mut ui.new_child(egui::UiBuilder::new().id_salt(("open", &s.key)).max_rect(button(right - 38.0))), Icon::Open, 16.0, hues().dim, false, &tip);
-            if hit.clicked() {
-                self.look_at(std::slice::from_ref(s));
-                services::open_project(&s.project_path, &self.settings.opener);
-            }
+        let (left, right) = (rect.left() + 54.0, rect.right());
+        let (upper, lower) = if two { (rect.top() + 17.0, rect.top() + 36.0) } else { (rect.center().y, rect.center().y) };
+        let painter = ui.painter().clone();
+        let words = |text: &str, font: FontId, color: Color32, most: f32| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(most.max(0.0));
+            painter.layout_job(job)
+        };
+        let small = || FontId::proportional(13.0);
+        // From the right: what it does, and below that since when.
+        let when = words(&fmt_ago(s.modified, ko), small(), hues().faint, 90.0);
+        let news = words(&news, small(), hues().dim, 170.0);
+        let full = words(&full, small(), hues().warn, 120.0);
+        let put = |x: f32, y: f32, galley: &std::sync::Arc<egui::Galley>| {
+            painter.galley(egui::pos2(x, y - galley.size().y / 2.0), galley.clone(), hues().dim);
+        };
+        let has_news = news.size().x > 0.0;
+        put(right - news.size().x, upper, &news);
+        let y = if has_news { lower } else { rect.center().y };
+        let mut line = right - when.size().x;
+        put(line, y, &when);
+        if full.size().x > 0.0 {
+            line -= full.size().x + 12.0;
+            put(line, y, &full);
         }
-        let tip = self.t("자세히 보기", "Show more");
-        let more = &mut ui.new_child(egui::UiBuilder::new().id_salt(("more", &s.key)).max_rect(button(right - 12.0)));
-        let more = icon_button(more, if open { Icon::Less } else { Icon::More }, 16.0, hues().faint, false, tip);
+        let mut end = line.min(right - news.size().x) - 16.0;
+
+        let (mut more, mut go) = (false, false);
+        if is_lit || open {
+            let room = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(end, rect.bottom()));
+            // A child of its own, so that the next row does not move up to it.
+            let mut part = ui.new_child(egui::UiBuilder::new().id_salt(("buttons", &s.key)).max_rect(room).layout(Layout::right_to_left(Align::Center)));
+            let hit = press(&mut part, None, if open { self.t("접기", "Fold") } else { self.t("자세히", "Details") }, hues().text);
+            (more, end) = (hit.clicked(), hit.rect.left() - 14.0);
+            // The row counts too: when Tab leaves it, the buttons have to be there already to be the next.
+            let mut has_focus = resp.has_focus() || hit.has_focus();
+            if can_open(s) {
+                let label = if s.project_path == services::CLAUDE_APP { self.t("Claude 열기", "Open Claude") } else { self.t("프로젝트 열기", "Open project") };
+                let hit = press(&mut part, None, label, hues().text).on_hover_text(self.open_tip(s));
+                (go, end) = (hit.clicked(), hit.rect.left() - 14.0);
+                has_focus |= hit.has_focus();
+            }
+            ui.data_mut(|d| d.insert_temp(within, has_focus));
+        }
+
+        let ink = if quiet { hues().dim } else { hues().text };
+        let name = words(&s.project_name, bold(14.0), ink, end - left);
+        let y = if below.is_empty() { rect.center().y } else { upper };
+        put(left, y, &name);
+        let next = left + name.size().x + 10.0;
+        if !beside.is_empty() && end - next > 40.0 {
+            put(next, y, &words(&beside, small(), hues().faint, end - next));
+        }
+        let line = words(&below, small(), if quiet { hues().faint } else { hues().dim }, end - left);
+        put(left, lower, &line);
+        // The title stands in full below when there was no room for all of it.
+        let is_cut = line.elided || !beside.is_empty();
+        let figure = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), Vec2::new(40.0, 20.0));
+        self.figure_button(ui, s, figure, if quiet { Pose::Sleep } else { Pose::Sit });
+        if s.unseen {
+            icons::paint(&painter, Icon::New, egui::Rect::from_center_size(figure.right_top() + Vec2::new(-3.0, -3.0), Vec2::splat(8.0)), hues().accent);
+        }
+
+        if go {
+            self.look_at(std::slice::from_ref(s));
+            services::open_project(&s.project_path, &self.settings.opener);
+        }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.open_chat(s);
         }
-        if more.clicked() {
+        if more {
             if self.details.remove(&s.key) {
                 self.reading.remove(&s.key);
             } else {
@@ -1327,7 +1475,7 @@ impl DeckApp {
             }
         }
         if open {
-            self.session_facts(ui, s, 54);
+            self.session_facts(ui, s, (54, 60), is_cut);
             Frame::NONE.inner_margin(Margin { left: 54, right: 60, top: 0, bottom: 12 }).show(ui, |ui| self.next_task(ui, s));
         }
         if self.figure_editing.as_deref() == Some(s.key.as_str()) {
@@ -1336,13 +1484,13 @@ impl DeckApp {
     }
 
     /// The model, what it has used and what it has changed.
-    pub fn session_facts(&self, ui: &mut egui::Ui, s: &Session, left: i8) {
+    pub fn session_facts(&self, ui: &mut egui::Ui, s: &Session, (left, right): (i8, i8), has_title: bool) {
         let lang = self.settings.language;
         let ko = self.ko();
-        Frame::NONE.inner_margin(Margin { left, right: 60, top: 4, bottom: 8 }).show(ui, |ui| {
+        Frame::NONE.inner_margin(Margin { left, right, top: 4, bottom: 8 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
-            if !s.title.is_empty() {
+            if has_title && !s.title.is_empty() {
                 ui.add(egui::Label::new(RichText::new(&s.title).size(14.0).color(hues().text)).wrap());
             }
             let mut parts = vec![s.origin.clone()];
@@ -1543,7 +1691,7 @@ impl DeckApp {
             // As high as the field, so that the button stands in the middle of it.
             ui.set_min_height(31.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                close |= quiet_button(ui, tr(lang, "목록으로", "Back to the list"));
+                close |= back_button(ui, tr(lang, "목록으로", "Back to the list"));
                 ui.add_space(6.0);
                 let hint = tr(lang, "제목, 프로젝트, 나눈 말", "Title, project or anything that was said");
                 let field = egui::TextEdit::singleline(&mut finding.words).hint_text(hint).desired_width(ui.available_width()).margin(Margin::symmetric(10, 7)).font(FontId::proportional(14.0));
@@ -1732,6 +1880,15 @@ mod tests {
         assert_eq!(at(3000.0, [24.0; 2]), (1000.0, PAGE));
         assert_eq!(at(1210.0, [0.0, 10.0]), (100.0, PAGE));
         assert_eq!(at(20.0, [24.0; 2]).1, 0.0);
+    }
+
+    #[test]
+    fn a_request_stays_unfolded_until_it_is_answered() {
+        assert_eq!(unfolded(None, &["a", "b"]), Some("a"));
+        // A new one above it does not take its place, or a click could mean the wrong one.
+        assert_eq!(unfolded(Some("b"), &["new", "a", "b"]), Some("b"));
+        assert_eq!(unfolded(Some("b"), &["a", "c"]), Some("a"));
+        assert_eq!(unfolded(Some("b"), &[]), None);
     }
 
     #[test]
