@@ -75,6 +75,8 @@ pub struct DeckApp {
     pub finding: Option<crate::past::Finding>,
     /// The talk with one session, in the place of the list.
     pub chat: Option<crate::chat::Chat>,
+    /// New chats that the person has left before anything was said in them.
+    pub begun: Vec<crate::chat::Chat>,
     /// Programs on this Mac that can open a project.
     pub openers: Vec<(&'static str, &'static str)>,
     /// There is a Linux in this Windows.
@@ -125,6 +127,12 @@ pub struct DeckApp {
     pub art: HashMap<ArtKey, egui::TextureHandle>,
     /// The person speaks into a chat, or could not.
     pub voice: Option<crate::voice::Voice>,
+    /// Files that the person chooses for this session.
+    pub picking: Option<(String, crate::pick::Pick)>,
+    /// The session whose turn is being ended, and when that began.
+    pub stopping: Option<(String, Instant)>,
+    /// When Escape was pressed for the first time. The second one ends the turn.
+    pub escape: Option<Instant>,
     pub voice_trouble: Option<(String, crate::voice::Trouble)>,
     pub quitting: bool,
     /// Started in the place of an older version, until the person closes the line about it.
@@ -260,6 +268,7 @@ impl DeckApp {
             reading: HashSet::new(),
             finding: demo_finding(),
             chat: crate::chat::demo(),
+            begun: Vec::new(),
             room: None,
             lesson: None,
             news: News::default(),
@@ -295,6 +304,9 @@ impl DeckApp {
             keys: Default::default(),
             art: HashMap::new(),
             voice: None,
+            picking: None,
+            stopping: None,
+            escape: None,
             voice_trouble: None,
             quitting: false,
             updated,
@@ -388,7 +400,7 @@ impl DeckApp {
         match &s.host {
             Some(host) if host.is_ours() && self.side.show_process(host.pid) => {
                 self.tab = Tab::Sessions;
-                if self.chat.is_none() {
+                if self.chat.as_ref().is_none_or(|c| c.key != s.key) {
                     self.open_chat(s);
                 }
                 menubar::show_app();
@@ -420,7 +432,7 @@ impl DeckApp {
         let key = self.chat.as_ref().map(|c| c.key.as_str());
         let is_open = |s: &&monitor::Session| Some(s.key.as_str()) == key && s.ask.as_ref().is_some_and(|a| id.is_none_or(|id| a.id == id));
         if snap.sessions.iter().find(is_open).is_none() {
-            self.chat = None;
+            self.leave_chat();
         }
     }
 
@@ -592,6 +604,7 @@ impl DeckApp {
     /// Sends the draft, or puts it into the line. Says whether it was sent.
     pub fn say(&mut self, key: &str, status: Option<Status>) -> bool {
         self.voice = None;
+        self.outbox.pack(key, crate::settings::tr(self.settings.language, "첨부:", "Attached:"));
         if !self.stands_in_line(key, status) {
             self.outbox.send(key);
             return true;
@@ -602,6 +615,23 @@ impl DeckApp {
             }
         }
         false
+    }
+
+    /// Hands the draft to the turn that runs, instead of waiting for its end.
+    pub fn say_now(&mut self, key: &str) {
+        self.voice = None;
+        self.outbox.pack(key, crate::settings::tr(self.settings.language, "첨부:", "Attached:"));
+        self.outbox.send_now(key);
+    }
+
+    /// Ends the turn that runs in this session.
+    pub fn stop_turn(&mut self, key: &str) {
+        self.outbox.stop(key);
+        (self.stopping, self.escape) = (Some((key.into(), Instant::now())), None);
+    }
+
+    pub fn is_stopping(&self, key: &str) -> bool {
+        self.stopping.as_ref().is_some_and(|(k, at)| k == key && at.elapsed() < Duration::from_secs(8))
     }
 
     pub fn day(&self, snap: &Snapshot) -> Day {
@@ -644,6 +674,9 @@ impl DeckApp {
             }
         }
         let (snap, accounts) = (self.snapshot(), self.shared.lock().unwrap().accounts);
+        if snap.scanned_at.is_some() && (!self.outbox.wishes.is_empty() || self.side.is_opening()) {
+            self.side.serve(&mut self.outbox, &snap.sessions, ctx);
+        }
         if snap.scanned_at.is_some() {
             self.react_to_snapshot(ctx, &snap);
         }
@@ -668,7 +701,11 @@ impl DeckApp {
         if snap.scanned_at.is_some() {
             if let Some((key, otherwise)) = crate::chat::take_wanted() {
                 if !self.lead_to_chat(&snap, &key) {
-                    notify::clicked(&otherwise);
+                    // Only this app knows which of its own terminals it is.
+                    match snap.sessions.iter().find(|s| s.key == key && s.status.needs_you() && s.host.as_ref().is_some_and(|h| h.is_ours())).cloned() {
+                        Some(s) => self.go_to(&s),
+                        None => notify::clicked(&otherwise),
+                    }
                 }
             }
             self.move_lines(&snap);

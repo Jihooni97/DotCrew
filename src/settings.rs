@@ -131,6 +131,10 @@ pub struct Settings {
     pub list_width: f32,
     /// The same for the terminal and the browser on the other side of it.
     pub right_width: f32,
+    /// Links in a chat open beside it, and not only those to this computer.
+    pub links_beside: bool,
+    /// A new chat runs in a terminal beside it, and not in one of its own window.
+    pub chats_beside: bool,
     pub lights: Lights,
     /// Show the menu bar item; closing the window then keeps the app running.
     pub show_in_menu_bar: bool,
@@ -187,6 +191,8 @@ impl Default for Settings {
             theme: Default::default(),
             list_width: 0.0,
             right_width: 0.0,
+            links_beside: true,
+            chats_beside: true,
             lights: Default::default(),
             show_in_menu_bar: true,
             clipboard_enabled: false,

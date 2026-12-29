@@ -320,6 +320,14 @@ impl Transcript {
         self.stopped = stopped;
     }
 
+    /// The turn was ended from here, which the transcript does not tell. What was still written right after that belongs to it.
+    pub fn stopped_at(&mut self, at: DateTime<Utc>) {
+        let late = chrono::Duration::seconds(3);
+        if self.ball == Ball::Agent && self.turn_began.is_none_or(|began| began <= at) && self.last_at.is_none_or(|last| last <= at + late) {
+            self.finish(true);
+        }
+    }
+
     fn call(&mut self, id: &str, tool: &str, input: &Value, at: Option<DateTime<Utc>>) {
         let kind = Kind::of(tool);
         self.ball = Ball::Agent;
@@ -748,6 +756,20 @@ mod tests {
         t.catch_up(&path, false, &mut counted);
         std::fs::remove_file(&path).unwrap();
         assert_eq!((t.answer.as_str(), t.total().output), ("둘째", 10));
+    }
+
+    #[test]
+    fn a_turn_that_was_ended_from_here_is_over() {
+        let now = Utc::now();
+        let at = |secs: i64| now + chrono::Duration::seconds(secs);
+        let works = || Transcript { ball: Ball::Agent, turn_began: Some(at(-60)), last_at: Some(at(1)), ..Default::default() };
+        let mut t = works();
+        t.stopped_at(now);
+        assert!(t.ball == Ball::Person && t.stopped, "the last words came right after it");
+        for (mut t, why) in [(Transcript { last_at: Some(at(20)), ..works() }, "it went on"), (Transcript { turn_began: Some(at(1)), ..works() }, "another turn")] {
+            t.stopped_at(now);
+            assert!(t.ball == Ball::Agent && !t.stopped, "{why}");
+        }
     }
 
     #[test]

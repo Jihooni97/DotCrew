@@ -700,6 +700,12 @@ impl Monitor {
             }
             self.files.entry(f.path.clone()).or_default().catch_up(&f.path, f.agent == Agent::Codex, &mut self.counted);
         }
+        for f in found.iter().filter(|f| f.agent == Agent::Claude && f.distro.is_empty() && quiet_for(f.at) < STILL_SHOWN) {
+            let Some(t) = self.files.get_mut(&f.path).filter(|t| t.ball == Ball::Agent && !t.is_helper) else { continue };
+            if let Some(at) = crate::send::stopped_at(&id_of(f.agent, &f.path)) {
+                t.stopped_at(at);
+            }
+        }
         let there: HashSet<&PathBuf> = found.iter().map(|f| &f.path).collect();
         self.files.retain(|path, _| there.contains(path));
         self.linux_read.retain(|path, _| there.contains(path));

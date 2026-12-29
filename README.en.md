@@ -9,7 +9,7 @@
   <a href="https://jihooni97.github.io/DotCrew/"><b>Open the web page ↗</b></a> &nbsp;·&nbsp; <a href="README.md">한국어</a> · <b>English</b> &nbsp;·&nbsp; <a href="#install">Install</a> &nbsp;·&nbsp; <a href="https://jihooni97.github.io/DotCrew/#windows">Windows trial</a> &nbsp;·&nbsp; <a href="https://github.com/Jihooni97/DotCrew/releases">All downloads</a>
 </p>
 
-![While somebody writes notes, a notification says that an agent asks whether it may run a command. They open the card from the menu bar, read the command and click Allow](docs/images/demo-en.webp)
+![An agent works on a task in a terminal, and a notification says that it asks whether it may run a command. Somebody opens the card from the menu bar, reads the command and clicks Allow, and the agent goes on](docs/images/demo-en.webp)
 
 <sub><a href="docs/images/demo-win-en.webp">See it on Windows</a>. A scene made with example sessions. Answering on the card is off at first, and Codex has a switch of its own.</sub>
 
@@ -29,7 +29,7 @@
 - **What came of it**: when Claude Code is done, how many files and lines changed, and how the answer starts.
   A star stays on finished work until you have looked at it.
 - **Past sessions**: find one by its title, its project or anything that was said. A click opens the chat at that
-  place, and a button goes on with it in a terminal.
+  place, and a button goes on with it.
 - **A shortcut** for the card, if you choose one: it opens from anywhere, and goes to the session that waits.
 - **Limits** of your subscription, in percent, for Codex and Claude Code, and around when they run out at this
   pace. A notice comes at 80% and 95% and when they are free again.
@@ -40,15 +40,17 @@
   and go ahead or write what should be different.
 - **Every session as a chat**: click one to read what was said, what the agent did and which lines it changed.
   One more click shows every file that the session has changed. Links open with a click, and a button copies an
-  answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats. A
-  message begins at once. While the session works, your messages line up, and the next one goes out each time a
+  answer or a piece of code. If you turn it on, you also write to Claude Code from there and start new chats, which
+  run in a terminal inside DotCrew. Answers appear as they are written. Stop the agent, tell it something at once,
+  choose from its `/` commands, and add files and pictures. A message begins at once. While the session works, your messages line up, and the next one goes out each time a
   task has ended well. Words you send often can be kept, and go out with one click. Codex sessions can only be read.
 - **Speak instead of typing**: click the microphone next to the field of a chat, and what you say is written down.
   Nothing is sent until you send it.
 - **The steps of the agent**: when it writes down what it will do, the chat shows what is done, what it is at and
   what is left.
 - **A terminal and a browser beside the chat**: your own shell in the folder of the project, and the page you are
-  making. A `localhost` address in the chat or the terminal opens there with a click.
+  making. A link in the chat or a `localhost` address in the terminal opens there with a click. Pull the tabs to divide
+  the space as you like.
 - **Four sets of colors**: Fireside, Ink, Night sky, and Paper, which is light. The settings change the window and the
   card at once.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.
@@ -73,7 +75,7 @@ Microsoft turns the sound into text. DotCrew does not keep the sound.
 Once a day it asks GitHub which versions of DotCrew there are, and tells you about a new one. If you click
 "Update now", it gets that version from there, checks its signature, and starts again as the new one. That
 is all it does over the network itself, and a switch in the settings turns it off. The browser beside a chat
-loads only what you open in it.
+loads only what you open in it, or allow Claude to show you there.
 
 ## Install
 
@@ -167,7 +169,13 @@ there are words for it in DotCrew's folder, and takes them.
   error, or if you have stopped it, the queue still waits for you.
 - If the session cannot take your words, they come back to the window. A session that you stopped with Esc takes
   them once you have said something where it is open.
-- Commands that start with `/`, such as `/clear`, only work where the session is open.
+- `/` lists the commands that work from here. Those that open a window in the terminal or change the session, such as
+  `/model` and `/clear`, only work where the session is open.
+- **Stop** ends the turn that runs. Command+Enter (Ctrl+Enter on Windows) tells your words to the running turn at once.
+- Files go along as paths, and a pasted picture stays in DotCrew's folder for 14 days. Claude Code may ask before it reads
+  a file outside of the project.
+- A new chat runs in a terminal inside DotCrew and ends with it. "Go on" opens it again. A switch in the settings brings
+  back a terminal window of its own.
 - In sessions that were open already, in a terminal or in the Claude app, enter `/reload-plugins` once, or open them
   again. It needs Claude Code 2.1.287 or newer, and does not work if all hooks are off (`disableAllHooks`) or your company does not allow them.
 - Turning it off takes the mod out again. Do that before you delete DotCrew. Codex and sessions inside of WSL are
