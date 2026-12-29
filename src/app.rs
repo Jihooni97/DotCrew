@@ -667,6 +667,7 @@ impl DeckApp {
             self.voice.take_if(|v| v.is_forgotten());
             ctx.request_repaint_after(Duration::from_millis(400));
         }
+        crate::send::GUESSES.store(self.settings.guesses, std::sync::atomic::Ordering::Relaxed);
         if self.settings.send_tasks && self.shot_path.is_none() {
             self.outbox.look();
             if self.outbox.is_busy() {

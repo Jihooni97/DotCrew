@@ -51,6 +51,11 @@
 - **A terminal and a browser beside the chat**: your own shell in the folder of the project, and the page you are
   making. A link in the chat or a `localhost` address in the terminal opens there with a click. Pull the tabs to divide
   the space as you like.
+- **Claude uses that page**: it reads, clicks and types there on the sites that you allow, for that chat and until
+  DotCrew quits. It also sees what a page shows because you have logged in. It does not fill in passwords, card numbers
+  or codes.
+- **What to say next**: once Claude is done, the empty field suggests it, and Tab takes it. Each uses a few tokens, and
+  a switch in the settings turns it off.
 - **Four sets of colors**: Fireside, Ink, Night sky, and Paper, which is light. The settings change the window and the
   card at once.
 - **A room with seasons**: snow, petals, fireflies and leaves outside the window, and a tree around Christmas.

@@ -4,11 +4,13 @@
 //! Each session with the mod says that it is there in a file of its own. Words for it go into another file, which
 //! the session takes away and submits as the person's own words. If a turn runs, that waits until it is over.
 
+use crate::hand::{Do, Reply};
 use crate::settings::data_dir;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant, SystemTime};
 
 const MANIFEST: &str = include_str!("send/.claude-plugin/plugin.json");
@@ -27,6 +29,10 @@ const BEGUN_FOR: Duration = Duration::from_secs(5);
 const SLEPT: Duration = Duration::from_secs(40);
 /// A session waits a little longer than this for what became of its page.
 const PAGE_WITHIN: Duration = Duration::from_secs(9);
+/// It hears that it takes too long a little before it gives up. Milliseconds.
+const ANSWER_BEFORE: u64 = 1500;
+/// Sessions often do one thing after the other in a page. For so long after one the next is noticed soon.
+const QUICK_FOR: Duration = Duration::from_secs(20);
 /// Nobody waits for a page any more that was asked for so long ago.
 const PAGE_OLD: u64 = 13_000;
 /// How often a session hears that somebody looks at its chat. It believes that for three times as long.
@@ -37,6 +43,8 @@ const LIVE_FOR: u64 = 15_000;
 const PASTED_FOR: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Leftovers of sessions that are long gone.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
+/// A session reads no more of a file at once.
+const BIGGEST: usize = 3_500_000;
 const MOST_FILES: usize = 20;
 pub const LONGEST: usize = 20_000;
 /// Lets a session know the mod that was open before it came. In a terminal and in the Claude app alike.
@@ -212,6 +220,10 @@ impl Here {
         let (folder, able) = text.split_once('\n').unwrap_or((text, ""));
         Here { folder: folder.into(), able: able.into() }
     }
+
+    fn can(&self, what: &str) -> bool {
+        self.able.split(' ').any(|a| a == what)
+    }
 }
 
 /// Something that a session does when it hears "/" and this name.
@@ -236,6 +248,9 @@ pub fn stopped_at(id: &str) -> Option<DateTime<Utc>> {
 fn millis() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+
+/// Whether the person wants to see what they could say next.
+pub static GUESSES: AtomicBool = AtomicBool::new(true);
 
 /// The words that the agent is writing, as its session tells them while somebody looks at the chat.
 pub struct Live {
@@ -262,7 +277,9 @@ impl Live {
             // Without the mod, or once it is switched off, writing would only leave files behind.
             self.is_here = self.file("here").exists();
             if self.is_here {
-                let _ = crate::ask::put(&self.file("watch"), &millis().to_string());
+                // An older mod would not understand the second word.
+                let guesses = GUESSES.load(Relaxed) && std::fs::read_to_string(self.file("here")).is_ok_and(|t| Here::of(&t).can("next"));
+                let _ = crate::ask::put(&self.file("watch"), &format!("{}{}", millis(), if guesses { " next" } else { "" }));
             }
         }
         if !self.is_here {
@@ -295,8 +312,12 @@ pub struct Wish {
     /// The name of the session.
     pub session: String,
     pub url: String,
+    /// What it wants to do with the page that is there, instead of showing another one.
+    pub act: Option<Do>,
     id: String,
     since: Instant,
+    /// When the session gives up. An older mod does not say so.
+    until: Option<u64>,
 }
 
 /// What became of a page that a session has asked for.
@@ -315,7 +336,7 @@ pub enum Shown {
 }
 
 impl Shown {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Shown::Shown => "shown",
             Shown::Loading => "loading",
@@ -335,7 +356,7 @@ impl Wish {
 
     /// The session is about to give up.
     pub fn is_late(&self) -> bool {
-        self.since.elapsed() > PAGE_WITHIN
+        self.until.map_or(self.since.elapsed() > PAGE_WITHIN, |until| millis() + ANSWER_BEFORE > until)
     }
 }
 
@@ -351,6 +372,10 @@ pub struct Outbox {
     pub files: HashMap<String, Vec<PathBuf>>,
     /// Pages that sessions want to show.
     pub wishes: Vec<Wish>,
+    /// When the last one came.
+    wished: Option<Instant>,
+    /// What the person may want to say next, by session, and when that was written.
+    guesses: HashMap<String, (Option<SystemTime>, String)>,
     /// A new session is on its way: look often.
     pub expects: bool,
     pub drafts: HashMap<String, String>,
@@ -401,7 +426,7 @@ impl Outbox {
 
     /// Whether the mod of this session can do that: "stop", "now", "live" or "commands".
     pub fn can(&self, key: &str, what: &str) -> bool {
-        id_of(key).and_then(|id| self.here.get(id)).is_some_and(|h| h.able.split(' ').any(|a| a == what))
+        id_of(key).and_then(|id| self.here.get(id)).is_some_and(|h| h.can(what))
     }
 
     /// The commands of this session. Empty until its chat was open for a moment.
@@ -585,7 +610,7 @@ impl Outbox {
 
     /// Something is on its way, so it is worth to look often.
     pub fn is_busy(&self) -> bool {
-        !self.sent.is_empty() || !self.wishes.is_empty() || self.expects
+        !self.sent.is_empty() || !self.wishes.is_empty() || self.expects || self.wished.is_some_and(|at| at.elapsed() < QUICK_FOR)
     }
 
     /// Looks who is there and what became of the words.
@@ -600,11 +625,18 @@ impl Outbox {
             self.woke = Some(Instant::now());
         }
         self.here.clear();
-        let mut listed = Vec::new();
+        let (mut listed, mut guessed) = (Vec::new(), Vec::new());
         for entry in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
             if let Some(session) = name.to_str().and_then(|n| n.strip_suffix(".page")) {
-                self.wishes.extend(wish(&entry.path(), session));
+                if let Some(wish) = wish(&entry.path(), session) {
+                    self.wished = Some(Instant::now());
+                    self.wishes.push(wish);
+                }
+                continue;
+            }
+            if let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".next")) {
+                guessed.push((id.to_string(), entry.path(), entry.metadata().and_then(|m| m.modified()).ok()));
                 continue;
             }
             if let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".commands")) {
@@ -625,6 +657,12 @@ impl Outbox {
                 }
             }
         }
+        self.guesses.retain(|id, _| guessed.iter().any(|(known, ..)| known == id));
+        for (id, file, at) in guessed {
+            if self.guesses.get(&id).is_none_or(|(known, _)| *known != at) {
+                self.guesses.insert(id, (at, guess_in(&file).unwrap_or_default()));
+            }
+        }
         for key in self.sent.keys().cloned().collect::<Vec<_>>() {
             self.follow(&key);
         }
@@ -636,6 +674,35 @@ impl Outbox {
         let content = json!({"id": wish.id, "state": shown.word(), "title": title}).to_string();
         if let Err(e) = crate::ask::put(&self.file(&wish.session, "opened"), &content) {
             eprintln!("page: {e}");
+        }
+    }
+
+    /// Tells the session what became of what it did in the page.
+    pub fn reply(&self, wish: &Wish, reply: &Reply, url: &str) {
+        let mut state = reply.state.as_str();
+        if let Some(picture) = &reply.picture {
+            if picture.len() > BIGGEST || private_folder(&self.folder).and_then(|()| std::fs::write(self.file(&wish.session, "jpg"), picture)).is_err() {
+                state = "failed";
+            }
+        }
+        let has_picture = reply.picture.is_some() && state == "done";
+        let content = json!({"id": wish.id, "state": state, "title": reply.title, "url": url, "text": reply.text, "picture": has_picture}).to_string();
+        if let Err(e) = crate::ask::put(&self.file(&wish.session, "opened"), &content) {
+            eprintln!("page: {e}");
+        }
+    }
+
+    /// What the person may want to say next. Only for a session that is open.
+    pub fn guess(&self, key: &str) -> Option<&str> {
+        let id = id_of(key).filter(|id| self.here.contains_key(*id))?;
+        self.guesses.get(id).map(|(_, text)| text.as_str()).filter(|t| !t.is_empty())
+    }
+
+    /// The person has said something else, or does not want it.
+    pub fn drop_guess(&mut self, key: &str) {
+        let Some(id) = id_of(key) else { return };
+        if let Some((_, text)) = self.guesses.get_mut(id) {
+            text.clear();
         }
     }
 
@@ -685,7 +752,7 @@ impl Outbox {
     /// connected yet.
     #[cfg(debug_assertions)]
     pub fn demo(which: usize, keys: &[String], ko: bool) -> Outbox {
-        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), Here { folder: String::new(), able: "stop now live commands".into() })).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
+        let mut outbox = Outbox { here: keys.iter().filter_map(|k| id_of(k)).map(|id| (id.into(), Here { folder: String::new(), able: "stop now live commands next".into() })).collect(), looked: Some(Instant::now() + Duration::from_secs(3600)), ..Default::default() };
         let text = if ko { "좋아. 이제 환불 화면에도 같은 테스트를 추가하고, 다 통과하면 바뀐 점을 짧게 정리해 줘." } else { "Good. Now add the same tests for the refund page, and when they all pass, sum up briefly what has changed." };
         for key in keys {
             match which {
@@ -707,6 +774,10 @@ impl Outbox {
         ];
         if let Ok(draft) = std::env::var("DOTCREW_DRAFT") {
             keys.iter().for_each(|k| drop(outbox.drafts.insert(k.clone(), draft.clone())));
+        }
+        if std::env::var_os("DOTCREW_GUESS").is_some() {
+            let text = about("환불 화면에도 같은 테스트를 추가해 줘", "Add the same tests for the refund page");
+            outbox.guesses = outbox.here.keys().map(|id| (id.clone(), (None, text.clone()))).collect();
         }
         outbox.commands = outbox.here.keys().map(|id| (id.clone(), (None, all.clone()))).collect();
         outbox
@@ -730,16 +801,27 @@ fn keep_picture_in(folder: &Path, size: [usize; 2], rgba: &[u8]) -> Result<PathB
     Ok(file)
 }
 
+/// One line of what the person may want to say next.
+fn guess_in(file: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let text: String = v.get("text")?.as_str()?.lines().next()?.chars().filter(|c| !c.is_control()).take(200).collect();
+    // A click or a key takes it into the field. Commands are the person's own to write.
+    Some(text.trim().to_string()).filter(|t| !t.is_empty() && !t.starts_with('/'))
+}
+
 /// Takes away what a session has written about a page. Nothing if nobody waits for it any more.
 fn wish(file: &Path, session: &str) -> Option<Wish> {
     let text = std::fs::read(file).ok();
     let _ = std::fs::remove_file(file);
     let v: Value = serde_json::from_slice(&text?).ok()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as u64;
-    if now.saturating_sub(v.get("at")?.as_u64()?) > PAGE_OLD {
+    let until = v.get("until").and_then(Value::as_u64);
+    if until.map_or(now.saturating_sub(v.get("at")?.as_u64()?) > PAGE_OLD, |until| now > until) {
         return None;
     }
-    Some(Wish { session: session.into(), url: v.get("url")?.as_str()?.into(), id: v.get("id")?.as_str()?.into(), since: Instant::now() })
+    let act = if v.get("do").is_some() { Some(Do::of(&v)?) } else { None };
+    let url = if act.is_some() { String::new() } else { v.get("url")?.as_str()?.into() };
+    Some(Wish { session: session.into(), url, act, id: v.get("id")?.as_str()?.into(), since: Instant::now(), until })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -965,9 +1047,57 @@ mod tests {
         for s in [Shown::Shown, Shown::Loading, Shown::Later, Shown::Silent, Shown::Trouble, Shown::Wrong, Shown::Unknown] {
             assert!(SCRIPT.contains(&format!("\n  {}: '", s.word())), "{s:?}");
         }
+        for word in ["done", "left", "refused", "empty", "unseen", "busy", "failed"] {
+            assert!(SCRIPT.contains(&format!("\n  {word}: '")), "{word}");
+        }
+        // By lines, because Git ends them in another way on Windows.
+        assert!(SCRIPT.lines().any(|l| l == "  asks:"));
         std::fs::write(o.file("3a8b-01", "page"), "no json").unwrap();
         look(&mut o);
         assert!(o.wishes.is_empty() && !o.file("3a8b-01", "page").exists());
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn a_session_uses_a_page() {
+        let mut o = outbox("hand");
+        let ask = |o: &Outbox, v: Value| std::fs::write(o.file("3a8b-01", "page"), v.to_string()).unwrap();
+        ask(&o, json!({"id": "w1", "at": millis(), "until": millis() - 1, "do": "read"}));
+        look(&mut o);
+        assert!(o.wishes.is_empty(), "nobody waits for it any more");
+        ask(&o, json!({"id": "w2", "at": millis(), "until": millis() + 9000, "do": "format the disk"}));
+        look(&mut o);
+        assert!(o.wishes.is_empty(), "not known here");
+        ask(&o, json!({"id": "w3", "at": millis() - 20_000, "until": millis() + 9000, "do": "click", "element": 4}));
+        look(&mut o);
+        let wish = o.wishes.pop().unwrap();
+        assert_eq!(wish.act, Some(Do::Click(4)));
+        assert!(!wish.is_late() && Wish { until: Some(millis() + 500), ..wish.clone() }.is_late());
+        let opened = |o: &Outbox| serde_json::from_slice::<Value>(&std::fs::read(o.file("3a8b-01", "opened")).unwrap()).unwrap();
+        o.reply(&wish, &Reply { text: "[1] link".into(), ..Reply::just("done") }, "http://localhost:3000/");
+        assert_eq!(opened(&o), json!({"id": "w3", "state": "done", "title": "", "url": "http://localhost:3000/", "text": "[1] link", "picture": false}));
+        o.reply(&wish, &Reply { picture: Some(vec![1, 2, 3]), ..Reply::just("done") }, "");
+        assert_eq!((opened(&o)["picture"].as_bool(), std::fs::read(o.file("3a8b-01", "jpg")).unwrap()), (Some(true), vec![1, 2, 3]));
+        o.reply(&wish, &Reply { picture: Some(vec![0; BIGGEST + 1]), ..Reply::just("done") }, "");
+        assert_eq!((opened(&o)["state"].as_str(), opened(&o)["picture"].as_bool()), (Some("failed"), Some(false)));
+        std::fs::remove_dir_all(&o.folder).unwrap();
+    }
+
+    #[test]
+    fn a_session_says_what_may_come_next() {
+        let mut o = outbox("next");
+        let tell = |o: &Outbox, text: &str| std::fs::write(o.file("3a8b-01", "next"), json!({"at": 1, "text": text}).to_string()).unwrap();
+        tell(&o, " Run the \u{7}tests\nand more");
+        look(&mut o);
+        assert_eq!(o.guess(KEY), Some("Run the tests"));
+        o.drop_guess(KEY);
+        look(&mut o);
+        assert_eq!(o.guess(KEY), None, "the person has said something else");
+        std::fs::remove_file(o.file("3a8b-01", "next")).unwrap();
+        look(&mut o);
+        tell(&o, "/clear");
+        look(&mut o);
+        assert_eq!(o.guess(KEY), None, "commands are the person's own to write");
         std::fs::remove_dir_all(&o.folder).unwrap();
     }
 

@@ -55,6 +55,8 @@ pub enum Kind {
     Web,
     /// Shows a page beside the chat.
     Page,
+    /// Reads or uses the page there.
+    Browse,
     Plan,
     Helper,
     Wait,
@@ -74,6 +76,9 @@ impl Kind {
             // Our own tool, see `send`.
             if rest == "dotcrew__open_page" {
                 return Kind::Page;
+            }
+            if matches!(rest, "dotcrew__read_page" | "dotcrew__use_page" | "dotcrew__see_page") {
+                return Kind::Browse;
             }
             return Kind::Connector(rest.split("__").next().unwrap_or(rest).replace('_', " "));
         }
@@ -101,6 +106,7 @@ impl Kind {
             Kind::Change => ("고침", "Change"),
             Kind::Web => ("웹", "Web"),
             Kind::Page => ("페이지", "Page"),
+            Kind::Browse => ("페이지 쓰기", "Use the page"),
             Kind::Plan => ("할 일", "To-dos"),
             Kind::Helper => ("도우미", "Helper"),
             Kind::Wait => ("기다림", "Wait"),
@@ -118,6 +124,7 @@ impl Kind {
             Kind::Change => ("코드 고치는 중", "Changing the code"),
             Kind::Web => ("웹에서 찾아보는 중", "Looking it up on the web"),
             Kind::Page => ("옆에 페이지 여는 중", "Opening a page beside the chat"),
+            Kind::Browse => ("옆 페이지 쓰는 중", "Using the page beside the chat"),
             Kind::Plan => ("할 일 정리하는 중", "Sorting out its to-dos"),
             Kind::Helper => ("도우미와 나눠서 하는 중", "Sharing the work with helpers"),
             Kind::Wait => ("결과 기다리는 중", "Waiting for a result"),
