@@ -52,6 +52,8 @@
 - **A terminal and a browser beside the chat**: your own shell in the folder of the project, and the page you are
   making. A link in the chat or a `localhost` address in the terminal opens there with a click. Pull the tabs to divide
   the space as you like.
+- **What goes on behind a chat**: the info tab shows the work of Claude Code in the background, with its time and whether
+  it failed, the files that the chat has made, and the rules that the agent always reads. A click opens them.
 - **Claude uses that page**: it reads, clicks and types there on the sites that you allow, for that chat and until
   DotCrew quits. It also sees what a page shows because you have logged in. It does not fill in passwords, card numbers
   or codes.

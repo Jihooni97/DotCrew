@@ -735,7 +735,14 @@ impl DeckApp {
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::NONE.fill(hues().bg))
-                .show(ui, |ui| self.side_pane(ui, place));
+                .show(ui, |ui| {
+                    if self.side.shows_facts(place) {
+                        let made = chat.review.as_ref().map(Review::made).unwrap_or_default();
+                        self.side.about = chat.last.clone().filter(|_| chat.fresh.is_none()).map(|s| (s, made));
+                    }
+                    self.side_pane(ui, place);
+                    self.side.about = None;
+                });
         }
         if let Some(wide) = list {
             egui::Panel::left("chats")

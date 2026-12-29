@@ -3,6 +3,7 @@
 
 use crate::app::DeckApp;
 use crate::chat::{button, grip};
+use crate::facts::{Facts, Made};
 use crate::hand::{Hand, Reply};
 use crate::icons::{self, Icon};
 use crate::monitor::Session;
@@ -37,6 +38,8 @@ const LOW_ROW: f32 = 42.0;
 enum Tab {
     Shell(u32),
     Page,
+    /// What the session does in the background, and what it has made.
+    Info,
 }
 
 /// One terminal, by its number.
@@ -85,6 +88,7 @@ fn agent_of(command: &str) -> &'static str {
 enum Open {
     Shell,
     Page,
+    Info,
     /// The page above a terminal.
     Both,
     /// Both stay, but only one of them is on the screen.
@@ -108,6 +112,7 @@ struct Room {
     folds: bool,
     page: Page,
     has_page: bool,
+    has_info: bool,
     panes: Panes<Tab>,
     /// Without room for all panes there is one with all tabs.
     fits: bool,
@@ -139,6 +144,7 @@ impl Room {
             folds: false,
             page: Page::default(),
             has_page: false,
+            has_info: false,
             panes: Panes::default(),
             fits: true,
             pulled: None,
@@ -158,7 +164,7 @@ impl Room {
     }
 
     fn is_empty(&self) -> bool {
-        self.numbers().is_empty() && !self.has_page
+        self.numbers().is_empty() && !self.has_page && !self.has_info
     }
 
     /// What is new gets its tab next to this one.
@@ -167,6 +173,10 @@ impl Room {
         match what {
             Open::Shell => self.one_more(near),
             Open::Page => self.show_page(near),
+            Open::Info => {
+                self.has_info = true;
+                self.put(Tab::Info, near);
+            }
             Open::Both => {
                 self.has_page = true;
                 if self.numbers().is_empty() {
@@ -174,7 +184,8 @@ impl Room {
                 }
                 let shells: Vec<Tab> = self.numbers().into_iter().map(Tab::Shell).collect();
                 let on = shells.iter().copied().find(|t| *t == self.tab).unwrap_or(shells[shells.len() - 1]);
-                self.panes = Panes::two(true, 0.55, Panes::single(vec![Tab::Page], Tab::Page), Panes::single(shells, on));
+                let below = shells.into_iter().chain(self.has_info.then_some(Tab::Info)).collect();
+                self.panes = Panes::two(true, 0.55, Panes::single(vec![Tab::Page], Tab::Page), Panes::single(below, on));
                 self.turn_to(on);
             }
             Open::Single => self.panes = Panes::single(self.panes.all(), self.tab),
@@ -215,7 +226,11 @@ impl Room {
             None if self.begin == Some(n) => self.command.as_deref().map(agent_of),
             None => None,
         };
-        let Tab::Shell(number) = tab else { return tr(lang, "브라우저", "Browser").into() };
+        let number = match tab {
+            Tab::Shell(number) => number,
+            Tab::Page => return tr(lang, "브라우저", "Browser").into(),
+            Tab::Info => return tr(lang, "정보", "Info").into(),
+        };
         let own = agent(number);
         let alike: Vec<u32> = self.numbers().into_iter().filter(|n| agent(*n) == own).collect();
         // One needs no number.
@@ -312,6 +327,7 @@ impl Room {
     fn close(&mut self, tab: Tab, sure: bool) {
         match tab {
             Tab::Page => (self.page, self.has_page, self.asks, self.later) = (Page::default(), false, None, None),
+            Tab::Info => self.has_info = false,
             Tab::Shell(number) => {
                 if !sure && self.desks.iter().any(|d| d.number == number && d.shell.is_busy()) {
                     self.turn_to(tab);
@@ -338,6 +354,7 @@ impl Room {
             let is_there = match tab {
                 Tab::Shell(number) => numbers.contains(&number),
                 Tab::Page => self.has_page,
+                Tab::Info => self.has_info,
             };
             if is_there {
                 continue;
@@ -380,7 +397,7 @@ impl Room {
         let runs = |d: &&Desk| !d.has_agent();
         let begins = self.begin.filter(|_| self.command.is_none());
         let shells: Vec<u32> = self.desks.iter().filter(runs).map(|d| d.number).chain(self.waiting.iter().copied()).chain(begins).collect();
-        if shells.is_empty() && !self.has_page {
+        if shells.is_empty() && !self.has_page && !self.has_info {
             return None;
         }
         let mut panes = self.panes.clone();
@@ -391,19 +408,19 @@ impl Room {
         }
         let tab = Some(self.tab).filter(|t| panes.all().contains(t)).or(panes.seen().first().copied())?;
         let page = self.later.clone().or_else(|| self.page.url());
-        Some(Place { shown: self.shown && !self.folds, tab, shells, has_page: self.has_page, page, panes })
+        Some(Place { shown: self.shown && !self.folds, tab, shells, has_page: self.has_page, has_info: self.has_info, page, panes })
     }
 
     /// The same, after a new start.
     fn again(place: &Place) -> Room {
-        let mut room = Room { shown: place.shown, tab: place.tab, has_page: place.has_page, later: place.page.clone().filter(|_| place.has_page), ..Room::new() };
+        let mut room = Room { shown: place.shown, tab: place.tab, has_page: place.has_page, has_info: place.has_info, later: place.page.clone().filter(|_| place.has_page), ..Room::new() };
         for number in &place.shells {
             if !room.waiting.contains(number) {
                 room.waiting.push(*number);
             }
         }
         // Whatever the file says, each thing has one tab.
-        let own: Vec<Tab> = room.waiting.iter().map(|n| Tab::Shell(*n)).chain(room.has_page.then_some(Tab::Page)).collect();
+        let own: Vec<Tab> = room.waiting.iter().map(|n| Tab::Shell(*n)).chain(room.has_page.then_some(Tab::Page)).chain(room.has_info.then_some(Tab::Info)).collect();
         let saved = place.panes.all();
         let is_whole = saved.len() == own.len() && own.iter().all(|t| saved.contains(t)) && saved.contains(&room.tab);
         if is_whole {
@@ -499,6 +516,8 @@ pub struct Place {
     /// The numbers of the terminals.
     shells: Vec<u32>,
     has_page: bool,
+    #[serde(default)]
+    has_info: bool,
     page: Option<String>,
     panes: Panes<Tab>,
 }
@@ -514,6 +533,9 @@ pub struct Side {
     opening: Vec<(Wish, String)>,
     /// What sessions do in a page, and their projects. One after the other.
     hands: Vec<(Wish, String, Hand)>,
+    /// The chat on the screen with the new files among its changes, while the side is drawn.
+    pub about: Option<(Session, Vec<Made>)>,
+    pub facts: Option<Facts>,
 }
 
 /// Sessions without a folder of their own have one place each.
@@ -544,6 +566,11 @@ fn became(state: &State, loaded: bool, seen: bool, age: Duration, late: bool) ->
 impl Side {
     pub fn is_shown(&self, place: &str) -> bool {
         self.rooms.get(place).is_some_and(|r| r.shown)
+    }
+
+    /// Whether the person sees what this session does and has made.
+    pub fn shows_facts(&self, place: &str) -> bool {
+        self.rooms.get(place).is_some_and(|r| r.shown && r.sees(Tab::Info))
     }
 
     /// Folds away what is open beside this chat, or shows it again. `false` if nothing is.
@@ -759,6 +786,8 @@ impl Side {
             }
         }
         self.seen = seen;
+        // Nobody has looked at it for a while, so nothing needs to be read.
+        self.facts.take_if(|f| f.used.elapsed() > Duration::from_secs(10));
         let mut made: Vec<(Instant, &mut Room)> = self.rooms.values_mut().filter(|r| r.page.is_made()).map(|r| (r.used, r)).collect();
         if made.len() > PAGES {
             made.sort_by_key(|m| std::cmp::Reverse(m.0));
@@ -807,12 +836,15 @@ fn tab(ui: &mut Ui, id: egui::Id, text: &str, on: bool, end: &str) -> (Hit, Rect
 }
 
 /// The menu with what can be opened here.
-fn choose(from: &egui::Response, align: egui::RectAlign, has_page: bool, tabs: usize, is_split: bool, lang: Lang) -> Option<Open> {
+fn choose(from: &egui::Response, align: egui::RectAlign, (has_page, has_info): (bool, bool), tabs: usize, is_split: bool, lang: Lang) -> Option<Open> {
     let t = |ko, en| tr(lang, ko, en);
     let frame = Frame::NONE.fill(hues().card).stroke(Stroke::new(1.0, hues().control_border)).corner_radius(10.0).inner_margin(Margin::same(6));
     let mut all = vec![(Open::Shell, Icon::Shell, t("터미널", "Terminal"), t("프로젝트 폴더에서 열려요", "In the folder of the project"))];
     if !has_page {
         all.push((Open::Page, Icon::Web, t("브라우저", "Browser"), t("개발 서버나 웹 페이지를 봐요", "For your own server or any web page")));
+    }
+    if !has_info {
+        all.push((Open::Info, Icon::Info, t("정보", "Info"), t("뒤에서 하는 일과 만든 파일", "Work in the background, and new files")));
     }
     all.push(match is_split {
         true => (Open::Single, Icon::Side, t("하나씩 보기", "One at a time"), t("탭으로 바꿔 가며 봐요", "The tabs change what you see")),
@@ -867,7 +899,7 @@ impl DeckApp {
         let tip = match () {
             _ if on => self.t("옆 칸 접기. 하던 일은 계속돼요", "Fold the side away. Everything goes on"),
             _ if has_any => self.t("옆 칸 다시 보기", "Show the side again"),
-            _ => self.t("옆에 터미널이나 브라우저 열기", "Open a terminal or a browser beside it"),
+            _ => self.t("옆에 터미널, 브라우저, 정보 열기", "Open a terminal, a browser or infos beside it"),
         };
         let resp = icons::icon_button(ui, Icon::Side, 18.0, if on { hues().accent } else { hues().dim }, on, tip);
         if has_any {
@@ -878,7 +910,7 @@ impl DeckApp {
         }
         #[cfg(debug_assertions)]
         demo_menu(ui.ctx(), &resp);
-        if let Some(what) = choose(&resp, egui::RectAlign::BOTTOM_END, false, 0, false, self.settings.language) {
+        if let Some(what) = choose(&resp, egui::RectAlign::BOTTOM_END, (false, false), 0, false, self.settings.language) {
             self.side.open(place, what);
         }
     }
@@ -1020,6 +1052,7 @@ impl DeckApp {
         let free = Vec2::new(if spot.rect.right() < whole.right() - 1.0 { 4.0 } else { 0.0 }, if spot.rect.bottom() < whole.bottom() - 1.0 { 4.0 } else { 0.0 });
         match spot.on {
             Some(Tab::Page) if room.has_page && room.shown => self.page_beside(ui, room, free, lang),
+            Some(Tab::Info) if room.has_info && room.shown => self.facts_beside(ui),
             Some(Tab::Shell(number)) if room.shown => self.shell_beside(ui, place, room, number, lang),
             _ => {}
         }
@@ -1028,7 +1061,8 @@ impl DeckApp {
     fn tabs_beside(&mut self, ui: &mut Ui, room: &mut Room, spot: &Spot<Tab>, rows: &mut Vec<(Tab, Rect)>, lang: Lang) {
         let t = |ko, en| tr(lang, ko, en);
         for which in &spot.tabs {
-            let (hit, rect) = tab(ui, egui::Id::unique(("tab beside", *which)), &room.name(*which, lang), spot.on == Some(*which), t("끝내기", "End"));
+            let end = if *which == Tab::Info { t("닫기", "Close") } else { t("끝내기", "End") };
+            let (hit, rect) = tab(ui, egui::Id::unique(("tab beside", *which)), &room.name(*which, lang), spot.on == Some(*which), end);
             rows.push((*which, rect));
             match hit {
                 Hit::Close => room.close(*which, false),
@@ -1037,10 +1071,10 @@ impl DeckApp {
                 Hit::Nothing => {}
             }
         }
-        let more = icons::icon_button(ui, Icon::More, 12.0, hues().dim, false, t("터미널이나 브라우저 열기", "Open a terminal or a browser"));
+        let more = icons::icon_button(ui, Icon::More, 12.0, hues().dim, false, t("터미널, 브라우저, 정보 열기", "Open a terminal, a browser or infos"));
         #[cfg(debug_assertions)]
         demo_menu(ui.ctx(), &more);
-        if let Some(what) = choose(&more, egui::RectAlign::BOTTOM_START, room.has_page, room.panes.all().len(), room.panes.is_divided(), lang) {
+        if let Some(what) = choose(&more, egui::RectAlign::BOTTOM_START, (room.has_page, room.has_info), room.panes.all().len(), room.panes.is_divided(), lang) {
             room.open(what, spot.on);
             ui.ctx().request_repaint();
         }
@@ -1340,6 +1374,9 @@ impl DeckApp {
             room.pulled = demo_pull().map(|_| Tab::Shell(1));
             room.ends = std::env::var_os("DOTCREW_ENDS").map(|_| 1);
         }
+        if what == "info" {
+            room.open(Open::Info, None);
+        }
         if web::is_web(&what) {
             room.page.go(&what, ctx);
         }
@@ -1478,14 +1515,44 @@ mod tests {
     }
 
     #[test]
+    fn the_info_tab_is_one_of_them() {
+        let mut room = Room::new();
+        assert!(room.is_empty());
+        room.open(Open::Info, None);
+        assert!(room.sees(Tab::Info) && !room.is_empty());
+        assert_eq!((room.name(Tab::Info, Lang::Ko), room.name(Tab::Info, Lang::En)), ("정보".into(), "Info".into()));
+        // It stays for the next start.
+        let saved = serde_json::to_string(&room.place().unwrap()).unwrap();
+        let again = Room::again(&serde_json::from_str(&saved).unwrap());
+        assert!(again.has_info && again.shown && again.sees(Tab::Info));
+        // A second click finds the same one, and nothing is lost when the browser goes above a terminal.
+        room.open(Open::Info, None);
+        room.open(Open::Both, None);
+        assert_eq!(room.panes.all(), [Tab::Page, Tab::Shell(1), Tab::Info]);
+        room.close(Tab::Info, false);
+        assert!(!room.has_info && !room.panes.all().contains(&Tab::Info) && room.shown);
+        // Alone it takes the side along.
+        let mut room = Room::new();
+        room.open(Open::Info, None);
+        room.close(Tab::Info, false);
+        assert!(room.is_empty() && !room.shown);
+    }
+
+    #[test]
+    fn what_an_earlier_version_has_kept_still_opens() {
+        let place: Place = serde_json::from_str(&serde_json::to_string(&Room { has_page: true, panes: Panes::single(vec![Tab::Page], Tab::Page), ..Room::new() }.place().unwrap()).unwrap().replace(",\"has_info\":false", "")).unwrap();
+        assert!(!place.has_info && place.has_page);
+    }
+
+    #[test]
     fn a_file_that_makes_no_sense_still_gives_each_thing_one_tab() {
         let one = |tabs: Vec<Tab>| Panes::single(tabs, Tab::Page);
         for panes in [one(vec![]), one(vec![Tab::Page, Tab::Page]), one(vec![Tab::Shell(7), Tab::Page])] {
-            let mut room = Room::again(&Place { shown: true, tab: Tab::Shell(9), shells: vec![1, 1], has_page: true, page: None, panes });
+            let mut room = Room::again(&Place { shown: true, tab: Tab::Shell(9), shells: vec![1, 1], has_page: true, has_info: false, page: None, panes });
             room.tidy();
             assert_eq!((room.panes.all(), room.tab), (vec![Tab::Shell(1), Tab::Page], Tab::Shell(1)));
         }
-        assert!(Room::again(&Place { shown: true, tab: Tab::Page, shells: vec![], has_page: false, page: None, panes: one(vec![Tab::Page]) }).is_empty());
+        assert!(Room::again(&Place { shown: true, tab: Tab::Page, shells: vec![], has_page: false, has_info: false, page: None, panes: one(vec![Tab::Page]) }).is_empty());
     }
 
     /// The terminal of a new chat shows itself until the chat is there, unless the person had something open.
