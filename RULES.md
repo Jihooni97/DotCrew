@@ -440,6 +440,8 @@ quiet, not that it hangs, because nobody can know that from outside.
 - Once a day DotCrew asks GitHub for the list of its releases, through the system's `curl`. This is the
   only thing it does over the network itself, apart from the pages that the person opens beside a chat. The request holds nothing about the person or their work, but
   GitHub sees the address of the computer, as with any web page. The settings can turn it off.
+- "Check for updates" at the top of the settings asks at once, also while the daily question is off. What it finds is
+  shown there and not announced by a notification as well.
 - A Mac gets the newest release with a DMG that is not a trial, Windows the newest one with a zip.
 - Each new version is announced once, not in the quiet hours. The line in the window can be closed; the
   one in the menu stays.

@@ -262,13 +262,35 @@ try {
     Until 'and gets a picture' { (Answered 'see' 'done') -and $answer.picture -and (Get-Item "$words\side.jpg").Length -gt 3000 }
     Copy-Item "$words\side.jpg" "$out/screen-side-seen.jpg"
     Screen 'screen-side-used'
+
+    # The button that asks for a new version, while the daily question is off: only the click can write the file.
+    $app1 | Stop-Process -Force
+    New-Item -ItemType Directory -Force "$project\web" | Out-Null
+    [IO.File]::WriteAllText("$project\web\releases.json", '[{"tag_name": "v99.0.0-windows-trial", "draft": false, "prerelease": true, "assets": [{"name": "DotCrew-99.0.0-windows-trial.zip"}]}]')
+    [IO.File]::WriteAllText("$env:APPDATA\DotCrew\settings.json", '{"language": "Ko", "look_for_updates": false}')
+    Remove-Item Env:DOTCREW_CHAT
+    $env:DOTCREW_TAB = 'settings'
+    $env:DOTCREW_UPDATES = ([Uri](Resolve-Path "$project\web").Path).AbsoluteUri
+    $app1 = Start-Process $app -PassThru
+    Until 'the window opens with the settings' { [Side]::Main($app1.Id) -ne [IntPtr]::Zero }
+    $window = [Side]::Main($app1.Id)
+    [Side]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1016, 710, 0x40) | Out-Null
+    [Side]::SetForegroundWindow($window) | Out-Null
+    Start-Sleep 5
+    $in = [Side]::Inside($window)
+    if (Test-Path "$env:APPDATA\DotCrew\update.json") { throw 'it has asked by itself' }
+    Screen 'screen-check-before'
+    [Side]::Press($in[0] + $in[2] - 71, $in[1] + 98)
+    Until 'a click asks for a new version and finds it' { (Test-Path "$env:APPDATA\DotCrew\update.json") -and (Get-Content "$env:APPDATA\DotCrew\update.json" -Raw).Contains('v99.0.0-windows-trial') }
+    Start-Sleep 1
+    Screen 'screen-check-found'
 }
 finally {
     if ($beats) { $beats | Stop-Job }
     if ($agent) { $agent | Stop-Process -Force -ErrorAction SilentlyContinue }
     if (-not $app1.HasExited) { $app1 | Stop-Process -Force }
     $listener.Stop()
-    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE -ErrorAction SilentlyContinue
+    Remove-Item Env:DOTCREW_CHAT, Env:DOTCREW_SIDE, Env:DOTCREW_TAB, Env:DOTCREW_UPDATES -ErrorAction SilentlyContinue
     Start-Process $app '--disconnect-send' -Wait -NoNewWindow
     # The next checks begin without this session.
     Remove-Item -Recurse -Force $stored, "$env:APPDATA/DotCrew" -ErrorAction SilentlyContinue

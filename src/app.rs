@@ -20,7 +20,7 @@ use crate::updates::{self, Update};
 use chrono::{Datelike, Local, Timelike, Utc, Weekday};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,9 @@ pub struct Shared {
     pub asked: Asked,
     pub metrics: Metrics,
     pub update: Option<Update>,
+    pub check: updates::Check,
+    /// The last question was one of the person, so the answer counts whatever the settings say.
+    pub asked_by_hand: bool,
     /// The permission questions that can be answered here.
     pub asks: Asks,
 }
@@ -139,6 +142,8 @@ pub struct DeckApp {
     pub updated: bool,
     /// The person wants to read about the new version.
     pub update_open: bool,
+    /// Asks for new versions at once.
+    pub look_now: mpsc::Sender<()>,
     pub install: Arc<Mutex<Step>>,
     /// The app runs, and an older version was told so.
     pub ticked: bool,
@@ -230,6 +235,7 @@ impl DeckApp {
         }));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let refresh_now = Arc::new(Mutex::new(false));
+        let (look_now, looks) = mpsc::channel();
         if !offline {
             if !updates::is_trial() {
                 notify::start();
@@ -239,7 +245,7 @@ impl DeckApp {
                 }
             }
             spawn_accounts(cc.egui_ctx.clone(), shared.clone());
-            spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
+            spawn_updates(cc.egui_ctx.clone(), shared.clone(), cfg.clone(), looks);
             spawn_asks(cc.egui_ctx.clone(), shared.clone(), cfg.clone());
             spawn_limits(shared.clone(), cfg.clone(), refresh_now.clone());
         }
@@ -311,6 +317,7 @@ impl DeckApp {
             quitting: false,
             updated,
             update_open: cfg!(debug_assertions) && std::env::var("DOTCREW_STEP").is_ok_and(|s| s == "open"),
+            look_now,
             install: Arc::new(Mutex::new(demo_step())),
             ticked: false,
             shot_path,
@@ -463,13 +470,29 @@ impl DeckApp {
 
     /// The new version, if there is one and the person wants to know.
     pub fn update(&self) -> Option<Update> {
-        self.shared.lock().unwrap().update.clone().filter(|_| self.settings.look_for_updates)
+        let shared = self.shared.lock().unwrap();
+        shared.update.clone().filter(|_| self.settings.look_for_updates || shared.asked_by_hand)
+    }
+
+    /// The person does not want to wait for the question of the day.
+    pub fn look_for_update(&mut self) {
+        if self.look_now.send(()).is_ok() {
+            self.shared.lock().unwrap().check = updates::Check::Asking;
+        }
     }
 
     /// Each new version is announced once.
     fn announce_update(&mut self) {
         let Some(update) = self.update() else { return };
-        if self.store.update_told == update.name() || self.is_quiet() {
+        if self.store.update_told == update.name() {
+            return;
+        }
+        if self.shared.lock().unwrap().asked_by_hand {
+            // They look at the answer already.
+            self.store.update_told = update.name();
+            return self.store.save();
+        }
+        if self.is_quiet() {
             return;
         }
         let note = notify::Note {
@@ -1114,17 +1137,44 @@ fn spawn_limits(shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>, refresh_
     });
 }
 
-/// Looks for a new version once a day, as long as the settings allow it.
-fn spawn_updates(ctx: egui::Context, shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>) {
+/// Looks for a new version once a day, as long as the settings allow it, and whenever the person asks for it.
+fn spawn_updates(ctx: egui::Context, shared: Arc<Mutex<Shared>>, cfg: Arc<Mutex<WorkerCfg>>, looks: mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         let mut last = updates::Last::load();
+        let mut by_hand = false;
         loop {
-            if cfg.lock().unwrap().look_for_updates {
-                last.refresh(Utc::now().timestamp());
-                shared.lock().unwrap().update = last.found();
-                ctx.request_repaint();
+            let now = Utc::now().timestamp();
+            if by_hand {
+                let is_answer = last.ask(now);
+                let found = last.found();
+                if is_answer && found.is_some() {
+                    updates::want();
+                }
+                let mut shared = shared.lock().unwrap();
+                shared.check = if is_answer { last.check() } else { updates::Check::Failed };
+                (shared.update, shared.asked_by_hand) = (found, true);
+            } else if cfg.lock().unwrap().look_for_updates {
+                let has_asked = last.refresh(now);
+                let mut shared = shared.lock().unwrap();
+                shared.update = last.found();
+                if has_asked {
+                    shared.asked_by_hand = false;
+                }
+                // What a click has just brought stays there to be read, and so does a click that waits for its answer.
+                if has_asked && shared.check != updates::Check::Asking || shared.check == updates::Check::Rest {
+                    shared.check = last.check();
+                }
             }
-            std::thread::sleep(updates::NAP);
+            ctx.request_repaint();
+            by_hand = match looks.recv_timeout(updates::NAP) {
+                Ok(()) => {
+                    // Several clicks are one question.
+                    while looks.try_recv().is_ok() {}
+                    true
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => false,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
         }
     });
 }

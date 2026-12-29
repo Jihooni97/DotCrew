@@ -1,6 +1,6 @@
-//! Asks GitHub once a day which versions of DotCrew there are. This, and getting a new version, is all that
+//! Asks GitHub once a day, or when the person clicks for it, which versions of DotCrew there are. This, and getting a new version, is all that
 //! DotCrew does over the network itself. Nothing about the person or their work is sent, and the settings
-//! can turn it off.
+//! can turn off the daily question.
 //!
 //! Both go through `curl`, which is part of macOS and Windows. A new version is only installed when the
 //! person asks for it (`src/install.rs`).
@@ -52,6 +52,25 @@ pub struct Update {
 
 /// The person clicked the notification.
 static WANTED: AtomicBool = AtomicBool::new(false);
+
+/// Shows what is new, as after a click on the notification.
+pub fn want() {
+    WANTED.store(true, Ordering::Relaxed);
+}
+
+/// What came of the last question.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Check {
+    /// Not asked yet, or a newer version is known.
+    #[default]
+    Rest,
+    /// The person has clicked.
+    Asking,
+    /// There was nothing newer at this time, in Unix seconds.
+    Newest(i64),
+    /// The person has clicked, and GitHub did not answer.
+    Failed,
+}
 
 /// Once for each click.
 pub fn take_wanted() -> bool {
@@ -137,7 +156,7 @@ impl Update {
 /// A click on the notification. `false` if it was not about a new version.
 pub fn open(what: &str) -> bool {
     if what == HERE {
-        WANTED.store(true, Ordering::Relaxed);
+        want();
         crate::menubar::show_app();
     } else if is_page(what) {
         crate::services::open_page(what);
@@ -177,6 +196,8 @@ fn newest(list: &Value, windows: bool, than: Version) -> Option<Update> {
 pub struct Last {
     /// Unix seconds.
     asked_at: i64,
+    /// When GitHub answered. Zero if an earlier version wrote this.
+    answered_at: i64,
     found: Option<Update>,
     note: Option<String>,
 }
@@ -197,18 +218,30 @@ impl Last {
         !(self.asked_at..self.asked_at + DAY).contains(&now)
     }
 
-    /// Asks if a day has passed. Without an answer the old one stays.
-    pub fn refresh(&mut self, now: i64) {
-        if !self.is_due(now) {
-            return;
+    pub fn check(&self) -> Check {
+        if self.found().is_some() || self.answered_at == 0 { Check::Rest } else { Check::Newest(self.answered_at) }
+    }
+
+    /// Asks if a day has passed, and says whether it did.
+    pub fn refresh(&mut self, now: i64) -> bool {
+        let is_due = self.is_due(now);
+        if is_due {
+            self.ask(now);
         }
-        match ask() {
+        is_due
+    }
+
+    /// Asks now, and says whether there was an answer. Without one the old one stays.
+    pub fn ask(&mut self, now: i64) -> bool {
+        let answer = ask();
+        let is_answer = answer.is_ok();
+        match answer {
             Ok(list) => {
                 let found = newest(&list, cfg!(windows), own());
                 let note = found.as_ref().filter(|u| u.signed).map(|u| fetch(&u.address(&u.note_name(SYSTEM)), 100_000));
                 // Without the note, for example because the network has just gone, ask again soon.
                 let asked_at = if matches!(note, Some(Err(_))) { now - DAY + AGAIN } else { now };
-                *self = Last { asked_at, found, note: note.and_then(|n| String::from_utf8(n.ok()?).ok()) };
+                *self = Last { asked_at, answered_at: now, found, note: note.and_then(|n| String::from_utf8(n.ok()?).ok()) };
                 settings::write(FILE, &serde_json::to_string(self).unwrap_or_default());
             }
             Err(e) => {
@@ -216,6 +249,7 @@ impl Last {
                 self.asked_at = now - DAY + AGAIN;
             }
         }
+        is_answer
     }
 }
 
@@ -316,11 +350,13 @@ mod tests {
 
     #[test]
     fn one_question_a_day() {
-        let last = Last { asked_at: 1_000_000, found: Some(found("v0.0.1")), note: None };
+        let last = Last { asked_at: 1_000_000, answered_at: 999_000, found: Some(found("v0.0.1")), note: None };
         assert!(!last.is_due(1_000_000 + DAY - 1));
         assert!(last.is_due(1_000_000 + DAY) && last.is_due(999_999) && Last::default().is_due(1_000_000));
         assert_eq!(last.found(), None, "older than this one");
-        let new = Last { asked_at: 0, found: Some(found("v99.0.0")), note: None };
+        assert_eq!((last.check(), Last::default().check()), (Check::Newest(999_000), Check::Rest));
+        let new = Last { asked_at: 0, answered_at: 1, found: Some(found("v99.0.0")), note: None };
+        assert_eq!(new.check(), Check::Rest, "there is something newer");
         assert_eq!(new.found().unwrap().text(Lang::En), "New version 99.0.0");
     }
 }
