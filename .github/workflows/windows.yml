@@ -39,7 +39,7 @@ jobs:
       - shell: pwsh
         timeout-minutes: 9
         run: scripts/windows/probe.ps1 target/debug/dotcrew.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ${{ matrix.which }}
